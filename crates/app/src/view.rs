@@ -162,10 +162,27 @@ fn line(line: &Line, cx: &App) -> AnyElement {
             tied(knot(false, cx), px(10.), step)
         }
         Kind::Reply => {
-            div().py_2().child(TextView::markdown(("reply", line.id), text).selectable(true))
+            let reply = TextView::markdown(("reply", line.id), text).selectable(true);
+            div().py_2().child(reply.on_link_click(|url, _, window, cx| open_link(url, window, cx)))
         }
     };
     column(content).into_any_element()
+}
+
+// Replies can repeat links from untrusted files, so the user sees the address first.
+fn open_link(url: &SharedString, window: &mut Window, cx: &mut App) {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
+    let url = url.clone();
+    let answer =
+        window.prompt(PromptLevel::Info, "Open this link?", Some(&url), &["Open", "Cancel"], cx);
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(0) {
+            cx.update(|cx| cx.open_url(&url));
+        }
+    })
+    .detach();
 }
 
 fn centered(content: impl IntoElement) -> Div {
