@@ -4,6 +4,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError, Sender},
     },
     thread,
@@ -57,14 +58,22 @@ impl Answer {
     }
 }
 
-#[derive(Clone)]
 pub struct Job(Arc<Inner>);
+
+// A card that's still waiting would otherwise keep the job, and Claude Code, running.
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
 
 struct Inner {
     places: Places,
     folder: Folder,
     record: Arc<Record>,
     state: Mutex<State>,
+    // One card at a time, so a typed answer can't land on the wrong one.
+    card: Mutex<()>,
     notify: Box<dyn Fn(Update) + Send + Sync>,
 }
 
@@ -128,7 +137,14 @@ impl Job {
             waited: Duration::ZERO,
         };
         let notify = Box::new(notify);
-        Ok(Self(Arc::new(Inner { places, folder, record, state: Mutex::new(state), notify })))
+        Ok(Self(Arc::new(Inner {
+            places,
+            folder,
+            record,
+            state: Mutex::new(state),
+            card: Mutex::new(()),
+            notify,
+        })))
     }
 
     pub fn lines(&self) -> Vec<Line> {
@@ -216,6 +232,14 @@ impl Inner {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    // Every bot needs its own: a shared name would let one job reach another's folder.
+    fn new_door(&self, tools: Tools) -> io::Result<Door> {
+        static OPENED: AtomicUsize = AtomicUsize::new(0);
+        let number = OPENED.fetch_add(1, Ordering::Relaxed);
+        let name = format!("run/{}-{number}.sock", std::process::id());
+        Door::open(self.places.home.join(name), tools)
+    }
+
     fn backups(&self, state: &State, index: usize) -> PathBuf {
         self.places.home.join("backups").join(state.info.id.to_string()).join(index.to_string())
     }
@@ -281,8 +305,7 @@ impl Inner {
             Some(job) => job.call(run, name, input),
             None => Err("This job was closed.".into()),
         };
-        let path = self.places.home.join("run").join(format!("{}-{run}.sock", state.info.id));
-        let door = Door::open(path, Tools { list: prompts::lead_tools(), call: Box::new(call) })?;
+        let door = self.new_door(Tools { list: prompts::lead_tools(), call: Box::new(call) })?;
         let job = Arc::downgrade(self);
         let session = Session::start(
             &self.places,
@@ -452,6 +475,7 @@ impl Inner {
     }
 
     fn ask(&self, run: usize, card: Card) -> Result<Answer, String> {
+        let _turn = self.card.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (sender, receiver) = mpsc::channel();
         let mut state = self.state();
         if state.run != run {
@@ -480,7 +504,6 @@ impl Inner {
             ));
         }
         state.helpers += tasks.len();
-        let first = state.helpers;
         let waiting = |task: &Task| Helper { name: task.name.clone(), state: HelperState::Waiting };
         let index = self.add(&mut state, Line::Helpers(tasks.iter().map(waiting).collect()));
         drop(state);
@@ -493,8 +516,7 @@ impl Inner {
                     loop {
                         let Some(number) = next.lock().unwrap().next() else { break };
                         self.show_helper(run, index, number, HelperState::Working);
-                        let door = format!("{}-{run}-{}.sock", index, first + number);
-                        let (shown, report) = match self.help(run, &door, &tasks[number].brief) {
+                        let (shown, report) = match self.help(run, &tasks[number].brief) {
                             Ok((report, quotes)) => (HelperState::Done { quotes }, report),
                             Err(error) => {
                                 (HelperState::Failed(error.clone()), format!("Failed: {error}"))
@@ -522,12 +544,7 @@ impl Inner {
         }
     }
 
-    fn help(
-        self: &Arc<Self>,
-        run: usize,
-        door: &str,
-        brief: &str,
-    ) -> Result<(String, usize), String> {
+    fn help(self: &Arc<Self>, run: usize, brief: &str) -> Result<(String, usize), String> {
         let (sender, done) = mpsc::channel();
         let (job, report) = (Arc::downgrade(self), sender.clone());
         let call = move |name: &str, input: &Value| {
@@ -551,8 +568,7 @@ impl Inner {
             }
         };
         let tools = Tools { list: prompts::helper_tools(), call: Box::new(call) };
-        let door = Door::open(self.places.home.join("run").join(door), tools)
-            .map_err(|e| e.to_string())?;
+        let door = self.new_door(tools).map_err(|e| e.to_string())?;
         let setup = Setup {
             door: door.path(),
             prompt: prompts::HELPER,

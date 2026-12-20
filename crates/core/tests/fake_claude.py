@@ -24,12 +24,18 @@ def call(name, arguments):
     result = json.loads(replies.readline())["result"]
     return ("ERROR " if result["isError"] else "") + result["content"][0].get("text", "<image>")
 
+def call_together(calls):
+    for number, (name, arguments) in enumerate(calls):
+        request = {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+        door.sendall((json.dumps(request) + "\n").encode())
+    return " ".join(json.loads(replies.readline())["result"]["content"][0]["text"] for _ in calls)
+
 for line in sys.stdin:
     say({"type": "system", "subtype": "init", "session_id": session})
     message = json.loads(line)["message"]["content"]
     calls = re.search(r"^\[\[.*\]\]$", message, re.M)
     for name, arguments in json.loads(calls[0]) if calls else []:
-        text(call(name, arguments) + "\n")
+        text((call_together(arguments) if name == "together" else call(name, arguments)) + "\n")
     if not calls:
         text("heard: " + message)
     say({"type": "result", "is_error": False})

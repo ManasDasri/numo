@@ -217,7 +217,7 @@ fn a_job_carries_on_after_a_restart() {
     }
     let (job, updates) = bench.open();
     assert!(matches!(
-        &job.lines().last().unwrap(),
+        &job.lines().iter().rev().nth(1).unwrap(),
         Line::Card { card: Card::Changes { .. }, answer: Some(_) }
     ));
     assert_eq!(job.info().session.as_deref(), Some("session-1"));
@@ -235,4 +235,60 @@ fn a_job_carries_on_after_a_restart() {
     wait_for(&updates, |update| matches!(update, Update::Added(Line::Reply(_))));
     let reply = last_reply(&job);
     assert!(reply.contains("Use USD") && reply.contains("User: and now?"), "{reply}");
+}
+
+#[test]
+fn a_typed_yes_answers_only_the_card_on_screen() {
+    let bench = Bench::new("cards");
+    let (job, updates) = bench.open();
+    let change = |path: &str| {
+        let write = json!({ "action": "write", "path": path, "content": "x" });
+        json!(["change_files", { "summary": path, "changes": [write] }])
+    };
+    job.send(&json!([["together", [change("a.csv"), change("b.csv")]]]).to_string()).unwrap();
+    open_card(&updates);
+    std::thread::sleep(Duration::from_millis(300));
+    let cards = job.lines().iter().filter(|line| matches!(line, Line::Card { .. })).count();
+    assert_eq!(cards, 1, "the second card waits its turn");
+    job.send("yes").unwrap();
+    open_card(&updates);
+    job.send("no").unwrap();
+    finish(&updates);
+    assert_ne!(bench.file("a.csv").exists(), bench.file("b.csv").exists());
+}
+
+#[test]
+fn jobs_running_side_by_side_never_share_a_folder() {
+    let mut bench = Bench::new("side");
+    let (first, first_updates) = bench.open();
+    fs::create_dir_all(bench.base.join("Other")).unwrap();
+    fs::write(bench.base.join("Other/private.txt"), "secret").unwrap();
+    bench.id = bench.record.create(&bench.base.join("Other")).unwrap();
+    let (second, second_updates) = bench.open();
+
+    let read = json!([["list_files", {}], ["report", { "findings": "x", "evidence": [] }]]);
+    let tasks: Vec<Value> =
+        (0..6).map(|_| json!({ "name": "Look", "brief": read.to_string() })).collect();
+    let calls = json!([["delegate", { "tasks": tasks }]]).to_string();
+    first.send(&calls).unwrap();
+    second.send(&calls).unwrap();
+    finish(&first_updates);
+    finish(&second_updates);
+    for job in [first, second] {
+        let Some(Line::Helpers(helpers)) = job.lines().into_iter().nth(1) else { panic!() };
+        let done = |helper: &numo_core::Helper| helper.state == HelperState::Done { quotes: 0 };
+        assert!(helpers.iter().all(done), "{helpers:?}");
+    }
+}
+
+#[test]
+fn closing_a_job_with_an_open_card_stops_claude() {
+    let bench = Bench::new("leave");
+    let (job, updates) = bench.open();
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    let doors = || fs::read_dir(bench.base.join("home/run")).unwrap().count();
+    assert_eq!(doors(), 1);
+    drop(job);
+    assert_eq!(doors(), 0);
 }

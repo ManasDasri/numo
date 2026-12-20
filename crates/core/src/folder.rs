@@ -51,11 +51,11 @@ impl Folder {
     }
 
     fn inside(&self, path: PathBuf) -> io::Result<PathBuf> {
-        if path.starts_with(&self.root) {
-            Ok(path)
-        } else {
-            Err(refuse("that's outside the folder the user picked"))
-        }
+        let outside = || refuse("that's outside the folder the user picked");
+        let within = path.strip_prefix(&self.root).map_err(|_| outside())?;
+        // Again, because a link can lead to a hidden file.
+        plain(&within.to_string_lossy())?;
+        Ok(path)
     }
 
     pub fn list(&self, path: &str) -> io::Result<String> {
@@ -141,8 +141,13 @@ pub mod tests {
         fs::write(base.join("secret.txt"), "no").unwrap();
         std::os::unix::fs::symlink(&base, root.join("escape")).unwrap();
         std::os::unix::fs::symlink(base.join("secret.txt"), root.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(root.join(".env"), root.join("notes.txt")).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        std::os::unix::fs::symlink(root.join(".git"), root.join("code")).unwrap();
         let folder = Folder::open(&root).unwrap();
 
+        assert!(folder.existing("notes.txt").is_err() && folder.existing("code").is_err());
+        assert!(folder.target("code/config").is_err());
         assert_eq!(folder.list("").unwrap(), "a.txt (2 bytes)\nbills/");
         for bad in
             ["..", "bills/../../secret.txt", "/etc/hosts", "escape/secret.txt", "link.txt", ".env"]

@@ -16,7 +16,11 @@ pub fn read(path: &Path, page: usize) -> io::Result<Content> {
         return Ok(Content::Text(cut(&text, page)));
     }
     // Scans, photos and HEIC files all become one modest JPEG.
-    let picture = std::env::temp_dir().join(format!("numo-{:?}.jpg", std::thread::current().id()));
+    let picture = std::env::temp_dir().join(format!(
+        "numo-{}-{:?}.jpg",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     let made = Command::new("/usr/bin/sips")
         .args(["-s", "format", "jpeg", "-Z", "1568"])
         .arg(path)
@@ -41,7 +45,8 @@ pub fn text(path: &Path) -> io::Result<Option<String>> {
         "pdf" => Ok(pdf_text(path).filter(|text| !text.trim().is_empty())),
         "doc" | "docx" | "rtf" | "odt" => {
             let output = Command::new("/usr/bin/textutil")
-                .args(["-convert", "txt", "-stdout"])
+                // A crafted document mustn't be able to fetch anything.
+                .args(["-convert", "txt", "-stdout", "-noload", "-format", &kind])
                 .arg(path)
                 .output()?;
             Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))

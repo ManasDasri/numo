@@ -27,7 +27,7 @@ impl Door {
         let folder = path.parent().unwrap_or(&path);
         fs::create_dir_all(folder)?;
         fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-        _ = fs::remove_file(&path);
+        // Fails if the name is taken, rather than cutting off whoever has it.
         let listener = UnixListener::bind(&path)?;
         let closed = Arc::new(AtomicBool::new(false));
         let (tools, shut) = (Arc::new(tools), closed.clone());
