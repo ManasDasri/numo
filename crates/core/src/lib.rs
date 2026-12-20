@@ -13,4 +13,4 @@ pub use claude_code::Places;
 pub use door::relay;
 pub use folder::Folder;
 pub use job::{Answer, Job, Update};
-pub use record::{Card, Helper, HelperState, JobInfo, Line, Plan, Record, Status, Step};
+pub use record::{Bot, Card, Helper, HelperState, Line, Look, Plan, Record, Status, Step, now};

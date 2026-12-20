@@ -1,9 +1,11 @@
 use std::time::Duration;
 
 use gpui_kit::Context;
-use numo_core::{Card, Change, Helper, HelperState, JobInfo, Line, Plan, Status, Step, Update};
+use numo_core::{
+    Bot, Card, Change, Helper, HelperState, Line, Look, Plan, Status, Step, Update, now,
+};
 
-use crate::chat::{Chat, OpenJob};
+use crate::chat::{Chat, OpenBot, Stage};
 
 const HISTORY: usize = 2000;
 const REPLY: &str = "Here is what I found:\n\n- **March** has three invoices\n- **April** has one, and it is missing a total\n\n| File | Total |\n|---|---|\n| acme.pdf | 120 |\n| studio.pdf | 480 |\n\nShould I put these in a spreadsheet?\n\n";
@@ -18,16 +20,16 @@ impl Chat {
                 _ => Line::Reply(REPLY.into()),
             })
             .collect();
-        let helper = |name: &str, state| Helper { name: name.into(), state };
+        let helper = |name: &str, look, state| Helper { name: name.into(), look, state };
         lines.extend([
             Line::Ask("Sort out this month's invoices".into()),
             Line::Note("Looked through the folder".into()),
         ]);
         let late = [
             Line::Helpers(vec![
-                helper("March invoices", HelperState::Done { quotes: 6 }),
-                helper("April invoices", HelperState::Working),
-                helper("Bank statement", HelperState::Waiting),
+                helper("March invoices", None, HelperState::Done { quotes: 6 }),
+                helper("April invoices", None, HelperState::Working),
+                helper("Bank", Some(Look { shape: 3, color: 8 }), HelperState::Waiting),
             ]),
             Line::Card {
                 card: Card::Changes {
@@ -45,10 +47,19 @@ impl Chat {
             },
         ];
         let step = |title: &str, status| Step { title: title.into(), status };
-        let info = JobInfo {
-            id: 0,
-            folder: "/Invoices".into(),
-            title: "Sort out invoices".into(),
+        let other = |id, name: &str, latest: &str, look| Bot {
+            id,
+            name: name.into(),
+            role: String::new(),
+            look,
+            folder: Some("/Invoices".into()),
+            latest: latest.into(),
+            plan: Plan::default(),
+            session: None,
+            ask_first: true,
+            updated: now() - id * 4000,
+        };
+        let bot = Bot {
             plan: Plan {
                 goal: "Sort out this month's invoices".into(),
                 steps: vec![
@@ -58,9 +69,7 @@ impl Chat {
                 ],
                 facts: vec!["Totals are in US dollars".into()],
             },
-            session: None,
-            ask_first: true,
-            updated: 0,
+            ..other(0, "Numo", "Sort out this month's invoices", Look::default())
         };
         let count = lines.len();
         let stream = cx.spawn(async move |chat, cx| {
@@ -80,9 +89,15 @@ impl Chat {
                 _ = chat.update(cx, |chat, cx| chat.on_update(0, Update::Added(line), cx));
             }
         });
-        self.jobs = vec![info.clone()];
+        self.bots = vec![
+            bot.clone(),
+            other(1, "Bank", "The March statement is in", Look { shape: 3, color: 8 }),
+            other(2, "Contracts", "Two renewals end in April", Look { shape: 2, color: 2 }),
+            other(3, "Photos", "All 214 are sorted by trip", Look { shape: 4, color: 5 }),
+        ];
+        (self.stage, self.started) = (Stage::Ready, true);
         let open =
-            OpenJob { job: None, info, lines, working: true, problem: None, _updates: stream };
+            OpenBot { job: None, bot, lines, working: true, problem: None, _updates: stream };
         self.open.insert(0, open);
         self.current = Some(0);
         self.scroller.update(cx, |scroller, cx| {

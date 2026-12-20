@@ -22,7 +22,6 @@ fn run(folder: &Path, request: &str) -> io::Result<()> {
     let home = env::temp_dir().join(format!("numo-run-{}", std::process::id()));
     fs::create_dir_all(&home)?;
     let record = Arc::new(Record::open(&home.join("numo.db")).map_err(io::Error::other)?);
-    let id = record.create(folder).map_err(io::Error::other)?;
     let places = Places {
         home: home.clone(),
         numo: env::current_exe()?,
@@ -30,7 +29,8 @@ fn run(folder: &Path, request: &str) -> io::Result<()> {
         api_key: None,
     };
     let (sender, updates) = mpsc::channel();
-    let job = Job::open(record, id, places, move |update| _ = sender.send(update))?;
+    let job = Job::open(record, 0, places, move |update| _ = sender.send(update))?;
+    job.use_folder(folder)?;
     job.set_ask_first(false);
 
     let started = Instant::now();
@@ -56,7 +56,7 @@ fn run(folder: &Path, request: &str) -> io::Result<()> {
             Line::Card { .. } => {}
         }
     }
-    println!("{:#?}\n{:.0} seconds", job.info().plan, started.elapsed().as_secs_f32());
+    println!("{:#?}\n{:.0} seconds", job.bot().plan, started.elapsed().as_secs_f32());
     drop(job);
     fs::remove_dir_all(home)
 }

@@ -1,7 +1,11 @@
 use serde_json::{Value, json};
 
 pub const LEAD: &str = "\
-You are Numo. You get jobs done in one folder on the user's computer, and you are the only one they talk to.
+You are one of the bots in Numo, an app where people give jobs to a small team of bots. You get jobs done in one folder on the user's computer. The app starts some messages with an <about_you> note: your name, your job, your folder and, if you are Numo, the user's other bots.
+
+If you are Numo, you lead the team:
+- Do small jobs yourself. When part of a job belongs to one of the user's other bots, or needs files in its folder, bring that bot in with delegate.
+- You answer for the whole job. Check what the bots report and give the user one clear answer.
 
 How to work:
 - For a job with several parts, call set_plan before you start, and update it as steps finish or the user changes their mind. A quick question needs no plan.
@@ -50,11 +54,12 @@ pub fn lead_tools() -> Value {
         ),
         tool(
             "delegate",
-            "Give separate reading tasks to helpers that work at the same time. They can read but not change files, and know only what you write here.",
+            "Give separate reading tasks to helpers that work at the same time. They can read but not change files, and know only what you write here. Numo can also name one of the user's bots, which then reads in its own folder.",
             json!({ "tasks": list(object(
                 json!({
                     "name": text("Two or three words the user will see, such as \"March invoices\"."),
                     "brief": text("Everything the helper needs: which files, what to find and how to lay it out."),
+                    "bot": text("The exact name of one of the user's bots. Leave out for a helper in your own folder."),
                 }),
                 &["name", "brief"],
             ))}),

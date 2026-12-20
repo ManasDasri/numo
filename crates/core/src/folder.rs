@@ -25,6 +25,12 @@ impl Folder {
         Ok(Self { root })
     }
 
+    // Numo's own space for a bot, which the rule above would refuse.
+    pub(crate) fn private(root: &Path) -> io::Result<Self> {
+        fs::create_dir_all(root)?;
+        Ok(Self { root: root.canonicalize()? })
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

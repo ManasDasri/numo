@@ -72,14 +72,31 @@ pub fn account() -> Account {
     if signed_in { Account::SignedIn } else { Account::SignedOut }
 }
 
-pub fn sign_in() -> io::Result<()> {
-    let status = Command::new(find()?)
-        .args(["auth", "login"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other("Sign-in didn't finish.")) }
+// Claude Code's own sign-in, which opens the browser. Dropping it cancels.
+pub struct SignIn(Child);
+
+impl SignIn {
+    pub fn start() -> io::Result<Self> {
+        let mut command = Command::new(find()?);
+        command.args(["auth", "login"]);
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        Ok(Self(command.spawn()?))
+    }
+
+    pub fn finished(&mut self) -> io::Result<bool> {
+        match self.0.try_wait()? {
+            None => Ok(false),
+            Some(status) if status.success() => Ok(true),
+            Some(_) => Err(io::Error::other("Sign-in didn't finish.")),
+        }
+    }
+}
+
+impl Drop for SignIn {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
 }
 
 // One running conversation. Dropping it stops Claude Code.

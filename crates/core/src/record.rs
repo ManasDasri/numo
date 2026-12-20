@@ -51,6 +51,9 @@ pub enum Card {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Helper {
     pub name: String,
+    // Set when it's one of the user's own bots.
+    #[serde(default)]
+    pub look: Option<Look>,
     pub state: HelperState,
 }
 
@@ -62,16 +65,62 @@ pub enum HelperState {
     Failed(String),
 }
 
+// Which drawing and colour the app uses. Zero is Numo's own.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Look {
+    pub shape: u8,
+    pub color: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct JobInfo {
+pub struct Bot {
     pub id: i64,
-    pub folder: PathBuf,
-    pub title: String,
+    pub name: String,
+    pub role: String,
+    pub look: Look,
+    // Without one, the bot has only a private folder for files it makes.
+    pub folder: Option<PathBuf>,
+    pub latest: String,
     pub plan: Plan,
     pub session: Option<String>,
     pub ask_first: bool,
     pub updated: i64,
 }
+
+impl Bot {
+    // Numo runs the team, and is always there.
+    pub fn leads(&self) -> bool {
+        self.id == 0
+    }
+}
+
+// Each entry changes the database once. Add to the end, never edit.
+const HISTORY: [&str; 2] = [
+    "CREATE TABLE IF NOT EXISTS jobs (
+         id INTEGER PRIMARY KEY,
+         folder TEXT NOT NULL,
+         title TEXT NOT NULL DEFAULT '',
+         plan TEXT NOT NULL DEFAULT '{\"goal\":\"\",\"steps\":[]}',
+         session TEXT,
+         ask_first INTEGER NOT NULL DEFAULT 1,
+         updated INTEGER NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS lines (
+         job INTEGER NOT NULL REFERENCES jobs ON DELETE CASCADE,
+         position INTEGER NOT NULL,
+         body TEXT NOT NULL,
+         PRIMARY KEY (job, position)
+     );",
+    "ALTER TABLE jobs RENAME TO bots;
+     ALTER TABLE bots RENAME COLUMN title TO latest;
+     ALTER TABLE lines RENAME COLUMN job TO bot;
+     ALTER TABLE bots ADD COLUMN name TEXT NOT NULL DEFAULT '';
+     ALTER TABLE bots ADD COLUMN role TEXT NOT NULL DEFAULT '';
+     ALTER TABLE bots ADD COLUMN shape INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE bots ADD COLUMN color INTEGER NOT NULL DEFAULT 0;
+     UPDATE bots SET name = 'Bot ' || id, shape = 1 + id % 8, color = 1 + id % 9;
+     INSERT INTO bots (id, name, folder, updated) VALUES (0, 'Numo', '', 0);",
+];
 
 pub struct Record {
     database: Mutex<Connection>,
@@ -80,90 +129,101 @@ pub struct Record {
 impl Record {
     pub fn open(path: &Path) -> Result<Self> {
         let database = Connection::open(path)?;
-        database.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS jobs (
-                 id INTEGER PRIMARY KEY,
-                 folder TEXT NOT NULL,
-                 title TEXT NOT NULL DEFAULT '',
-                 plan TEXT NOT NULL DEFAULT '{\"goal\":\"\",\"steps\":[]}',
-                 session TEXT,
-                 ask_first INTEGER NOT NULL DEFAULT 1,
-                 updated INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS lines (
-                 job INTEGER NOT NULL REFERENCES jobs ON DELETE CASCADE,
-                 position INTEGER NOT NULL,
-                 body TEXT NOT NULL,
-                 PRIMARY KEY (job, position)
-             );",
-        )?;
+        database.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        let version: usize =
+            database.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? as usize;
+        for (step, change) in HISTORY.iter().enumerate().skip(version) {
+            let done = step + 1;
+            database
+                .execute_batch(&format!("BEGIN; {change} PRAGMA user_version = {done}; COMMIT;"))?;
+        }
         Ok(Self { database: Mutex::new(database) })
     }
 
-    pub fn create(&self, folder: &Path) -> Result<i64> {
+    pub fn create(&self, name: &str, role: &str, look: Look) -> Result<Bot> {
         let database = self.database.lock().unwrap();
         database.execute(
-            "INSERT INTO jobs (folder, updated) VALUES (?1, ?2)",
-            params![folder.to_string_lossy(), now()],
+            "INSERT INTO bots (name, role, shape, color, folder, updated)
+             VALUES (?1, ?2, ?3, ?4, '', ?5)",
+            params![name, role, look.shape, look.color, now()],
         )?;
-        Ok(database.last_insert_rowid())
+        let id = database.last_insert_rowid();
+        drop(database);
+        self.bot(id)
     }
 
-    pub fn jobs(&self) -> Result<Vec<JobInfo>> {
+    // Numo first, then whichever bot was busy last.
+    pub fn bots(&self) -> Result<Vec<Bot>> {
         let database = self.database.lock().unwrap();
         let mut query = database.prepare(
-            "SELECT id, folder, title, plan, session, ask_first, updated FROM jobs
-             ORDER BY updated DESC, id DESC",
+            "SELECT id, name, role, shape, color, folder, latest, plan, session, ask_first, updated
+             FROM bots ORDER BY id != 0, updated DESC, id DESC",
         )?;
-        let jobs = query.query_map([], |row| {
-            Ok(JobInfo {
+        let bots = query.query_map([], |row| {
+            Ok(Bot {
                 id: row.get(0)?,
-                folder: PathBuf::from(row.get::<_, String>(1)?),
-                title: row.get(2)?,
-                plan: from_json(&row.get::<_, String>(3)?)?,
-                session: row.get(4)?,
-                ask_first: row.get(5)?,
-                updated: row.get(6)?,
+                name: row.get(1)?,
+                role: row.get(2)?,
+                look: Look { shape: row.get(3)?, color: row.get(4)? },
+                folder: Some(row.get::<_, String>(5)?).filter(|f| !f.is_empty()).map(PathBuf::from),
+                latest: row.get(6)?,
+                plan: from_json(&row.get::<_, String>(7)?)?,
+                session: row.get(8)?,
+                ask_first: row.get(9)?,
+                updated: row.get(10)?,
             })
         })?;
-        jobs.collect()
+        bots.collect()
     }
 
-    pub fn job(&self, id: i64) -> Result<JobInfo> {
-        let found = self.jobs()?.into_iter().find(|job| job.id == id);
+    pub fn bot(&self, id: i64) -> Result<Bot> {
+        let found = self.bots()?.into_iter().find(|bot| bot.id == id);
         found.ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 
-    pub fn save(&self, job: &JobInfo) -> Result<()> {
+    pub fn save(&self, bot: &mut Bot) -> Result<()> {
+        bot.updated = now();
+        let folder = bot.folder.as_ref().map(|folder| folder.to_string_lossy()).unwrap_or_default();
         self.database.lock().unwrap().execute(
-            "UPDATE jobs SET title = ?2, plan = ?3, session = ?4, ask_first = ?5, updated = ?6
+            "UPDATE bots SET name = ?2, role = ?3, shape = ?4, color = ?5, folder = ?6, latest = ?7,
+                 plan = ?8, session = ?9, ask_first = ?10, updated = ?11
              WHERE id = ?1",
-            params![job.id, job.title, json(&job.plan), job.session, job.ask_first, now()],
+            params![
+                bot.id,
+                bot.name,
+                bot.role,
+                bot.look.shape,
+                bot.look.color,
+                folder,
+                bot.latest,
+                json(&bot.plan),
+                bot.session,
+                bot.ask_first,
+                bot.updated,
+            ],
         )?;
         Ok(())
     }
 
-    // Forgets the job. The files it worked on are never touched.
+    // Forgets the bot. The files it worked on are never touched.
     pub fn forget(&self, id: i64) -> Result<()> {
-        self.database.lock().unwrap().execute("DELETE FROM jobs WHERE id = ?1", [id])?;
+        self.database.lock().unwrap().execute("DELETE FROM bots WHERE id = ?1", [id])?;
         Ok(())
     }
 
-    pub fn lines(&self, job: i64) -> Result<Vec<Line>> {
+    pub fn lines(&self, bot: i64) -> Result<Vec<Line>> {
         let database = self.database.lock().unwrap();
         let mut query =
-            database.prepare("SELECT body FROM lines WHERE job = ?1 ORDER BY position")?;
-        let lines = query.query_map([job], |row| from_json(&row.get::<_, String>(0)?))?;
+            database.prepare("SELECT body FROM lines WHERE bot = ?1 ORDER BY position")?;
+        let lines = query.query_map([bot], |row| from_json(&row.get::<_, String>(0)?))?;
         lines.collect()
     }
 
-    pub fn save_line(&self, job: i64, position: usize, line: &Line) -> Result<()> {
+    pub fn save_line(&self, bot: i64, position: usize, line: &Line) -> Result<()> {
         self.database.lock().unwrap().execute(
-            "INSERT INTO lines (job, position, body) VALUES (?1, ?2, ?3)
-             ON CONFLICT (job, position) DO UPDATE SET body = excluded.body",
-            params![job, position as i64, json(line)],
+            "INSERT INTO lines (bot, position, body) VALUES (?1, ?2, ?3)
+             ON CONFLICT (bot, position) DO UPDATE SET body = excluded.body",
+            params![bot, position as i64, json(line)],
         )?;
         Ok(())
     }
@@ -179,7 +239,7 @@ fn from_json<T: DeserializeOwned>(text: &str) -> Result<T> {
     })
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }
 
@@ -189,30 +249,55 @@ mod tests {
     use crate::folder::tests::scratch;
 
     #[test]
-    fn a_job_survives_a_restart() {
+    fn a_bot_survives_a_restart() {
         let base = scratch("record");
         let path = base.join("numo.db");
         let (id, saved) = {
             let record = Record::open(&path).unwrap();
-            let id = record.create(Path::new("/Receipts")).unwrap();
-            let mut job = record.job(id).unwrap();
-            assert!(job.ask_first);
-            job.title = "March receipts".into();
-            job.plan.steps.push(Step { title: "Read them".into(), status: Status::Doing });
-            job.plan.facts.push("Totals are in USD".into());
-            job.session = Some("abc".into());
-            record.save(&job).unwrap();
-            record.save_line(id, 0, &Line::Ask("Sort these".into())).unwrap();
-            record.save_line(id, 1, &Line::Reply("Wor".into())).unwrap();
-            record.save_line(id, 1, &Line::Reply("Working".into())).unwrap();
-            (id, record.job(id).unwrap())
+            let look = Look { shape: 3, color: 4 };
+            let mut bot = record.create("Receipts", "Sorts receipts", look).unwrap();
+            assert!(bot.ask_first && !bot.leads() && bot.folder.is_none() && bot.look == look);
+            bot.folder = Some("/Receipts".into());
+            bot.plan.steps.push(Step { title: "Read them".into(), status: Status::Doing });
+            bot.plan.facts.push("Totals are in USD".into());
+            bot.session = Some("abc".into());
+            record.save(&mut bot).unwrap();
+            record.save_line(bot.id, 0, &Line::Ask("Sort these".into())).unwrap();
+            record.save_line(bot.id, 1, &Line::Reply("Wor".into())).unwrap();
+            record.save_line(bot.id, 1, &Line::Reply("Working".into())).unwrap();
+            (bot.id, bot)
         };
         let record = Record::open(&path).unwrap();
-        assert_eq!(record.job(id).unwrap(), saved);
+        assert_eq!(record.bot(id).unwrap(), saved);
         let lines = vec![Line::Ask("Sort these".into()), Line::Reply("Working".into())];
         assert_eq!(record.lines(id).unwrap(), lines);
+        assert!(record.bots().unwrap()[0].leads(), "Numo comes first");
         record.forget(id).unwrap();
-        assert!(record.jobs().unwrap().is_empty() && record.lines(id).unwrap().is_empty());
+        assert_eq!(record.bots().unwrap().len(), 1);
+        assert!(record.lines(id).unwrap().is_empty());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn jobs_from_the_first_version_become_bots() {
+        let base = scratch("upgrade");
+        let path = base.join("numo.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(HISTORY[0]).unwrap();
+        old.execute_batch(
+            "INSERT INTO jobs (id, folder, title, updated) VALUES (1, '/Receipts', 'Sort', 5);
+             INSERT INTO lines VALUES (1, 0, '{\"Ask\":\"Sort these\"}');",
+        )
+        .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let record = Record::open(&path).unwrap();
+            let bots = record.bots().unwrap();
+            assert_eq!(bots.len(), 2);
+            assert_eq!((bots[0].name.as_str(), bots[1].name.as_str()), ("Numo", "Bot 1"));
+            assert_eq!(bots[1].folder.as_deref(), Some(Path::new("/Receipts")));
+            assert_eq!(record.lines(1).unwrap(), vec![Line::Ask("Sort these".into())]);
+        }
         std::fs::remove_dir_all(base).unwrap();
     }
 }

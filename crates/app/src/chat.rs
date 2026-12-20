@@ -1,4 +1,4 @@
-use std::{collections::HashMap, env, fs, io, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, env, fs, io, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui_kit::component::{
     Theme,
@@ -7,11 +7,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use numo_core::{
-    Answer, Folder, Job, JobInfo, Line, Places, Record, Update,
-    claude_code::{self, Account},
+    Answer, Bot, Job, Line, Look, Places, Record, Status, Update,
+    claude_code::{self, Account, SignIn},
 };
 
-use crate::{NewJob, Stop, UseKey, UsePlan};
+use crate::{
+    AddFolder, NewBot, Stop, UseKey, UsePlan,
+    face::{COLORS, SHAPES},
+};
 
 // The name of Numo's entry in the Mac's keychain.
 const KEY: &str = "numo-anthropic-api-key";
@@ -24,6 +27,7 @@ pub enum Start {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Stage {
+    Checking,
     Ready,
     NoClaudeCode,
     SignedOut,
@@ -31,35 +35,57 @@ pub enum Stage {
     EnterKey,
 }
 
-pub struct OpenJob {
-    // Only a made-up trial job has none.
+pub struct OpenBot {
+    // Only a made-up trial bot has none.
     pub job: Option<Job>,
-    pub info: JobInfo,
+    pub bot: Bot,
     pub lines: Vec<Line>,
     pub working: bool,
     pub problem: Option<SharedString>,
     pub _updates: Task<()>,
 }
 
+// The form for a new bot, or for one the user is changing.
+pub struct Editing {
+    pub id: Option<i64>,
+    pub look: Look,
+}
+
 pub struct Chat {
     pub stage: Stage,
+    // False until a new user leaves the welcome screen.
+    pub started: bool,
     pub problem: Option<SharedString>,
-    pub jobs: Vec<JobInfo>,
-    pub open: HashMap<i64, OpenJob>,
+    pub bots: Vec<Bot>,
+    pub open: HashMap<i64, OpenBot>,
     pub current: Option<i64>,
+    pub editing: Option<Editing>,
+    pub details: bool,
     pub scroller: Entity<MessageScrollerState>,
     pub composer: Entity<TextareaState>,
     pub key: Entity<InputState>,
+    pub name: Entity<InputState>,
+    pub role: Entity<TextareaState>,
     pub focus: FocusHandle,
     api_key: Option<String>,
     record: Option<Arc<Record>>,
-    _subscriptions: [Subscription; 4],
+    signing_in: Option<Task<()>>,
+    _subscriptions: [Subscription; 6],
 }
 
-impl OpenJob {
+impl OpenBot {
     // The card waiting for an answer, if there is one.
     pub fn asking(&self) -> Option<usize> {
         self.lines.iter().rposition(|line| matches!(line, Line::Card { answer: None, .. }))
+    }
+
+    pub fn doing(&self) -> SharedString {
+        let step = self.bot.plan.steps.iter().find(|step| step.status == Status::Doing);
+        match (self.asking(), step) {
+            (Some(_), _) => "Waiting for you".into(),
+            (_, Some(step)) => step.title.clone().into(),
+            _ => "Working on it".into(),
+        }
     }
 }
 
@@ -70,9 +96,14 @@ impl Chat {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
                 .submit_on_enter(true)
-                .placeholder("What should Numo do here?")
+                .placeholder("Message")
         });
         let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("sk-ant-…"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let role = cx.new(|cx| {
+            let role = TextareaState::new(window, cx).auto_grow(3, 6);
+            role.placeholder("What should this bot take care of?")
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let subscriptions =
@@ -88,23 +119,36 @@ impl Chat {
                         _ => {}
                     }
                 }),
+                cx.observe(&name, |_, _, cx| cx.notify()),
+                // Back from installing Claude Code, so look for it again.
+                cx.observe_window_activation(window, |chat, window, cx| {
+                    if window.is_window_active() && chat.stage == Stage::NoClaudeCode {
+                        chat.check_account(window, cx);
+                    }
+                }),
                 cx.on_app_quit(|chat, _| {
                     chat.open.clear();
                     async {}
                 }),
             ];
         let mut chat = Self {
-            stage: Stage::Ready,
+            stage: Stage::Checking,
+            started: false,
             problem: None,
-            jobs: Vec::new(),
+            bots: Vec::new(),
             open: HashMap::new(),
             current: None,
+            editing: None,
+            details: false,
             scroller,
             composer,
             key,
+            name,
+            role,
             focus,
             api_key: None,
             record: None,
+            signing_in: None,
             _subscriptions: subscriptions,
         };
         if let Start::Trial = start {
@@ -113,13 +157,18 @@ impl Chat {
         }
         match home().and_then(|home| {
             let record = Record::open(&home.join("numo.db")).map_err(io::Error::other)?;
-            Ok((record.jobs().map_err(io::Error::other)?, record))
+            Ok((record.bots().map_err(io::Error::other)?, record))
         }) {
-            Ok((jobs, record)) => (chat.jobs, chat.record) = (jobs, Some(Arc::new(record))),
-            Err(error) => chat.problem = Some(format!("Can't open your jobs: {error}").into()),
+            Ok((bots, record)) => (chat.bots, chat.record) = (bots, Some(Arc::new(record))),
+            Err(error) => chat.problem = Some(format!("Can't open your bots: {error}").into()),
         }
+        chat.started = chat.bots.iter().any(|bot| !bot.latest.is_empty());
         if let Start::Folder(folder) = start {
-            chat.start_job(folder, window, cx);
+            chat.started = true;
+            chat.open_bot(0, window, cx);
+            chat.use_folder(folder, cx);
+        } else if chat.started {
+            chat.open_bot(0, window, cx);
         }
         let saved = cx.read_credentials(KEY);
         cx.spawn_in(window, async move |chat, cx| {
@@ -134,7 +183,7 @@ impl Chat {
         chat
     }
 
-    pub fn current(&self) -> Option<&OpenJob> {
+    pub fn current(&self) -> Option<&OpenBot> {
         self.open.get(&self.current?)
     }
 
@@ -148,12 +197,15 @@ impl Chat {
         });
         cx.spawn_in(window, async move |chat, cx| {
             let account = account.await;
-            _ = chat.update(cx, |chat, cx| {
+            _ = chat.update_in(cx, |chat, window, cx| {
                 chat.stage = match account {
                     Account::NotInstalled => Stage::NoClaudeCode,
                     Account::SignedOut => Stage::SignedOut,
                     Account::SignedIn => Stage::Ready,
                 };
+                if chat.stage == Stage::Ready && chat.current.is_none() {
+                    chat.open_bot(0, window, cx);
+                }
                 cx.notify();
             });
         })
@@ -164,23 +216,40 @@ impl Chat {
         self.stage = Stage::SigningIn;
         self.problem = None;
         cx.notify();
-        let sign_in = cx.background_spawn(async { claude_code::sign_in() });
-        cx.spawn_in(window, async move |chat, cx| {
-            let result = sign_in.await;
+        // Replacing or dropping this task also ends the sign-in it was waiting for.
+        self.signing_in = Some(cx.spawn_in(window, async move |chat, cx| {
+            let result = async {
+                let mut sign_in = SignIn::start()?;
+                while !sign_in.finished()? {
+                    cx.background_executor().timer(Duration::from_millis(300)).await;
+                }
+                io::Result::Ok(())
+            };
+            let result = result.await;
             _ = chat.update_in(cx, |chat, window, cx| {
                 chat.problem = result.err().map(|error| error.to_string().into());
                 chat.check_account(window, cx);
             });
-        })
-        .detach();
+        }));
     }
 
-    // Open jobs hold the old connection, so they're opened again.
+    pub fn cancel_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.signing_in = None;
+        self.check_account(window, cx);
+    }
+
+    pub fn get_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.started = true;
+        self.composer.update(cx, |composer, cx| composer.focus(window, cx));
+        cx.notify();
+    }
+
+    // Open bots hold the old connection, so they're opened again.
     fn connect_with(&mut self, key: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.api_key = key;
         self.open.clear();
         if let Some(id) = self.current {
-            self.open_job(id, window, cx);
+            self.open_bot(id, window, cx);
         }
         self.check_account(window, cx);
     }
@@ -229,47 +298,129 @@ impl Chat {
         .detach();
     }
 
-    pub fn new_job(&mut self, _: &NewJob, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn new_bot(&mut self, _: &NewBot, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stage != Stage::Ready {
+            return;
+        }
+        let made = self.bots.len() as u8;
+        let look =
+            Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % COLORS.len() as u8 };
+        self.edit(None, "", "", look, window, cx);
+    }
+
+    pub fn change_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bot) = self.current().map(|open| open.bot.clone()) else { return };
+        self.edit(Some(bot.id), &bot.name, &bot.role, bot.look, window, cx);
+    }
+
+    pub fn edit(
+        &mut self,
+        id: Option<i64>,
+        name: &str,
+        role: &str,
+        look: Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.started = true;
+        self.problem = None;
+        self.editing = Some(Editing { id, look });
+        self.name.update(cx, |input, cx| {
+            input.set_value(name.to_owned(), window, cx);
+            input.focus(window, cx);
+        });
+        self.role.update(cx, |input, cx| input.set_value(role.to_owned(), window, cx));
+        cx.notify();
+    }
+
+    pub fn choose_look(&mut self, look: Look, cx: &mut Context<Self>) {
+        if let Some(editing) = &mut self.editing {
+            editing.look = look;
+        }
+        cx.notify();
+    }
+
+    pub fn save_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Editing { id, look }) = self.editing else { return };
+        let name = self.name.read(cx).value().trim().to_owned();
+        let role = self.role.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        // Numo calls bots by name, so two can't share one.
+        let same = |bot: &Bot| Some(bot.id) != id && bot.name.eq_ignore_ascii_case(&name);
+        if self.bots.iter().any(same) {
+            self.problem = Some(format!("You already have a bot called {name}.").into());
+            return cx.notify();
+        }
+        match id {
+            Some(id) => {
+                if let Some(job) = self.open.get(&id).and_then(|open| open.job.as_ref()) {
+                    job.edit(&name, &role, look);
+                }
+                self.close_form(window, cx);
+            }
+            None => {
+                let Some(record) = &self.record else { return };
+                match record.create(&name, &role, look) {
+                    Ok(bot) => {
+                        let id = bot.id;
+                        self.bots.insert(1.min(self.bots.len()), bot);
+                        self.open_bot(id, window, cx);
+                    }
+                    Err(error) => {
+                        self.problem = Some(format!("Couldn't make this bot: {error}").into());
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.editing, self.problem) = (None, None);
+        self.composer.update(cx, |composer, cx| composer.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn add_folder(&mut self, _: &AddFolder, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stage != Stage::Ready || self.editing.is_some() {
+            return;
+        }
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
             prompt: Some("Choose folder".into()),
         });
+        let asked_for = self.current;
         cx.spawn_in(window, async move |chat, cx| {
             let Ok(Ok(Some(mut folders))) = picked.await else { return };
             let Some(folder) = folders.pop() else { return };
-            _ = chat.update_in(cx, |chat, window, cx| chat.start_job(folder, window, cx));
+            _ = chat.update(cx, |chat, cx| {
+                if chat.current == asked_for {
+                    chat.use_folder(folder, cx);
+                }
+            });
         })
         .detach();
     }
 
-    fn start_job(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(record) = self.record.clone() else { return };
-        let made = Folder::open(&folder).and_then(|folder| {
-            let id = record.create(folder.root()).map_err(io::Error::other)?;
-            record.job(id).map_err(io::Error::other)
-        });
-        match made {
-            Ok(info) => {
-                let id = info.id;
-                self.jobs.insert(0, info);
-                self.open_job(id, window, cx);
-            }
-            Err(error) => {
-                self.problem = Some(format!("Can't use {}: {error}.", folder.display()).into());
-                cx.notify();
-            }
-        }
+    fn use_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let Some(open) = self.current.and_then(|id| self.open.get_mut(&id)) else { return };
+        let Some(job) = &open.job else { return };
+        let failed = |error| format!("Can't use {}: {error}.", folder.display()).into();
+        open.problem = job.use_folder(&folder).err().map(failed);
+        cx.notify();
     }
 
-    pub fn open_job(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.problem = None;
+    pub fn open_bot(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        (self.problem, self.editing) = (None, None);
         if !self.open.contains_key(&id) {
             match self.load(id, cx) {
                 Ok(open) => _ = self.open.insert(id, open),
                 Err(error) => {
-                    self.problem = Some(format!("Can't open this job: {error}.").into());
+                    self.problem = Some(format!("Can't open this bot: {error}.").into());
                     return cx.notify();
                 }
             }
@@ -284,7 +435,7 @@ impl Chat {
         cx.notify();
     }
 
-    fn load(&self, id: i64, cx: &mut Context<Self>) -> io::Result<OpenJob> {
+    fn load(&self, id: i64, cx: &mut Context<Self>) -> io::Result<OpenBot> {
         let record = self.record.clone().ok_or_else(|| io::Error::other("no records"))?;
         let places = Places {
             home: home()?,
@@ -301,8 +452,8 @@ impl Chat {
                 }
             }
         });
-        Ok(OpenJob {
-            info: job.info(),
+        Ok(OpenBot {
+            bot: job.bot(),
             lines: job.lines(),
             job: Some(job),
             working: false,
@@ -329,11 +480,15 @@ impl Chat {
                     });
                 }
             }
-            Update::Job(info) => {
-                // The job that just moved on goes to the top of the list.
-                self.jobs.retain(|job| job.id != id);
-                self.jobs.insert(0, info.clone());
-                open.info = info;
+            Update::Bot(bot) => {
+                // The one that just moved on goes to the top, under Numo.
+                self.bots.retain(|other| other.id != id);
+                let place = if bot.leads() { 0 } else { 1.min(self.bots.len()) };
+                self.bots.insert(place, bot.clone());
+                // A new plan is worth showing once. After that it's up to the user.
+                self.details |=
+                    showing && open.bot.plan.steps.is_empty() && !bot.plan.steps.is_empty();
+                open.bot = bot;
             }
             Update::Working(working) => open.working = working,
             Update::Problem(problem) => open.problem = Some(problem.into()),
@@ -386,27 +541,32 @@ impl Chat {
     pub fn forget(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let sure = window.prompt(
             PromptLevel::Warning,
-            "Forget this job?",
-            Some("The chat goes, and its changes can't be undone any more. Your files stay as they are."),
-            &["Forget", "Cancel"],
+            "Remove this bot?",
+            Some("Its chat goes too, and its changes can't be undone any more. Your files stay as they are."),
+            &["Remove", "Cancel"],
             cx,
         );
-        cx.spawn(async move |chat, cx| {
+        cx.spawn_in(window, async move |chat, cx| {
             if sure.await != Ok(0) {
                 return;
             }
-            _ = chat.update(cx, |chat, cx| {
+            _ = chat.update_in(cx, |chat, window, cx| {
                 // Closing it first stops any work still going on.
                 chat.open.remove(&id);
                 let forgotten = chat.record.as_ref().map(|record| record.forget(id));
                 if let Some(Err(error)) = forgotten {
-                    chat.problem = Some(format!("Couldn't forget this job: {error}").into());
+                    chat.problem = Some(format!("Couldn't remove this bot: {error}").into());
                 } else {
-                    chat.jobs.retain(|job| job.id != id);
-                    _ = home().map(|home| fs::remove_dir_all(home.join(format!("backups/{id}"))));
+                    chat.bots.retain(|bot| bot.id != id);
+                    _ = home().map(|home| {
+                        _ = fs::remove_dir_all(home.join(format!("backups/{id}")));
+                        // Set aside, so a later bot with this number can't see its files.
+                        let kept = format!("bots/{id}-removed-{}", numo_core::now());
+                        fs::rename(home.join(format!("bots/{id}")), home.join(kept))
+                    });
                 }
                 if chat.current == Some(id) {
-                    chat.current = None;
+                    chat.open_bot(0, window, cx);
                 }
                 cx.notify();
             });
