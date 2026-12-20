@@ -46,9 +46,12 @@ pub fn text(path: &Path) -> io::Result<Option<String>> {
         "doc" | "docx" | "rtf" | "odt" => {
             let output = Command::new("/usr/bin/textutil")
                 // A crafted document mustn't be able to fetch anything.
-                .args(["-convert", "txt", "-stdout", "-noload", "-format", &kind])
+                .args(["-convert", "txt", "-stdout", "-noload"])
                 .arg(path)
                 .output()?;
+            if !output.status.success() {
+                return Err(io::Error::other("Numo couldn't open that document"));
+            }
             Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
         }
         _ => Ok(String::from_utf8(fs::read(path)?).ok().filter(|text| !text.contains('\0'))),
@@ -120,6 +123,13 @@ mod tests {
             assert!(made.unwrap().success());
             let Content::Text(word) = read(&base.join("a.docx"), 1).unwrap() else { panic!() };
             assert!(contains(&word, "total: usd 120.00"));
+
+            // Banks often export a web page and call it a Word file.
+            fs::write(base.join("export.doc"), "<html><p>Total: USD 9.50</p></html>").unwrap();
+            let Content::Text(export) = read(&base.join("export.doc"), 1).unwrap() else {
+                panic!()
+            };
+            assert!(contains(&export, "Total: USD 9.50"), "{export}");
 
             let icon = "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns";
             assert!(matches!(read(Path::new(icon), 1).unwrap(), Content::Jpeg(_)));
