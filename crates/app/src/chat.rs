@@ -193,7 +193,7 @@ impl Chat {
     }
 
     pub fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.key.read(cx).value(cx).trim().to_owned();
+        let key = self.key.read(cx).value().trim().to_owned();
         if key.is_empty() {
             return;
         }
