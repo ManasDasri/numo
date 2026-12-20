@@ -1,0 +1,19 @@
+[package]
+name = "numo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# Lets a debug build be clicked, typed into and screenshotted from a script.
+driver = ["gpui-kit/driver"]
+
+[dependencies]
+numo-core = { path = "../core" }
+async-channel = "2"
+serde_json = "1"
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+# Compiles Metal shaders at startup, so full Xcode isn't needed.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
