@@ -20,10 +20,10 @@
 - Two crates: `core` (orchestrator, tools, storage) and `app` (the window), so the core can be tested without a screen.
 - Two ways to connect Claude, chosen on first launch:
   - **Claude plan:** Numo runs the unmodified Claude Code app already on your computer, and you sign in through Anthropic's own page. Numo never sees or stores that login.
-  - **API key:** Numo calls Claude directly through [Anthropic's official Rust SDK](https://github.com/anthropics/anthropic-sdk-rust).
+  - **API key:** the same Claude Code app, given the key and a dollar limit. This replaced a separate connection through Anthropic's Rust SDK, so there's one engine to maintain.
 - Why not our own "Sign in with Claude" button: [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) forbid it, but allow people to sign in to unmodified Claude Code themselves. Running it inside a product also means accepting their Commercial Terms. We ask Anthropic to confirm our setup before launch.
 - On the Claude plan route, Claude Code's built-in tools are switched off and it gets only Numo's, so undo and approvals work the same way on both.
-- Risks: GPUI (0.3) and the SDK (public beta, 0.3) can both change under us, so we pin versions. The SDK has no built-in tool loop, so we write ours, which approvals need anyway.
+- Risks: GPUI (0.3) can change under us, so we pin versions.
 - I found no measured GPUI vs Electron memory comparison, so step 1 produces one.
 
 **Safety, enforced in code**
@@ -33,7 +33,7 @@
 
 **Steps, each a PR with tests**
 1. Small GPUI trial: a streaming chat window with a long history. Measure app size, memory and startup against OpenMausBot, and check text input and screen readers. Your Mac lacks Apple's `metal` compiler, so this may need full Xcode. Also prove the Claude plan route: sign in, one streamed reply, one Numo tool call.
-2. `core`: orchestrator, job record, file tools, undo and spending limit, run on 20 realistic jobs through both connections. If helpers don't beat a single bot, drop them.
+2. `core`: orchestrator, job record, file tools, undo and spending limit, run on 20 realistic jobs through both connections. If helpers don't beat a single bot, drop them. First result, on 40 files: equally accurate but slower, so Numo reads alone up to about 50 files and the choice to keep them is still open.
 3. The real window: chat, live plan, approvals and restarts, plus tests with malicious documents.
 4. Gmail drafts, then approved sending. Check Google's review rules and cost first.
 5. Publish the comparison, then do a security review, signed installers and a public launch.
