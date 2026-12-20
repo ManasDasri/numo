@@ -29,6 +29,8 @@ const MAX_CALLS: usize = 200;
 const MAX_WORK: Duration = Duration::from_secs(30 * 60);
 const MAX_HELPERS: usize = 12;
 const HELPERS_AT_ONCE: usize = 3;
+const LEAD_DOLLARS: u32 = 5;
+const HELPER_DOLLARS: u32 = 1;
 // Helpers mostly read, so they use a lighter model and spend less of the user's plan.
 const HELPER_MODEL: &str = "sonnet";
 
@@ -315,6 +317,7 @@ impl Inner {
                 model: None,
                 resume: state.info.session.as_deref(),
                 keep: true,
+                dollars: LEAD_DOLLARS,
             },
             move |event| on_event(&job, run, event),
         )?;
@@ -575,6 +578,7 @@ impl Inner {
             model: Some(HELPER_MODEL),
             resume: None,
             keep: false,
+            dollars: HELPER_DOLLARS,
         };
         let mut session = Session::start(&self.places, &setup, move |event| match event {
             Event::TurnDone => _ = sender.send(Err("It finished without reporting back.".into())),

@@ -4,7 +4,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::Textarea,
+    input::{Input, Textarea},
     live_region::LiveRegion,
     message_scroller::MessageScroller,
     switch::Switch,
@@ -15,7 +15,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use numo_core::{Answer, Batch, Card, Change, Helper, HelperState, JobInfo, Line, Status};
 
 use crate::{
-    NewJob, Stop,
+    NewJob, Stop, UseKey,
     chat::{Chat, OpenJob, Stage},
 };
 
@@ -48,7 +48,10 @@ impl Render for Chat {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::new_job))
+            .track_focus(&self.focus)
             .on_action(cx.listener(Self::stop))
+            .on_action(cx.listener(Self::use_plan))
+            .on_action(cx.listener(Self::enter_key))
             .child(TitleBar::new().child(div().font_semibold().child("Numo")))
             .child(
                 h_flex()
@@ -75,6 +78,10 @@ impl Chat {
             Stage::SigningIn => {
                 ("Finish in your browser", "Numo carries on by itself once you're signed in.")
             }
+            Stage::EnterKey => (
+                "Paste your API key",
+                "It's kept in this Mac's keychain. Numo stops at $5 a run, plus $1 for each helper.",
+            ),
             Stage::Ready => (
                 "Choose a folder",
                 "Numo works only inside it, and asks before it changes anything.",
@@ -95,6 +102,18 @@ impl Chat {
                     .primary()
                     .label("Sign in")
                     .on_click(cx.listener(|chat, _, window, cx| chat.sign_in(window, cx))),
+                Button::new("enter-key").label("Use an API key").on_click(
+                    cx.listener(|chat, _, window, cx| chat.enter_key(&UseKey, window, cx)),
+                ),
+            ],
+            Stage::EnterKey => vec![
+                Button::new("save-key")
+                    .primary()
+                    .label("Use this key")
+                    .on_click(cx.listener(|chat, _, window, cx| chat.save_key(window, cx))),
+                Button::new("no-key")
+                    .label("Cancel")
+                    .on_click(cx.listener(|chat, _, window, cx| chat.check_account(window, cx))),
             ],
             Stage::Ready => vec![
                 Button::new("folder")
@@ -114,6 +133,10 @@ impl Chat {
             .gap_2()
             .child(tied(knot, px(13.), div().text_3xl().font_semibold().child(title)))
             .child(div().max_w(px(420.)).text_color(cx.theme().muted_foreground).child(body))
+            .when(self.stage == Stage::EnterKey, |content| {
+                let key = Input::new(&self.key).aria_label("API key");
+                content.child(div().max_w(px(420.)).pt_3().child(key))
+            })
             .child(h_flex().gap_2().pt_4().children(actions))
             .children(problem(self.problem.clone(), cx));
         div().relative().size_full().child(thread(cx)).child(column(content).size_full())

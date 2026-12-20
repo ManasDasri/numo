@@ -14,7 +14,9 @@ You need a Mac, [Rust](https://rustup.rs) and [Claude Code](https://code.claude.
 cargo run --release
 ```
 
-Numo runs the Claude Code app already on your computer. If you aren't signed in, it opens Claude Code's own sign-in page. Numo never sees or stores that login. Replies count towards your Claude plan's limits.
+Numo runs the Claude Code app already on your computer. If you aren't signed in, it opens Claude Code's own sign-in page. Numo never sees or stores that login, and replies count towards your Claude plan's limits.
+
+You can use an Anthropic API key instead, from the Numo menu. It's kept in your Mac's keychain and passed only to Claude Code. Each run stops at $5, plus $1 for each helper.
 
 What it reads from your folder is sent to Anthropic, the same as when you use Claude Code yourself.
 

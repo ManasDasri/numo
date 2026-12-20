@@ -27,11 +27,14 @@ pub enum Account {
     SignedIn,
 }
 
-#[derive(Clone, Debug)]
+const SIGN_IN: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
 pub struct Places {
     pub home: PathBuf,
     pub numo: PathBuf,
     pub claude: PathBuf,
+    // Without one, Claude Code uses the plan it's signed in to.
+    pub api_key: Option<String>,
 }
 
 pub struct Setup<'a> {
@@ -40,6 +43,8 @@ pub struct Setup<'a> {
     pub model: Option<&'a str>,
     pub resume: Option<&'a str>,
     pub keep: bool,
+    // The most one run may spend when an API key pays for it.
+    pub dollars: u32,
 }
 
 // Apps opened from Finder don't get the shell's PATH, so check the usual folders too.
@@ -52,9 +57,14 @@ pub fn find() -> io::Result<PathBuf> {
     found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Claude Code isn't installed."))
 }
 
+// A key left over in the user's shell would quietly bill it instead of their plan.
+fn plan_only(command: &mut Command) -> &mut Command {
+    SIGN_IN.iter().fold(command, |command, name| command.env_remove(name))
+}
+
 pub fn account() -> Account {
     let Ok(claude) = find() else { return Account::NotInstalled };
-    let status = Command::new(claude).args(["auth", "status"]).stdin(Stdio::null()).output();
+    let status = plan_only(Command::new(claude).args(["auth", "status"])).output();
     let signed_in = status
         .ok()
         .and_then(|status| serde_json::from_slice::<Value>(&status.stdout).ok())
@@ -99,6 +109,13 @@ impl Session {
             // A card can wait on the user for as long as they like.
             .env("MCP_TOOL_TIMEOUT", "86400000")
             .current_dir(&places.home);
+        // Never as an argument, where other programs could read it.
+        if let Some(key) = &places.api_key {
+            command.env(SIGN_IN[0], key).env_remove(SIGN_IN[1]);
+            command.args(["--max-budget-usd", &setup.dollars.to_string()]);
+        } else {
+            plan_only(&mut command);
+        }
         if let Some(model) = setup.model {
             command.args(["--model", model]);
         }
@@ -161,6 +178,12 @@ fn parse(line: &str) -> Option<Event> {
         ("stream_event", Some("content_block_delta")) if event["delta"]["type"] == "text_delta" => {
             Some(Event::Text(event["delta"]["text"].as_str()?.into()))
         }
+        ("result", _) if message["subtype"] == "error_max_budget_usd" => Some(Event::TurnFailed(
+            "Numo reached its spending limit. Say \"carry on\" to spend that much again.".into(),
+        )),
+        ("result", _) if message["api_error_status"] == 401 => Some(Event::TurnFailed(
+            "Claude didn't accept your sign-in. You can change it in the Numo menu.".into(),
+        )),
         ("result", _) if message["is_error"] == true => {
             let reason = message["result"].as_str().or(message["errors"][0].as_str());
             Some(Event::TurnFailed(reason.unwrap_or("Claude couldn't finish that reply.").into()))
@@ -197,6 +220,19 @@ mod tests {
             (
                 r#"{"type":"result","is_error":true,"errors":["No conversation found"]}"#,
                 Some(Event::TurnFailed("No conversation found".into())),
+            ),
+            (
+                r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"errors":["Reached"]}"#,
+                Some(Event::TurnFailed(
+                    "Numo reached its spending limit. Say \"carry on\" to spend that much again."
+                        .into(),
+                )),
+            ),
+            (
+                r#"{"type":"result","is_error":true,"api_error_status":401,"result":"Invalid API key"}"#,
+                Some(Event::TurnFailed(
+                    "Claude didn't accept your sign-in. You can change it in the Numo menu.".into(),
+                )),
             ),
             (r#"{"type":"assistant","message":{}}"#, None),
             (r#"{"type":"something_new"}"#, None),

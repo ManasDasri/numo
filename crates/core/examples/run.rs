@@ -23,8 +23,12 @@ fn run(folder: &Path, request: &str) -> io::Result<()> {
     fs::create_dir_all(&home)?;
     let record = Arc::new(Record::open(&home.join("numo.db")).map_err(io::Error::other)?);
     let id = record.create(folder).map_err(io::Error::other)?;
-    let places =
-        Places { home: home.clone(), numo: env::current_exe()?, claude: claude_code::find()? };
+    let places = Places {
+        home: home.clone(),
+        numo: env::current_exe()?,
+        claude: claude_code::find()?,
+        api_key: None,
+    };
     let (sender, updates) = mpsc::channel();
     let job = Job::open(record, id, places, move |update| _ = sender.send(update))?;
     job.set_ask_first(false);
