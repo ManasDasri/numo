@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use numo_core::{Answer, Card, HelperState, Job, Line, Places, Record, Update};
+use numo_core::{Answer, Card, HelperState, Job, Line, Look, Places, Record, Update};
 use serde_json::{Value, json};
 
 struct Bench {
@@ -27,9 +27,17 @@ impl Bench {
         let base = base.canonicalize().unwrap();
         fs::write(base.join("Receipts/acme.txt"), "ACME\nTotal: USD 120.00").unwrap();
         fs::write(base.join("Receipts/studio.txt"), "Studio North\nTotal: USD 480.00").unwrap();
-        let record = Arc::new(Record::open(&base.join("home/numo.db")).unwrap());
-        let id = record.create(&base.join("Receipts")).unwrap();
-        Self { base, record, id, api_key: None }
+        let record = Arc::new(Record::open(&base.join("home/numo.db"), &"ab".repeat(32)).unwrap());
+        let mut bench = Self { base, record, id: 0, api_key: None };
+        bench.id = bench.add_bot("Receipts");
+        bench
+    }
+
+    fn add_bot(&self, folder: &str) -> i64 {
+        let mut bot = self.record.create(folder, "Sorts files", Look::default()).unwrap();
+        bot.folder = Some(self.base.join(folder));
+        self.record.save(&mut bot).unwrap();
+        bot.id
     }
 
     fn open(&self) -> (Job, Receiver<Update>) {
@@ -191,7 +199,7 @@ fn stopping_closes_open_cards() {
 
     job.send("still there?").unwrap();
     finish(&updates);
-    assert!(last_reply(&job).contains("heard: still there?"));
+    assert!(last_reply(&job).contains("still there?"));
 }
 
 #[test]
@@ -213,7 +221,7 @@ fn a_job_carries_on_after_a_restart() {
             json!({ "goal": "Sort receipts", "steps": [{ "title": "Read", "status": "doing" }] });
         let calls = json!([["set_plan", plan], ["remember", { "fact": "Use USD" }]]);
         run(&job, &updates, calls);
-        assert_eq!(job.info().title, "Sort receipts");
+        assert_eq!(job.bot().plan.goal, "Sort receipts");
         job.send(&tidy().to_string()).unwrap();
         open_card(&updates);
     }
@@ -222,25 +230,17 @@ fn a_job_carries_on_after_a_restart() {
         &job.lines().iter().rev().nth(1).unwrap(),
         Line::Card { card: Card::Changes { .. }, answer: Some(_) }
     ));
-    assert_eq!(job.info().session.as_deref(), Some("session-1"));
     job.send("carry on").unwrap();
     finish(&updates);
-    assert_eq!(last_reply(&job), "heard: carry on");
-    drop(job);
-
-    // Claude Code has lost the conversation, so Numo retells it.
-    let mut info = bench.record.job(bench.id).unwrap();
-    info.session = Some("forgotten".into());
-    bench.record.save(&info).unwrap();
-    let (job, updates) = bench.open();
-    job.send("and now?").unwrap();
-    wait_for(&updates, |update| matches!(update, Update::Added(Line::Reply(_))));
     let reply = last_reply(&job);
-    assert!(reply.contains("Use USD") && reply.contains("User: and now?"), "{reply}");
+    assert!(
+        reply.contains("Use USD") && reply.contains("<job_so_far>"),
+        "Numo retells it: {reply}"
+    );
+    assert!(reply.ends_with("carry on"));
 }
 
 #[test]
-
 fn a_typed_yes_answers_only_the_card_on_screen() {
     let bench = Bench::new("cards");
     let (job, updates) = bench.open();
@@ -266,7 +266,7 @@ fn jobs_running_side_by_side_never_share_a_folder() {
     let (first, first_updates) = bench.open();
     fs::create_dir_all(bench.base.join("Other")).unwrap();
     fs::write(bench.base.join("Other/private.txt"), "secret").unwrap();
-    bench.id = bench.record.create(&bench.base.join("Other")).unwrap();
+    bench.id = bench.add_bot("Other");
     let (second, second_updates) = bench.open();
 
     let read = json!([["list_files", {}], ["report", { "findings": "x", "evidence": [] }]]);
@@ -310,4 +310,69 @@ fn an_api_key_is_used_only_when_asked_for() {
     job.send("how do you pay?").unwrap();
     finish(&updates);
     assert!(last_reply(&job).ends_with("(sk-test, 5 dollars)"), "{}", last_reply(&job));
+}
+
+#[test]
+fn only_the_main_bot_can_bring_in_another() {
+    let mut bench = Bench::new("team");
+    let report = json!([["report", {
+        "findings": "ACME is 120",
+        "evidence": [{ "path": "acme.txt", "quote": "USD 120.00" }],
+    }]]);
+    let task = json!({ "name": "x", "bot": "receipts", "brief": report.to_string() });
+    let calls = json!([["delegate", { "tasks": [task] }]]);
+
+    bench.id = 0;
+    let (numo, updates) = bench.open();
+    let reply = run(&numo, &updates, calls.clone());
+    assert!(reply.contains("## Receipts\nACME is 120"), "{reply}");
+    numo.set_ask_first(false);
+    numo.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    numo.send("no").unwrap();
+    finish(&updates);
+    let reply = run(&numo, &updates, json!([["read_file", { "path": "acme.txt" }]]));
+    assert!(reply.contains("ERROR"), "Numo itself stays in its own folder: {reply}");
+    numo.send("who's here?").unwrap();
+    finish(&updates);
+    assert!(!last_reply(&numo).contains("about_you"), "said once, not every time");
+    bench.add_bot("Contracts");
+    numo.send("and now?").unwrap();
+    finish(&updates);
+    assert!(last_reply(&numo).contains("\"Contracts\": Sorts files"));
+
+    bench.id = bench.add_bot("Nosy");
+    fs::create_dir_all(bench.base.join("Nosy")).unwrap();
+    let (nosy, updates) = bench.open();
+    let reply = run(&nosy, &updates, calls.clone());
+    assert!(reply.contains("Only the bot that leads"), "{reply}");
+    bench.record.set_lead(bench.id).unwrap();
+    let reply = run(&nosy, &updates, calls.clone());
+    assert!(reply.contains("## Receipts\nACME is 120"), "{reply}");
+    let (numo, updates) = {
+        bench.id = 0;
+        drop(numo);
+        bench.open()
+    };
+    let reply = run(&numo, &updates, calls);
+    assert!(reply.contains("Only the bot that leads"), "Numo stepped down: {reply}");
+}
+
+#[test]
+fn a_bot_can_start_without_a_folder_and_move_to_one() {
+    let mut bench = Bench::new("move");
+    bench.id = bench.record.create("New", "", Look::default()).unwrap().id;
+    let (job, updates) = bench.open();
+    let read = json!([["read_file", { "path": "acme.txt" }]]);
+    assert!(run(&job, &updates, read.clone()).contains("ERROR"));
+    job.set_ask_first(false);
+    job.use_folder(&bench.base.join("Receipts")).unwrap();
+    assert!(job.bot().ask_first, "a new folder means asking again");
+    assert!(run(&job, &updates, read).contains("USD 120.00"));
+    drop(job);
+
+    fs::rename(bench.base.join("Receipts"), bench.base.join("Gone")).unwrap();
+    let (job, _updates) = bench.open();
+    assert_eq!(job.bot().folder, None);
+    assert!(matches!(job.lines().last(), Some(Line::Note(note)) if note.contains("Can't use")));
 }

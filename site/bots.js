@@ -1,0 +1,296 @@
+const $ = (selector) => document.querySelector(selector);
+const COLORS = { Black: "", Blue: "#2E6BFF", Violet: "#7A4DFF", Pink: "#E14FBF", Red: "#F7504A", Orange: "#FF8126", Yellow: "#E9A100", Green: "#2BAF59", Teal: "#0FA8A0", Brown: "#9A6A4A" };
+const SHAPES = ["Numo", "Circle", "Clover", "Pebble", "Drop", "Star", "Tall", "Dome", "Wide"];
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const BEHAVIOURS = {
+  "Code fixer": [7, "Teal", "Find and fix bugs in this project, one at a time. Change as little as you can, and tell me how to check each fix."],
+  Reviewer: [6, "Pink", "Review the code here like a careful teammate. Real bugs and security problems first. Skip matters of taste."],
+  "Docs writer": [4, "Blue", "Keep the README and docs true to the code. Short, plain sentences."],
+  Researcher: [2, "Violet", "Read papers and notes, then sum up what they agree and disagree on. Always quote the source."],
+  Receipts: [8, "Orange", "Sort receipts by month, keep a table of totals, and point out anything missing."],
+};
+
+const bots = [];
+const draw = (spot, drawing, color) => {
+  spot.innerHTML = drawing;
+  if (color !== undefined) {
+    const body = spot.querySelector("path");
+    body.setAttribute("class", color ? "" : "numo");
+    body.setAttribute("fill", color);
+  }
+  spot.eyes = spot.querySelector("g");
+};
+
+let mouse;
+function look() {
+  for (const spot of bots) {
+    const box = spot.getBoundingClientRect();
+    if (!box.width || box.bottom < 0 || box.top > innerHeight) continue;
+    const x = mouse.clientX - box.x - box.width / 2;
+    const y = mouse.clientY - box.y - box.height / 2;
+    const reach = Math.max(Math.hypot(x, y), box.width * 2);
+    spot.eyes.setAttribute("transform", `translate(${(18 * x) / reach} ${(17 * y) / reach})`);
+  }
+  mouse = null;
+}
+addEventListener("pointermove", (event) => {
+  if (!mouse) requestAnimationFrame(look);
+  mouse = event;
+});
+
+const option = (row, name, pressed, inside, pick) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.title = name;
+  button.setAttribute("aria-label", name);
+  button.setAttribute("aria-pressed", pressed);
+  button.append(inside);
+  button.addEventListener("click", () => {
+    for (const other of row.children) other.setAttribute("aria-pressed", other === button);
+    pick();
+  });
+  row.append(button);
+  return button;
+};
+const icon = (drawing, color) => {
+  const spot = document.createElement("i");
+  draw(spot, drawing, color);
+  return spot;
+};
+
+function maker(drawings) {
+  const made = { shape: 7, color: "Teal" };
+  const show = () => {
+    draw($("#made"), drawings[made.shape], COLORS[made.color]);
+    for (const [number, button] of [...$("#shapes").children].entries()) {
+      draw(button.firstChild, drawings[number + 1], COLORS[made.color]);
+      button.setAttribute("aria-pressed", number + 1 === made.shape);
+    }
+    for (const button of $("#colors").children) button.setAttribute("aria-pressed", button.title === made.color);
+  };
+  const rename = () => ($("#made-name").textContent = $("#bot-name").value || "No name yet");
+  SHAPES.slice(1).forEach((name, number) =>
+    option($("#shapes"), name, false, icon(drawings[number + 1], ""), () => { made.shape = number + 1; show(); }));
+  for (const [name, color] of Object.entries(COLORS)) {
+    const dot = document.createElement("i");
+    dot.style.background = color || "var(--ink)";
+    option($("#colors"), name, false, dot, () => { made.color = name; show(); });
+  }
+  for (const [name, [shape, color, role]] of Object.entries(BEHAVIOURS)) {
+    const pick = () => {
+      Object.assign(made, { shape, color });
+      $("#bot-name").value = name;
+      $("#role").textContent = role;
+      rename();
+      show();
+    };
+    option($("#behaviours"), name, name === "Code fixer", name, pick);
+  }
+  $("#role").textContent = BEHAVIOURS["Code fixer"][2];
+  $("#bot-name").addEventListener("input", rename);
+  show();
+}
+
+// Numo's face fills the screen, then shrinks into Numo as you scroll.
+const hero = $(".hero");
+function shrink() {
+  const box = hero.getBoundingClientRect();
+  if (box.bottom < 0) return;
+  const scrolled = Math.min(1, Math.max(0, -box.top / (box.height - innerHeight)));
+  const left = calm ? Number(scrolled < 0.3) : (1 - Math.min(1, scrolled / 0.7)) ** 2;
+  const size = $(".face").clientWidth;
+  const cover = (1.3 * Math.max(innerWidth, innerHeight)) / size;
+  $(".face path").style.transform = `scale(${1 + cover * left ** 1.4})`;
+  $(".face .eyes").style.transform = `translateY(${(-innerHeight * 0.32 * 200 * left) / size}px) scale(${1 + 1.5 * left})`;
+  $(".words").style.opacity = Math.max(0, left * 2.4 - 1.4);
+  $(".words").inert = left < 0.6;
+  hero.classList.toggle("shrunk", left < 0.06);
+}
+addEventListener("scroll", shrink, { passive: true });
+addEventListener("resize", shrink);
+shrink();
+
+const JOBS = {
+  "Fix a bug": {
+    who: "Code fixer",
+    ask: "The cart total comes out as NaN. Find out why and fix it.",
+    look: "Searched for total",
+    plan: ["Find where the total is added up", "Work out what goes wrong", "Fix it and say how to check"],
+    quotes: 2,
+    card: "Stop the cart loop from reading past the last item",
+    changes: [["src/total.js", "+1 −1", ["− for (let i = 0; i <= items.length; i++) {", "+ for (let i = 0; i < items.length; i++) {"]]],
+    done: "Fixed. The loop ran one step too far, so it added an item that isn't there. To check it, run node src/index.js: it should print 450.",
+  },
+  "Sort my receipts": {
+    who: "Receipts",
+    ask: "Sort these receipts by month and tell me what's missing.",
+    look: "Read 4 files",
+    plan: ["Read every receipt", "Group them by month", "Add a table of totals"],
+    quotes: 4,
+    card: "Sort 3 receipts by month and add a table of totals",
+    changes: [
+      ["scan(3).pdf", "to October/harbour-inn.pdf"],
+      ["IMG_2207.jpg", "to October/studio-north.jpg"],
+      ["receipt-final.pdf", "to November/acme-print.pdf"],
+      ["totals.csv", "is a new file, 4 lines"],
+    ],
+    done: "Sorted into October and November. One receipt, no-total.txt, has its total torn off, so I left it where it was. Ask the shop for a copy.",
+  },
+  "Compare papers": {
+    who: "Researcher",
+    ask: "What do these two sleep studies disagree on?",
+    look: "Read 2 files",
+    plan: ["Read both papers", "Compare what they found", "Quote the parts that differ"],
+    quotes: 3,
+    done: "They disagree on naps. The first says they “made no difference”. The second found people were “quicker after a short nap”. The second only tested 24 people, so I'd trust it less.",
+  },
+};
+
+const make = (tag, name, ...inside) => {
+  const made = document.createElement(tag);
+  if (name) made.className = name;
+  made.append(...inside);
+  return made;
+};
+
+function play(drawings) {
+  const [log, status, plan, people] = ["#log", "#status", "#plan", "#app-team"].map($);
+  const looks = { Numo: [0, ""] };
+  for (const name of ["Code fixer", "Receipts", "Researcher"]) looks[name] = [BEHAVIOURS[name][0], COLORS[BEHAVIOURS[name][1]]];
+  const bot = (name) => icon(drawings[looks[name][0]], looks[name][1]);
+  const rows = {};
+  for (const name of Object.keys(looks)) {
+    const said = make("small", "", "");
+    rows[name] = make("div", "", bot(name), make("span", "", make("b", "", name), said));
+    rows[name].said = said;
+    people.append(rows[name]);
+  }
+
+  let run = 0;
+  const caption = (text) => ($("#caption").textContent = text);
+  const add = (item) => {
+    log.append(item);
+    log.scrollTop = log.scrollHeight;
+    return item;
+  };
+  const working = (text, names = []) => {
+    const hop = make("i", "hop");
+    let shape = 1;
+    const shift = () => draw(hop, drawings[(shape = (shape % 8) + 1)], "");
+    shift();
+    if (!calm) hop.addEventListener("animationiteration", shift);
+    status.replaceChildren(...(text ? [hop, text] : []));
+    for (const name in rows) {
+      rows[name].firstChild.classList.toggle("hop", names.includes(name));
+      rows[name].said.textContent = names.includes(name) ? "Working on it" : name === "Numo" ? "Main bot" : "Ready";
+    }
+  };
+
+  const start = async (name) => {
+    const job = JOBS[name];
+    const mine = ++run;
+    // Anything still waiting stops here once another job starts.
+    const wait = (time) => new Promise((go) => setTimeout(() => mine === run && go(), time));
+    const tick = (done) => [...plan.querySelectorAll("li")].forEach((step, number) => (step.className = number < done ? "done" : number === done ? "doing" : ""));
+    const answer = (...choices) => new Promise((go) => {
+      const buttons = make("div", "actions", ...choices.map((choice, number) => {
+        const button = make("button", number ? "button quiet" : "button", choice);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          buttons.remove();
+          if (mine === run) go(number);
+        });
+        return button;
+      }));
+      log.lastElementChild.append(buttons);
+      log.scrollTop = log.scrollHeight;
+    });
+
+    log.replaceChildren();
+    plan.replaceChildren();
+    add(make("p", "you", job.ask));
+    working("Working on it", ["Numo"]);
+    caption("You ask the main bot, in plain words.");
+    await wait(1700);
+    plan.replaceChildren(make("b", "", "Plan"), make("ol", "", ...job.plan.map((step) => make("li", "", step))));
+    tick(0);
+    caption("It writes a plan you can follow.");
+    await wait(1900);
+    const state = make("small", "", "Reading");
+    add(make("div", "bubble helper", bot(job.who), make("span", "", make("b", "", job.who), state)));
+    working("Working on it", ["Numo", job.who]);
+    caption(`It brings in ${job.who}, who sees only the folder you picked.`);
+    await wait(1500);
+    log.insertBefore(make("p", "note", job.look), log.lastElementChild);
+    tick(1);
+    await wait(1500);
+    state.textContent = `Done, ${job.quotes} quotes checked`;
+    tick(2);
+    working("Working on it", ["Numo"]);
+    caption("Numo looks up every quote in your files before trusting it.");
+    await wait(2000);
+
+    if (job.card) {
+      const changes = job.changes.map(([file, how, lines]) => {
+        const row = make("div", "change", make("b", "", file), " ", make("small", "", how));
+        if (lines) row.append(make("pre", "", ...lines.map((line, number) => make("span", number ? "new" : "old", line))));
+        return row;
+      });
+      const card = add(make("div", "bubble card", make("strong", "", job.card), ...changes));
+      const many = `${job.changes.length} change${job.changes.length > 1 ? "s" : ""}`;
+      working("");
+      status.textContent = "Waiting for you";
+      caption("Nothing has changed yet. You decide.");
+      if (await answer(`Make ${many}`, "Don't")) {
+        card.append(make("small", "", "You said no. Nothing was changed."));
+        caption("No means no. Your files weren't touched.");
+        working("");
+        return;
+      }
+      working("Working on it", ["Numo"]);
+      await wait(1300);
+      tick(3);
+      add(make("p", "bubble", job.done));
+      working("");
+      caption("Changed your mind? Undo puts it all back.");
+      add(make("div", "undo"));
+      await answer(`Undo ${many}`);
+      log.lastElementChild.append("Put back as it was.");
+      caption("Everything is back as it was.");
+      return;
+    }
+    tick(3);
+    add(make("p", "bubble", job.done));
+    working("");
+    caption("Some jobs only need an answer, so no file was changed.");
+  };
+
+  for (const name in JOBS) option($("#jobs"), name, false, name, () => start(name));
+  working("");
+  new IntersectionObserver(([seen], watcher) => {
+    if (!seen.isIntersecting) return;
+    watcher.disconnect();
+    if (!run) $("#jobs button").click();
+  }, { threshold: 0.5 }).observe($(".app"));
+}
+
+Promise.all(SHAPES.map((_, number) => fetch(`bots/${number}.svg`).then((file) => file.text()))).then((drawings) => {
+  for (const spot of document.querySelectorAll("[data-bot]")) {
+    draw(spot, drawings[spot.firstElementChild.getAttribute("src").match(/\d/)[0]]);
+    bots.push(spot);
+  }
+  for (const eyes of document.querySelectorAll(".gaze")) bots.push(Object.assign(eyes.closest("svg"), { eyes }));
+  maker(drawings);
+  play(drawings);
+});
+
+$("#sponsor-name").addEventListener("input", (event) => {
+  for (const sign of document.querySelectorAll(".sign")) sign.textContent = event.target.value.trim() || "Your logo here";
+});
+// The sponsors' own section has signs enough.
+new IntersectionObserver(([seen]) => $(".side").classList.toggle("away", seen.isIntersecting)).observe($("#sponsors"));
+$("#copy").addEventListener("click", async () => {
+  await navigator.clipboard.writeText($(".terminal code").textContent);
+  $("#copy").textContent = "Copied";
+  setTimeout(() => ($("#copy").textContent = "Copy"), 1600);
+});

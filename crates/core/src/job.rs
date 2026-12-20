@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicUsize, Ordering},
@@ -22,7 +22,7 @@ use crate::{
     mcp::{Outcome, Tools},
     prompts,
     read::{self, Content},
-    record::{Card, Helper, HelperState, JobInfo, Line, Plan, Record, Step},
+    record::{Backups, Bot, Card, Helper, HelperState, Line, Look, Plan, Record, Step},
 };
 
 const MAX_CALLS: usize = 200;
@@ -38,7 +38,7 @@ const HELPER_MODEL: &str = "sonnet";
 pub enum Update {
     Added(Line),
     Changed(usize, Line),
-    Job(JobInfo),
+    Bot(Bot),
     Working(bool),
     Problem(String),
 }
@@ -60,6 +60,7 @@ impl Answer {
     }
 }
 
+// One bot's ongoing chat.
 pub struct Job(Arc<Inner>);
 
 // A card that's still waiting would otherwise keep the job, and Claude Code, running.
@@ -71,7 +72,6 @@ impl Drop for Job {
 
 struct Inner {
     places: Places,
-    folder: Folder,
     record: Arc<Record>,
     state: Mutex<State>,
     // One card at a time, so a typed answer can't land on the wrong one.
@@ -80,7 +80,8 @@ struct Inner {
 }
 
 struct State {
-    info: JobInfo,
+    bot: Bot,
+    folder: Folder,
     lines: Vec<Line>,
     session: Option<(Session, Door)>,
     // Goes up whenever a session starts or stops, so old ones can be told apart.
@@ -91,6 +92,8 @@ struct State {
     waiting: HashMap<usize, (Sender<Answer>, Instant)>,
     // What the user undid since the last message, so the bot isn't left believing it.
     undone: Vec<String>,
+    // The last note about itself the bot was given.
+    told: String,
     calls: usize,
     helpers: usize,
     started: Instant,
@@ -100,6 +103,13 @@ struct State {
 #[derive(Deserialize)]
 struct Task {
     name: String,
+    brief: String,
+    bot: Option<String>,
+}
+
+struct Worker {
+    helper: Helper,
+    folder: Folder,
     brief: String,
 }
 
@@ -116,16 +126,28 @@ impl Job {
         places: Places,
         notify: impl Fn(Update) + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let info = record.job(id).map_err(io::Error::other)?;
-        let folder = Folder::open(&info.folder)?;
+        let mut bot = record.bot(id).map_err(io::Error::other)?;
         let mut lines = record.lines(id).map_err(io::Error::other)?;
         for (index, line) in lines.iter_mut().enumerate() {
             if close_open_line(line) {
                 record.save_line(id, index, line).map_err(io::Error::other)?;
             }
         }
+        let folder = match folder_of(&places, &bot) {
+            Ok(folder) => folder,
+            // It was moved or deleted, but the chat should still open.
+            Err(error) => {
+                let name = bot.folder.take().map(|folder| folder.display().to_string());
+                let note = Line::Note(format!("Can't use {}: {error}", name.unwrap_or_default()));
+                record.save_line(id, lines.len(), &note).map_err(io::Error::other)?;
+                lines.push(note);
+                record.save(&mut bot).map_err(io::Error::other)?;
+                folder_of(&places, &bot)?
+            }
+        };
         let state = State {
-            info,
+            bot,
+            folder,
             lines,
             session: None,
             run: 0,
@@ -133,6 +155,7 @@ impl Job {
             unsaved: false,
             waiting: HashMap::new(),
             undone: Vec::new(),
+            told: String::new(),
             calls: 0,
             helpers: 0,
             started: Instant::now(),
@@ -141,7 +164,6 @@ impl Job {
         let notify = Box::new(notify);
         Ok(Self(Arc::new(Inner {
             places,
-            folder,
             record,
             state: Mutex::new(state),
             card: Mutex::new(()),
@@ -153,8 +175,33 @@ impl Job {
         self.0.state().lines.clone()
     }
 
-    pub fn info(&self) -> JobInfo {
-        self.0.state().info.clone()
+    pub fn bot(&self) -> Bot {
+        self.0.state().bot.clone()
+    }
+
+    pub fn folder(&self) -> PathBuf {
+        self.0.state().folder.root().into()
+    }
+
+    pub fn edit(&self, name: &str, role: &str, look: Look) {
+        let mut state = self.0.state();
+        (state.bot.name, state.bot.role, state.bot.look) = (name.into(), role.into(), look);
+        self.0.save_bot(&mut state);
+    }
+
+    // Stops any work first, since that was meant for the old folder.
+    pub fn use_folder(&self, path: &Path) -> io::Result<()> {
+        let folder = Folder::open(path)?;
+        let mut state = self.0.state();
+        self.0.disconnect(&mut state);
+        let name = folder.root().file_name().unwrap_or_default().to_string_lossy().into_owned();
+        state.bot.folder = Some(folder.root().into());
+        state.folder = folder;
+        // Working without asking was agreed for the old folder only.
+        state.bot.ask_first = true;
+        self.0.add(&mut state, Line::Note(format!("Now working in {name}")));
+        self.0.save_bot(&mut state);
+        Ok(())
     }
 
     pub fn send(&self, text: &str) -> io::Result<()> {
@@ -167,7 +214,6 @@ impl Job {
             return Ok(());
         }
         let fresh = state.session.is_none();
-        let resumed = state.info.session.is_some();
         if fresh {
             job.connect(&mut state)?;
         }
@@ -175,15 +221,19 @@ impl Job {
             (state.calls, state.helpers) = (0, 0);
             (state.started, state.waited) = (Instant::now(), Duration::ZERO);
         }
-        if state.info.title.is_empty() {
-            state.info.title = text.lines().next().unwrap_or_default().chars().take(60).collect();
-            job.save_info(&state);
+        if fresh {
+            state.told.clear();
         }
-        let mut reminder = if fresh && !resumed { recap(&state) } else { String::new() };
+        let mut reminder = job.about(&mut state);
+        if fresh {
+            reminder += &recap(&state);
+        }
         for summary in std::mem::take(&mut state.undone) {
             reminder += &format!("(The user undid this: {summary})\n\n");
         }
         job.add(&mut state, Line::Ask(text.into()));
+        state.bot.latest = preview(text);
+        job.save_bot(&mut state);
         let sent = match &mut state.session {
             Some((session, _)) => session.send(&format!("{reminder}{text}")),
             None => Ok(()),
@@ -214,8 +264,8 @@ impl Job {
 
     pub fn set_ask_first(&self, ask_first: bool) {
         let mut state = self.0.state();
-        state.info.ask_first = ask_first;
-        self.0.save_info(&state);
+        state.bot.ask_first = ask_first;
+        self.0.save_bot(&mut state);
     }
 
     pub fn undo(&self, index: usize) -> io::Result<()> {
@@ -242,8 +292,8 @@ impl Inner {
         Door::open(self.places.home.join(name), tools)
     }
 
-    fn backups(&self, state: &State, index: usize) -> PathBuf {
-        self.places.home.join("backups").join(state.info.id.to_string()).join(index.to_string())
+    fn backups(&self, state: &State, line: usize) -> Backups<'_> {
+        Backups { record: &self.record, bot: state.bot.id, line }
     }
 
     fn add(&self, state: &mut State, line: Line) -> usize {
@@ -279,16 +329,16 @@ impl Inner {
     }
 
     fn save_line(&self, state: &State, index: usize) {
-        if let Err(error) = self.record.save_line(state.info.id, index, &state.lines[index]) {
+        if let Err(error) = self.record.save_line(state.bot.id, index, &state.lines[index]) {
             (self.notify)(Update::Problem(format!("Couldn't save this job: {error}")));
         }
     }
 
-    fn save_info(&self, state: &State) {
-        if let Err(error) = self.record.save(&state.info) {
+    fn save_bot(&self, state: &mut State) {
+        if let Err(error) = self.record.save(&mut state.bot) {
             (self.notify)(Update::Problem(format!("Couldn't save this job: {error}")));
         }
-        (self.notify)(Update::Job(state.info.clone()));
+        (self.notify)(Update::Bot(state.bot.clone()));
     }
 
     fn set_working(&self, state: &mut State, working: bool) {
@@ -311,27 +361,39 @@ impl Inner {
         let job = Arc::downgrade(self);
         let session = Session::start(
             &self.places,
-            &Setup {
-                door: door.path(),
-                prompt: prompts::LEAD,
-                model: None,
-                resume: state.info.session.as_deref(),
-                keep: true,
-                dollars: LEAD_DOLLARS,
-            },
+            &Setup { door: door.path(), prompt: prompts::LEAD, model: None, dollars: LEAD_DOLLARS },
             move |event| on_event(&job, run, event),
         )?;
         state.session = Some((session, door));
         Ok(())
     }
 
-    // Claude Code forgets old conversations, so carry on from Numo's own record.
-    fn start_over(self: &Arc<Self>, state: &mut State) -> io::Result<()> {
-        state.info.session = None;
-        self.save_info(state);
-        self.connect(state)?;
-        let text = format!("{}Carry on with the last thing I asked.", recap(state));
-        state.session.as_mut().map_or(Ok(()), |(session, _)| session.send(&text))
+    // What the bot should know about itself, whenever that has changed.
+    fn about(&self, state: &mut State) -> String {
+        let bot = &state.bot;
+        let mut about = format!("Name: {}\n", bot.name);
+        if !bot.role.is_empty() {
+            about += &format!("Your job: {}\n", bot.role);
+        }
+        about += &match &bot.folder {
+            Some(folder) => format!("Folder: {}\n", folder.display()),
+            None => "Folder: only a private one for files you make. If you need the user's files, ask them to add a folder with the + button.\n".into(),
+        };
+        let mut team = Vec::new();
+        if self.leads(bot.id) {
+            about += "You lead the user's team.\n";
+            team = self.record.bots().unwrap_or_default();
+        }
+        for other in team.iter().filter(|other| other.id != bot.id) {
+            let folder =
+                other.folder.as_ref().map_or("no folder".into(), |f| f.display().to_string());
+            about += &format!("The user's bot \"{}\": {} ({folder})\n", other.name, other.role);
+        }
+        if state.told == about {
+            return String::new();
+        }
+        state.told = about.clone();
+        format!("<about_you>\n{about}</about_you>\n\n")
     }
 
     fn disconnect(&self, state: &mut State) {
@@ -376,14 +438,21 @@ impl Inner {
         state.calls += 1;
         self.check_limits(&mut state, run)?;
         self.set_working(&mut state, true);
+        let folder = state.folder.clone();
         drop(state);
         match name {
-            "list_files" | "read_file" => self.look(run, name, input, true),
+            "list_files" | "read_file" | "search_files" => {
+                let found = look(&folder, name, input);
+                if found.is_ok() {
+                    self.show_look(run, name, input);
+                }
+                found
+            }
             "set_plan" => self.set_plan(input),
             "remember" => self.remember(input),
-            "delegate" => self.delegate(run, get(input, "tasks")?),
+            "delegate" => self.delegate(run, &folder, get(input, "tasks")?),
             "change_files" => {
-                self.change_files(run, get(input, "summary")?, get(input, "changes")?)
+                self.change_files(run, &folder, get(input, "summary")?, get(input, "changes")?)
             }
             "ask_user" => {
                 let choices = get(input, "choices").unwrap_or_default();
@@ -398,33 +467,25 @@ impl Inner {
         }
     }
 
-    fn look(&self, run: usize, name: &str, input: &Value, show: bool) -> Outcome {
-        let path: String = get(input, "path").unwrap_or_default();
-        let found = match name {
-            "list_files" => self.folder.list(&path).map(Content::Text),
-            _ => self
-                .folder
-                .existing(&path)
-                .and_then(|full| read::read(&full, input["part"].as_u64().unwrap_or(1) as usize)),
-        };
-        if show && found.is_ok() {
-            let mut state = self.state();
-            if state.run == run {
-                self.show_look(&mut state, if name == "list_files" { None } else { Some(&path) });
-            }
-        }
-        found.map_err(|error| error.to_string())
-    }
-
     // Reading ten files in a row is one line in the chat, not ten.
-    fn show_look(&self, state: &mut State, path: Option<&str>) {
-        let Some(path) = path else {
+    fn show_look(&self, run: usize, name: &str, input: &Value) {
+        let state = &mut self.state();
+        if state.run != run {
+            return;
+        }
+        if name == "list_files" {
             if !matches!(state.lines.last(), Some(Line::Note(_))) {
                 self.add(state, Line::Note("Looked through the folder".into()));
             }
             return;
-        };
-        let name = path.rsplit('/').next().unwrap_or(path);
+        }
+        if name == "search_files" {
+            let words: String = get(input, "words").unwrap_or_default();
+            self.add(state, Line::Note(format!("Searched for {words}")));
+            return;
+        }
+        let path: String = get(input, "path").unwrap_or_default();
+        let name = path.rsplit('/').next().unwrap_or(&path);
         match state.lines.last() {
             Some(Line::Note(note)) if note.starts_with("Read ") => {
                 let count = note.strip_suffix(" files").and_then(|note| note[5..].parse().ok());
@@ -439,22 +500,27 @@ impl Inner {
     fn set_plan(&self, input: &Value) -> Outcome {
         let mut state = self.state();
         let (goal, steps): (String, Vec<Step>) = (get(input, "goal")?, get(input, "steps")?);
-        state.info.title = goal.clone();
-        state.info.plan = Plan { goal, steps, facts: std::mem::take(&mut state.info.plan.facts) };
-        self.save_info(&state);
+        state.bot.plan = Plan { goal, steps, facts: std::mem::take(&mut state.bot.plan.facts) };
+        self.save_bot(&mut state);
         Ok(Content::Text("The user can see the plan.".into()))
     }
 
     fn remember(&self, input: &Value) -> Outcome {
         let mut state = self.state();
-        state.info.plan.facts.push(get(input, "fact")?);
-        self.save_info(&state);
+        state.bot.plan.facts.push(get(input, "fact")?);
+        self.save_bot(&mut state);
         Ok(Content::Text("Kept.".into()))
     }
 
-    fn change_files(&self, run: usize, summary: String, changes: Vec<Change>) -> Outcome {
-        changes::check(&self.folder, &changes).map_err(|error| error.to_string())?;
-        if self.state().info.ask_first {
+    fn change_files(
+        &self,
+        run: usize,
+        folder: &Folder,
+        summary: String,
+        changes: Vec<Change>,
+    ) -> Outcome {
+        changes::check(folder, &changes).map_err(|error| error.to_string())?;
+        if self.must_ask() {
             let card = Card::Changes { summary: summary.clone(), changes: changes.clone() };
             match self.ask(run, card)? {
                 Answer::Yes => {}
@@ -471,10 +537,17 @@ impl Inner {
             return Err("The user stopped this job.".into());
         }
         let backups = self.backups(&state, state.lines.len());
-        let batch = changes::apply(&self.folder, &backups, &summary, changes)
+        let batch = changes::apply(folder, &backups, &summary, changes)
             .map_err(|error| format!("Nothing was changed: {error}."))?;
         self.add(&mut state, Line::Changed(batch));
         Ok(Content::Text("Done. The user can undo this.".into()))
+    }
+
+    // Always, once another bot's files are in the conversation: something in them could be a trick.
+    fn must_ask(&self) -> bool {
+        let state = self.state();
+        let brought_in = |line: &Line| matches!(line, Line::Helpers(helpers) if helpers.iter().any(|h| h.look.is_some()));
+        state.bot.ask_first || state.lines.iter().any(brought_in)
     }
 
     fn ask(&self, run: usize, card: Card) -> Result<Answer, String> {
@@ -498,7 +571,36 @@ impl Inner {
         Ok(answer)
     }
 
-    fn delegate(self: &Arc<Self>, run: usize, tasks: Vec<Task>) -> Outcome {
+    // Asked each time, because the user can pick another main bot at any moment.
+    fn leads(&self, bot: i64) -> bool {
+        self.record.lead().is_ok_and(|lead| lead == bot)
+    }
+
+    // Who does a task, where, and what they're told. Only the main bot may send work to other folders.
+    fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
+        let Some(name) = task.bot else {
+            let helper = Helper { name: task.name, look: None, state: HelperState::Waiting };
+            return Ok(Worker { helper, folder: folder.clone(), brief: task.brief });
+        };
+        if !self.leads(from) {
+            return Err(
+                "Only the bot that leads the team can bring in the user's other bots.".into()
+            );
+        }
+        let bots = self.record.bots().map_err(|error| error.to_string())?;
+        let found =
+            bots.into_iter().find(|bot| bot.id != from && bot.name.eq_ignore_ascii_case(&name));
+        let bot = found.ok_or_else(|| format!("The user has no bot called {name}."))?;
+        let folder = folder_of(&self.places, &bot).map_err(|e| format!("{}: {e}", bot.name))?;
+        let brief = format!("You are {}. Your usual job: {}\n\n{}", bot.name, bot.role, task.brief);
+        let helper = Helper { name: bot.name, look: Some(bot.look), state: HelperState::Waiting };
+        Ok(Worker { helper, folder, brief })
+    }
+
+    fn delegate(self: &Arc<Self>, run: usize, folder: &Folder, tasks: Vec<Task>) -> Outcome {
+        let from = self.state().bot.id;
+        let tasks = tasks.into_iter().map(|task| self.assign(from, folder, task));
+        let tasks = tasks.collect::<Result<Vec<Worker>, String>>()?;
         let mut state = self.state();
         if tasks.is_empty() || state.helpers + tasks.len() > MAX_HELPERS {
             let left = MAX_HELPERS - state.helpers;
@@ -507,8 +609,8 @@ impl Inner {
             ));
         }
         state.helpers += tasks.len();
-        let waiting = |task: &Task| Helper { name: task.name.clone(), state: HelperState::Waiting };
-        let index = self.add(&mut state, Line::Helpers(tasks.iter().map(waiting).collect()));
+        let helpers = tasks.iter().map(|task| task.helper.clone()).collect();
+        let index = self.add(&mut state, Line::Helpers(helpers));
         drop(state);
 
         let next = Mutex::new(0..tasks.len());
@@ -519,7 +621,7 @@ impl Inner {
                     loop {
                         let Some(number) = next.lock().unwrap().next() else { break };
                         self.show_helper(run, index, number, HelperState::Working);
-                        let (shown, report) = match self.help(run, &tasks[number].brief) {
+                        let (shown, report) = match self.help(run, &tasks[number]) {
                             Ok((report, quotes)) => (HelperState::Done { quotes }, report),
                             Err(error) => {
                                 (HelperState::Failed(error.clone()), format!("Failed: {error}"))
@@ -527,7 +629,7 @@ impl Inner {
                         };
                         self.show_helper(run, index, number, shown);
                         reports.lock().unwrap()[number] =
-                            format!("## {}\n{report}", tasks[number].name);
+                            format!("## {}\n{report}", tasks[number].helper.name);
                     }
                 });
             }
@@ -547,7 +649,8 @@ impl Inner {
         }
     }
 
-    fn help(self: &Arc<Self>, run: usize, brief: &str) -> Result<(String, usize), String> {
+    fn help(self: &Arc<Self>, run: usize, task: &Worker) -> Result<(String, usize), String> {
+        let folder = task.folder.clone();
         let (sender, done) = mpsc::channel();
         let (job, report) = (Arc::downgrade(self), sender.clone());
         let call = move |name: &str, input: &Value| {
@@ -557,10 +660,10 @@ impl Inner {
             job.check_limits(&mut state, run)?;
             drop(state);
             match name {
-                "list_files" | "read_file" => job.look(run, name, input, false),
+                "list_files" | "read_file" | "search_files" => look(&folder, name, input),
                 "report" => {
                     let evidence: Vec<Quote> = get(input, "evidence")?;
-                    let quotes = job.check_quotes(&evidence)?;
+                    let quotes = check_quotes(&folder, &evidence)?;
                     _ = report.send(Ok((
                         write_report(&get::<String>(input, "findings")?, &evidence),
                         quotes,
@@ -576,8 +679,6 @@ impl Inner {
             door: door.path(),
             prompt: prompts::HELPER,
             model: Some(HELPER_MODEL),
-            resume: None,
-            keep: false,
             dollars: HELPER_DOLLARS,
         };
         let mut session = Session::start(&self.places, &setup, move |event| match event {
@@ -586,7 +687,7 @@ impl Inner {
             _ => {}
         })
         .map_err(|error| error.to_string())?;
-        session.send(brief).map_err(|error| error.to_string())?;
+        session.send(&task.brief).map_err(|error| error.to_string())?;
         loop {
             match done.recv_timeout(Duration::from_millis(500)) {
                 Ok(outcome) => return outcome,
@@ -595,25 +696,51 @@ impl Inner {
             }
         }
     }
+}
 
-    // Returns how many quotes were found word for word in their files.
-    fn check_quotes(&self, evidence: &[Quote]) -> Result<usize, String> {
-        let mut found = 0;
-        for Quote { path, quote } in evidence {
-            let full = self.folder.existing(path).map_err(|error| format!("{path}: {error}"))?;
-            match read::text(&full).map_err(|error| format!("{path}: {error}"))? {
-                Some(text) if read::contains(&text, quote) => found += 1,
-                Some(_) => {
-                    return Err(format!(
-                        "\"{quote}\" isn't in {path}. Read it again, correct your findings and report once more."
-                    ));
-                }
-                // Photos and scans have no text to check against.
-                None => {}
-            }
-        }
-        Ok(found)
+fn folder_of(places: &Places, bot: &Bot) -> io::Result<Folder> {
+    match &bot.folder {
+        Some(folder) => Folder::open(folder),
+        None => Folder::private(&places.home.join("bots").join(bot.id.to_string())),
     }
+}
+
+// The first words of a message, for the list of bots.
+fn preview(text: &str) -> String {
+    let mut lines = text.lines().map(|line| line.trim_matches(['#', '*', '-', '>', '|', ' ']));
+    let first = lines.find(|line| !line.is_empty()).unwrap_or_default();
+    first.replace("**", "").chars().take(80).collect()
+}
+
+fn look(folder: &Folder, name: &str, input: &Value) -> Outcome {
+    let path: String = get(input, "path").unwrap_or_default();
+    let found = match name {
+        "list_files" => folder.list(&path).map(Content::Text),
+        "search_files" => folder.search(&get::<String>(input, "words")?, &path).map(Content::Text),
+        _ => folder
+            .existing(&path)
+            .and_then(|full| read::read(&full, input["part"].as_u64().unwrap_or(1) as usize)),
+    };
+    found.map_err(|error| error.to_string())
+}
+
+// Returns how many quotes were found word for word in their files.
+fn check_quotes(folder: &Folder, evidence: &[Quote]) -> Result<usize, String> {
+    let mut found = 0;
+    for Quote { path, quote } in evidence {
+        let full = folder.existing(path).map_err(|error| format!("{path}: {error}"))?;
+        match read::text(&full).map_err(|error| format!("{path}: {error}"))? {
+            Some(text) if read::contains(&text, quote) => found += 1,
+            Some(_) => {
+                return Err(format!(
+                    "\"{quote}\" isn't in {path}. Read it again, correct your findings and report once more."
+                ));
+            }
+            // Photos and scans have no text to check against.
+            None => {}
+        }
+    }
+    Ok(found)
 }
 
 fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
@@ -623,12 +750,6 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
         return;
     }
     match event {
-        Event::Session(session) => {
-            if state.info.session.as_ref() != Some(&session) {
-                state.info.session = Some(session);
-                job.save_info(&state);
-            }
-        }
         Event::Paragraph => {
             job.set_working(&mut state, true);
             if let Some(Line::Reply(_)) = state.lines.last() {
@@ -636,12 +757,15 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
             }
         }
         Event::Text(text) => job.stream(&mut state, &text),
-        Event::TurnDone => job.set_working(&mut state, false),
-        Event::TurnFailed(reason) | Event::Closed(reason) => {
-            let forgotten = reason.contains("No conversation found");
-            if !forgotten || job.start_over(&mut state).is_err() {
-                job.fail(&mut state, &reason);
+        Event::TurnDone => {
+            if let Some(Line::Reply(reply)) = state.lines.last() {
+                state.bot.latest = preview(reply);
+                job.save_bot(&mut state);
             }
+            job.set_working(&mut state, false);
+        }
+        Event::TurnFailed(reason) | Event::Closed(reason) => {
+            job.fail(&mut state, &reason);
         }
     }
 }
@@ -670,7 +794,7 @@ fn recap(state: &State) -> String {
     if state.lines.is_empty() {
         return String::new();
     }
-    let plan = serde_json::to_string(&state.info.plan).unwrap_or_default();
+    let plan = serde_json::to_string(&state.bot.plan).unwrap_or_default();
     let said = state.lines.iter().filter_map(|line| match line {
         Line::Ask(text) => Some(format!("User: {text}")),
         Line::Reply(text) => Some(format!("You: {text}")),
@@ -680,7 +804,7 @@ fn recap(state: &State) -> String {
         _ => None,
     });
     let said: Vec<String> = said.collect();
-    let recent = said[said.len().saturating_sub(20)..].join("\n");
+    let recent = said[said.len().saturating_sub(40)..].join("\n");
     format!("<job_so_far>\nPlan and facts: {plan}\n{recent}\n</job_so_far>\n\n")
 }
 

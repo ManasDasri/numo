@@ -1,4 +1,5 @@
 mod chat;
+mod face;
 mod look;
 mod trial;
 mod view;
@@ -13,7 +14,7 @@ use chat::{Chat, Start};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
-actions!(numo, [NewJob, Stop, UsePlan, UseKey, Quit]);
+actions!(numo, [NewBot, AddFolder, Stop, UsePlan, UseKey, Quit]);
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -39,12 +40,14 @@ fn open_app(start: Start) -> ExitCode {
         cx.set_quit_mode(QuitMode::LastWindowClosed);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
-            KeyBinding::new("cmd-n", NewJob, None),
+            KeyBinding::new("cmd-n", NewBot, None),
+            KeyBinding::new("cmd-o", AddFolder, None),
             KeyBinding::new("cmd-.", Stop, None),
             KeyBinding::new("cmd-q", Quit, None),
         ]);
         cx.set_menus([Menu::new("Numo").items([
-            MenuItem::action("New Job…", NewJob),
+            MenuItem::action("New Bot…", NewBot),
+            MenuItem::action("Add a Folder…", AddFolder),
             MenuItem::action("Stop", Stop),
             MenuItem::separator(),
             MenuItem::action("Use Your Claude Plan…", UsePlan),
@@ -54,9 +57,12 @@ fn open_app(start: Start) -> ExitCode {
         ])]);
 
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(1120.), px(760.)), cx)),
-            window_min_size: Some(size(px(420.), px(400.))),
-            titlebar: Some(TitleBar::title_bar_options()),
+            window_bounds: Some(WindowBounds::centered(None, size(px(1060.), px(740.)), cx)),
+            window_min_size: Some(size(px(700.), px(520.))),
+            titlebar: Some(TitlebarOptions {
+                traffic_light_position: Some(point(px(18.), px(19.))),
+                ..TitleBar::title_bar_options()
+            }),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {

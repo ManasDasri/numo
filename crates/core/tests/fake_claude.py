@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
 # Stands in for Claude Code. Each message is a list of tool calls to make, in JSON.
-import json, os, pathlib, re, socket, sys
+import json, os, re, socket, sys
 
 args = sys.argv[1:]
 option = lambda name: args[args.index(name) + 1] if name in args else None
 say = lambda message: print(json.dumps(message), flush=True)
 text = lambda words: say({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": words}}})
 
-session = option("--resume") or "session-1"
-if session == "forgotten":
-    say({"type": "result", "is_error": True, "errors": ["No conversation found with session ID"]})
-    sys.exit(1)
-if "--resume" not in args and pathlib.Path("second").exists():
-    session = "session-2"
-
+assert "--no-session-persistence" in args and os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
 door = socket.socket(socket.AF_UNIX)
 door.connect(json.loads(option("--mcp-config"))["mcpServers"]["numo"]["args"][1])
 replies = door.makefile()
@@ -31,7 +25,7 @@ def call_together(calls):
     return " ".join(json.loads(replies.readline())["result"]["content"][0]["text"] for _ in calls)
 
 for line in sys.stdin:
-    say({"type": "system", "subtype": "init", "session_id": session})
+    say({"type": "system", "subtype": "init", "session_id": "session-1"})
     message = json.loads(line)["message"]["content"]
     calls = re.search(r"^\[\[.*\]\]$", message, re.M)
     for name, arguments in json.loads(calls[0]) if calls else []:

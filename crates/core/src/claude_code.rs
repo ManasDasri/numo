@@ -12,7 +12,6 @@ use crate::mcp::SERVER;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Session(String),
     Paragraph,
     Text(String),
     TurnDone,
@@ -41,8 +40,6 @@ pub struct Setup<'a> {
     pub door: &'a Path,
     pub prompt: &'a str,
     pub model: Option<&'a str>,
-    pub resume: Option<&'a str>,
-    pub keep: bool,
     // The most one run may spend when an API key pays for it.
     pub dollars: u32,
 }
@@ -72,14 +69,31 @@ pub fn account() -> Account {
     if signed_in { Account::SignedIn } else { Account::SignedOut }
 }
 
-pub fn sign_in() -> io::Result<()> {
-    let status = Command::new(find()?)
-        .args(["auth", "login"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other("Sign-in didn't finish.")) }
+// Claude Code's own sign-in, which opens the browser. Dropping it cancels.
+pub struct SignIn(Child);
+
+impl SignIn {
+    pub fn start() -> io::Result<Self> {
+        let mut command = Command::new(find()?);
+        command.args(["auth", "login"]);
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        Ok(Self(command.spawn()?))
+    }
+
+    pub fn finished(&mut self) -> io::Result<bool> {
+        match self.0.try_wait()? {
+            None => Ok(false),
+            Some(status) if status.success() => Ok(true),
+            Some(_) => Err(io::Error::other("Sign-in didn't finish.")),
+        }
+    }
+}
+
+impl Drop for SignIn {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
 }
 
 // One running conversation. Dropping it stops Claude Code.
@@ -106,6 +120,9 @@ impl Session {
             .args(["--allowedTools", &format!("mcp__{SERVER}")])
             .args(["--mcp-config", &servers.to_string()])
             .args(["--system-prompt", setup.prompt])
+            // Numo's own record is encrypted, so nothing else may keep a copy.
+            .args(["--no-session-persistence"])
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             // A card can wait on the user for as long as they like.
             .env("MCP_TOOL_TIMEOUT", "86400000")
             .current_dir(&places.home);
@@ -118,12 +135,6 @@ impl Session {
         }
         if let Some(model) = setup.model {
             command.args(["--model", model]);
-        }
-        if let Some(session) = setup.resume {
-            command.args(["--resume", session]);
-        }
-        if !setup.keep {
-            command.arg("--no-session-persistence");
         }
         let mut child =
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
@@ -167,9 +178,6 @@ fn parse(line: &str) -> Option<Event> {
     let message: Value = serde_json::from_str(line).ok()?;
     let event = &message["event"];
     match (message["type"].as_str()?, event["type"].as_str()) {
-        ("system", _) if message["subtype"] == "init" => {
-            Some(Event::Session(message["session_id"].as_str()?.into()))
-        }
         ("stream_event", Some("content_block_start"))
             if event["content_block"]["type"] == "text" =>
         {
@@ -200,10 +208,7 @@ mod tests {
     #[test]
     fn reads_the_stream() {
         let cases = [
-            (
-                r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
-                Some(Event::Session("s1".into())),
-            ),
+            (r#"{"type":"system","subtype":"init","session_id":"s1"}"#, None),
             (
                 r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
                 Some(Event::Paragraph),

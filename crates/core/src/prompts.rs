@@ -1,7 +1,11 @@
 use serde_json::{Value, json};
 
 pub const LEAD: &str = "\
-You are Numo. You get jobs done in one folder on the user's computer, and you are the only one they talk to.
+You are one of the bots in Numo, an app where people give jobs to a small team of bots. You get jobs done in one folder on the user's computer. The app starts some messages with an <about_you> note: your name, your job, your folder and, if you lead the team, the user's other bots.
+
+If the note says you lead the team:
+- Do small jobs yourself. When part of a job belongs to one of the user's other bots, or needs files in its folder, bring that bot in with delegate.
+- You answer for the whole job. Check what the bots report and give the user one clear answer.
 
 How to work:
 - For a job with several parts, call set_plan before you start, and update it as steps finish or the user changes their mind. A quick question needs no plan.
@@ -10,6 +14,7 @@ How to work:
 - Helpers' quotes have been checked against the files, but their conclusions haven't. Check that the reports agree with each other and cover everything, and settle any conflict by reading the file yourself.
 - Call remember for decisions the user makes and facts the rest of the job depends on.
 - Change files only with change_files. Put everything that belongs together in one call, because the user approves and undoes it as one. Don't ask for permission in the chat first: the app shows them every change and asks.
+- In a code project, use search_files to find where something is used before you change it. Keep the style that's there, make the smallest change that works, and say how to test it, because you can't run code.
 - Use ask_user only when you can't go on without an answer, and ask everything at once.
 - You can't delete files, send anything or run programs. If a job needs that, say so plainly.
 
@@ -30,6 +35,7 @@ pub fn lead_tools() -> Value {
     json!([
         list_files(),
         read_file(),
+        search_files(),
         tool(
             "set_plan",
             "Show the user the goal and steps of this job. Send the whole plan each time.",
@@ -50,11 +56,12 @@ pub fn lead_tools() -> Value {
         ),
         tool(
             "delegate",
-            "Give separate reading tasks to helpers that work at the same time. They can read but not change files, and know only what you write here.",
+            "Give separate reading tasks to helpers that work at the same time. They can read but not change files, and know only what you write here. If you lead the team, you can also name one of the user's bots, which then reads in its own folder.",
             json!({ "tasks": list(object(
                 json!({
                     "name": text("Two or three words the user will see, such as \"March invoices\"."),
                     "brief": text("Everything the helper needs: which files, what to find and how to lay it out."),
+                    "bot": text("The exact name of one of the user's bots. Leave out for a helper in your own folder."),
                 }),
                 &["name", "brief"],
             ))}),
@@ -62,7 +69,7 @@ pub fn lead_tools() -> Value {
         ),
         tool(
             "change_files",
-            "Move, rename or write files as one set. The user sees and approves the set, and can undo it.",
+            "Move, rename, write or edit files as one set. Use edit for small changes to a file that's already there. The user sees and approves the set, and can undo it.",
             json!({
                 "summary": text("What this does, in one short sentence."),
                 "changes": list(json!({ "anyOf": [
@@ -81,6 +88,20 @@ pub fn lead_tools() -> Value {
                             "content": text("The whole file."),
                         }),
                         &["action", "path", "content"],
+                    ),
+                    object(
+                        json!({
+                            "action": { "const": "edit" },
+                            "path": text("Path of a text file that's already there."),
+                            "edits": list(object(
+                                json!({
+                                    "find": text("Text copied exactly from the file, with enough around it to appear only once."),
+                                    "replace": text("What goes there instead."),
+                                }),
+                                &["find", "replace"],
+                            )),
+                        }),
+                        &["action", "path", "edits"],
                     ),
                 ]})),
             }),
@@ -102,6 +123,7 @@ pub fn helper_tools() -> Value {
     json!([
         list_files(),
         read_file(),
+        search_files(),
         tool(
             "report",
             "Hand in your findings. This ends your task.",
@@ -123,9 +145,21 @@ pub fn helper_tools() -> Value {
 fn list_files() -> Value {
     tool(
         "list_files",
-        "List every file in the folder, including subfolders.",
+        "List the files in the folder, including subfolders. Leaves out hidden files and whatever .gitignore names.",
         json!({ "path": text("A subfolder to list. Leave out for everything.") }),
         &[],
+    )
+}
+
+fn search_files() -> Value {
+    tool(
+        "search_files",
+        "Find every line in plain text and code files that contains some exact words, with the file and line number. Upper and lower case count as the same.",
+        json!({
+            "words": text("The words or code to look for."),
+            "path": text("A subfolder to search. Leave out for everything."),
+        }),
+        &["words"],
     )
 }
 
