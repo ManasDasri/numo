@@ -15,6 +15,7 @@ struct Bench {
     base: PathBuf,
     record: Arc<Record>,
     id: i64,
+    api_key: Option<String>,
 }
 
 impl Bench {
@@ -28,7 +29,7 @@ impl Bench {
         fs::write(base.join("Receipts/studio.txt"), "Studio North\nTotal: USD 480.00").unwrap();
         let record = Arc::new(Record::open(&base.join("home/numo.db")).unwrap());
         let id = record.create(&base.join("Receipts")).unwrap();
-        Self { base, record, id }
+        Self { base, record, id, api_key: None }
     }
 
     fn open(&self) -> (Job, Receiver<Update>) {
@@ -37,6 +38,7 @@ impl Bench {
             home: self.base.join("home"),
             numo: "unused".into(),
             claude: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py"),
+            api_key: self.api_key.clone(),
         };
         let notify = move |update| _ = sender.send(update);
         (Job::open(self.record.clone(), self.id, places, notify).unwrap(), updates)
@@ -238,6 +240,7 @@ fn a_job_carries_on_after_a_restart() {
 }
 
 #[test]
+
 fn a_typed_yes_answers_only_the_card_on_screen() {
     let bench = Bench::new("cards");
     let (job, updates) = bench.open();
@@ -291,4 +294,20 @@ fn closing_a_job_with_an_open_card_stops_claude() {
     assert_eq!(doors(), 1);
     drop(job);
     assert_eq!(doors(), 0);
+}
+
+#[test]
+fn an_api_key_is_used_only_when_asked_for() {
+    let mut bench = Bench::new("key");
+    let (job, updates) = bench.open();
+    job.send("how do you pay?").unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).ends_with("(plan)"), "{}", last_reply(&job));
+    drop(job);
+
+    bench.api_key = Some("sk-test".into());
+    let (job, updates) = bench.open();
+    job.send("how do you pay?").unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).ends_with("(sk-test, 5 dollars)"), "{}", last_reply(&job));
 }

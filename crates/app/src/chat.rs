@@ -2,7 +2,7 @@ use std::{collections::HashMap, env, fs, io, path::PathBuf, sync::Arc};
 
 use gpui_kit::component::{
     Theme,
-    input::{InputEvent, TextareaState},
+    input::{InputEvent, InputState, TextareaState},
     message_scroller::MessageScrollerState,
 };
 use gpui_kit::*;
@@ -11,7 +11,10 @@ use numo_core::{
     claude_code::{self, Account},
 };
 
-use crate::{NewJob, Stop};
+use crate::{NewJob, Stop, UseKey, UsePlan};
+
+// The name of Numo's entry in the Mac's keychain.
+const KEY: &str = "numo-anthropic-api-key";
 
 pub enum Start {
     Fresh,
@@ -25,6 +28,7 @@ pub enum Stage {
     NoClaudeCode,
     SignedOut,
     SigningIn,
+    EnterKey,
 }
 
 pub struct OpenJob {
@@ -45,6 +49,9 @@ pub struct Chat {
     pub current: Option<i64>,
     pub scroller: Entity<MessageScrollerState>,
     pub composer: Entity<TextareaState>,
+    pub key: Entity<InputState>,
+    pub focus: FocusHandle,
+    api_key: Option<String>,
     record: Option<Arc<Record>>,
     _subscriptions: [Subscription; 4],
 }
@@ -65,6 +72,9 @@ impl Chat {
                 .submit_on_enter(true)
                 .placeholder("What should Numo do here?")
         });
+        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("sk-ant-…"));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let subscriptions =
             [
                 cx.observe(&scroller, |_, _, cx| cx.notify()),
@@ -79,7 +89,7 @@ impl Chat {
                     }
                 }),
                 cx.on_app_quit(|chat, _| {
-                    chat.open.values().filter_map(|open| open.job.as_ref()).for_each(Job::stop);
+                    chat.open.clear();
                     async {}
                 }),
             ];
@@ -91,6 +101,9 @@ impl Chat {
             current: None,
             scroller,
             composer,
+            key,
+            focus,
+            api_key: None,
             record: None,
             _subscriptions: subscriptions,
         };
@@ -108,7 +121,16 @@ impl Chat {
         if let Start::Folder(folder) = start {
             chat.start_job(folder, window, cx);
         }
-        chat.check_account(window, cx);
+        let saved = cx.read_credentials(KEY);
+        cx.spawn_in(window, async move |chat, cx| {
+            let saved = saved.await.ok().flatten();
+            let key = saved.and_then(|(_, key)| String::from_utf8(key).ok());
+            _ = chat.update_in(cx, |chat, window, cx| match key {
+                Some(_) => chat.connect_with(key, window, cx),
+                None => chat.check_account(window, cx),
+            });
+        })
+        .detach();
         chat
     }
 
@@ -117,7 +139,13 @@ impl Chat {
     }
 
     pub fn check_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let account = cx.background_spawn(async { claude_code::account() });
+        let has_key = self.api_key.is_some();
+        let account = cx.background_spawn(async move {
+            match claude_code::find() {
+                Ok(_) if has_key => Account::SignedIn,
+                _ => claude_code::account(),
+            }
+        });
         cx.spawn_in(window, async move |chat, cx| {
             let account = account.await;
             _ = chat.update(cx, |chat, cx| {
@@ -142,6 +170,60 @@ impl Chat {
             _ = chat.update_in(cx, |chat, window, cx| {
                 chat.problem = result.err().map(|error| error.to_string().into());
                 chat.check_account(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    // Open jobs hold the old connection, so they're opened again.
+    fn connect_with(&mut self, key: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.api_key = key;
+        self.open.clear();
+        if let Some(id) = self.current {
+            self.open_job(id, window, cx);
+        }
+        self.check_account(window, cx);
+    }
+
+    pub fn enter_key(&mut self, _: &UseKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.stage = Stage::EnterKey;
+        self.problem = None;
+        self.key.update(cx, |key, cx| key.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.key.read(cx).value().trim().to_owned();
+        if key.is_empty() {
+            return;
+        }
+        let saved = cx.write_credentials(KEY, "api-key", key.as_bytes());
+        cx.spawn_in(window, async move |chat, cx| {
+            let saved = saved.await;
+            _ = chat.update_in(cx, |chat, window, cx| {
+                if let Err(error) = saved {
+                    chat.problem = Some(format!("Couldn't save the key: {error}").into());
+                    return cx.notify();
+                }
+                chat.key.update(cx, |input, cx| input.set_value("", window, cx));
+                chat.connect_with(Some(key), window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn use_plan(&mut self, _: &UsePlan, window: &mut Window, cx: &mut Context<Self>) {
+        // Already on the plan, so they want to sign in again.
+        if self.api_key.is_none() {
+            return self.sign_in(window, cx);
+        }
+        let deleted = cx.delete_credentials(KEY);
+        cx.spawn_in(window, async move |chat, cx| {
+            let deleted = deleted.await;
+            _ = chat.update_in(cx, |chat, window, cx| {
+                chat.connect_with(None, window, cx);
+                let failed = |error| format!("Couldn't remove the saved key: {error}").into();
+                chat.problem = deleted.err().map(failed);
             });
         })
         .detach();
@@ -204,8 +286,12 @@ impl Chat {
 
     fn load(&self, id: i64, cx: &mut Context<Self>) -> io::Result<OpenJob> {
         let record = self.record.clone().ok_or_else(|| io::Error::other("no records"))?;
-        let places =
-            Places { home: home()?, numo: env::current_exe()?, claude: claude_code::find()? };
+        let places = Places {
+            home: home()?,
+            numo: env::current_exe()?,
+            claude: claude_code::find()?,
+            api_key: self.api_key.clone(),
+        };
         let (sender, updates) = async_channel::unbounded();
         let job = Job::open(record, id, places, move |update| _ = sender.try_send(update))?;
         let listen = cx.spawn(async move |chat, cx| {

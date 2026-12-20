@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Stands in for Claude Code. Each message is a list of tool calls to make, in JSON.
-import json, pathlib, re, socket, sys
+import json, os, pathlib, re, socket, sys
 
 args = sys.argv[1:]
 option = lambda name: args[args.index(name) + 1] if name in args else None
@@ -37,5 +37,8 @@ for line in sys.stdin:
     for name, arguments in json.loads(calls[0]) if calls else []:
         text((call_together(arguments) if name == "together" else call(name, arguments)) + "\n")
     if not calls:
+        key = os.environ.get("ANTHROPIC_API_KEY")
         text("heard: " + message)
+        if "pay" in message:
+            text(f" ({key}, {option('--max-budget-usd')} dollars)" if key else " (plan)")
     say({"type": "result", "is_error": False})

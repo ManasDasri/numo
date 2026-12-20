@@ -13,7 +13,7 @@ use chat::{Chat, Start};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
-actions!(numo, [NewJob, Stop, Quit]);
+actions!(numo, [NewJob, Stop, UsePlan, UseKey, Quit]);
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -46,6 +46,9 @@ fn open_app(start: Start) -> ExitCode {
         cx.set_menus([Menu::new("Numo").items([
             MenuItem::action("New Job…", NewJob),
             MenuItem::action("Stop", Stop),
+            MenuItem::separator(),
+            MenuItem::action("Use Your Claude Plan…", UsePlan),
+            MenuItem::action("Use an API Key…", UseKey),
             MenuItem::separator(),
             MenuItem::action("Quit Numo", Quit),
         ])]);
