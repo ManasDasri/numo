@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Numo</string>
+	<key>CFBundleDisplayName</key><string>Numo</string>
+	<key>CFBundleIdentifier</key><string>io.github.manasdasri.numo</string>
+	<key>CFBundleExecutable</key><string>numo</string>
+	<key>CFBundleIconFile</key><string>Numo</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>VERSION</string>
+	<key>CFBundleVersion</key><string>VERSION</string>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSDesktopFolderUsageDescription</key><string>Numo works in the folder you pick.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Numo works in the folder you pick.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Numo works in the folder you pick.</string>
+</dict>
+</plist>

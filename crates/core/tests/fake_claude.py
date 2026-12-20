@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# Stands in for Claude Code. Each message is a list of tool calls to make, in JSON.
+import json, os, pathlib, re, socket, sys
+
+args = sys.argv[1:]
+option = lambda name: args[args.index(name) + 1] if name in args else None
+say = lambda message: print(json.dumps(message), flush=True)
+text = lambda words: say({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": words}}})
+
+session = option("--resume") or "session-1"
+if session == "forgotten":
+    say({"type": "result", "is_error": True, "errors": ["No conversation found with session ID"]})
+    sys.exit(1)
+if "--resume" not in args and pathlib.Path("second").exists():
+    session = "session-2"
+
+door = socket.socket(socket.AF_UNIX)
+door.connect(json.loads(option("--mcp-config"))["mcpServers"]["numo"]["args"][1])
+replies = door.makefile()
+
+def call(name, arguments):
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    door.sendall((json.dumps(request) + "\n").encode())
+    result = json.loads(replies.readline())["result"]
+    return ("ERROR " if result["isError"] else "") + result["content"][0].get("text", "<image>")
+
+def call_together(calls):
+    for number, (name, arguments) in enumerate(calls):
+        request = {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+        door.sendall((json.dumps(request) + "\n").encode())
+    return " ".join(json.loads(replies.readline())["result"]["content"][0]["text"] for _ in calls)
+
+for line in sys.stdin:
+    say({"type": "system", "subtype": "init", "session_id": session})
+    message = json.loads(line)["message"]["content"]
+    calls = re.search(r"^\[\[.*\]\]$", message, re.M)
+    for name, arguments in json.loads(calls[0]) if calls else []:
+        text((call_together(arguments) if name == "together" else call(name, arguments)) + "\n")
+    if not calls:
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        text("heard: " + message)
+        if "pay" in message:
+            text(f" ({key}, {option('--max-budget-usd')} dollars)" if key else " (plan)")
+    say({"type": "result", "is_error": False})

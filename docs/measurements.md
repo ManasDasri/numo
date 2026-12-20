@@ -1,16 +1,32 @@
 # Measurements
 
-Taken on 20 December 2026, on an Apple silicon Mac running macOS 27.2.1.
+Taken on 20 December 2026, on an Apple silicon Mac running macOS 27.2.1, with the release build of Numo 0.0.1.
 
-| | Numo (stage 1) | OpenMausBot 0.1.213 |
+| | Numo | OpenMausBot 0.1.213 |
 |---|---|---|
+| Download | 8 MB | 347 MB |
 | Size on disk | 19 MB | 838 MB |
-| Memory, first screen | 45 MB | not measured |
-| Memory, 2,000 messages and idle | 50 MB | not measured |
-| Memory, 2,000 messages while streaming | 95 MB | not measured |
+| Time to a window | 0.3 seconds, or 1 to 2 the first time | not measured |
+| Memory, first screen | 57 MB | not measured |
+| Memory, 2,000 messages | 63 MB | not measured |
+| Processor, idle or waiting for you | 0% | not measured |
+| Processor, writing a reply | 9% of one core | not measured |
 
-- Numo's size is the release binary. OpenMausBot's is the app inside `OpenMausBot-0.1.213-arm64.dmg`, which does more than Numo.
-- Memory is the footprint reported by `footprint` for Numo's own process. Claude Code runs as a separate process and isn't included.
-- OpenMausBot's memory isn't here because `spctl` rejected that build as not notarized, so it wasn't opened.
+- OpenMausBot does more than Numo, so a smaller size isn't the whole story. Its sizes are for `OpenMausBot-0.1.213-arm64.dmg` and the app inside it.
+- Its memory and speed aren't here because `spctl` rejected that build as not notarized, so it wasn't opened.
+- Memory is what `footprint` reports for Numo's own process. Claude Code runs as a separate process and isn't included.
+- Start-up is from six launches in a row. Other programs were using the Mac at the time.
 
-To repeat Numo's numbers, run `cargo build --release`, then `target/release/numo trial`.
+To repeat Numo's numbers, run `scripts/bundle.sh`, then `target/Numo.app/Contents/MacOS/numo trial`.
+
+## Do helpers help?
+
+On the same day, Numo read 40 made-up service agreements, about 600 words each, and wrote a table of supplier, current fee, end date and notice period. Ten agreements had an amendment that changed the fee. One run each way.
+
+| | Alone | With 4 helpers |
+|---|---|---|
+| Facts right | 160 of 160 | 160 of 160 |
+| Time | 37 seconds | 68 seconds |
+| Cost at list prices | $0.54 | $0.61 |
+
+So Numo reads jobs of this size by itself. Bigger piles, where helpers might win, haven't been tested.

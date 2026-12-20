@@ -1,0 +1,16 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/bundle.sh
+      # A draft, so a person checks it before anyone can download it.
+      - run: gh release create "$GITHUB_REF_NAME" target/Numo-*.zip --draft --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
