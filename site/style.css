@@ -75,6 +75,7 @@ nav a:hover { text-decoration: underline; }
 .face .eyes { fill: #fff; }
 .words { position: absolute; inset: auto var(--side) 6%; display: grid; justify-items: center; gap: 20px; color: #fff; text-align: center; }
 .words p { max-width: 34em; color: #c9c9c9; font-size: 20px; text-wrap: balance; }
+.words .actions { justify-content: center; }
 .words small { color: #adadad; font-size: 15px; }
 .words .button, .end .button { border-color: #fff; background: #fff; color: #0a0a0a; }
 .words .quiet { background: transparent; color: #fff; }
