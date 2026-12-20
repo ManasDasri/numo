@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="170" viewBox="0 0 160 170">
+  <rect x="76.5" y="70" width="7" height="32" fill="#9a6a4a"/>
+  <rect x="1.5" y="1.5" width="157" height="73" rx="12" fill="#fff" stroke="#0a0a0a" stroke-width="3"/>
+  <text x="80.0" y="44" fill="#0a0a0a" font-family="system-ui,sans-serif" font-size="17" font-weight="700" text-anchor="middle">Your logo here</text>
+  <g transform="translate(80.0 133) scale(.36)"><path fill="#FF8126" d="M0 -74C70 -74 97 -62 97 0 97 62 70 74 0 74 -70 74 -97 62 -97 0 -97 -62 -70 -74 0 -74Z"/><g fill="#fff"><ellipse cx="-25" cy="-8" rx="12" ry="20"/><ellipse cx="25" cy="-8" rx="12" ry="20"/></g></g>
+</svg>

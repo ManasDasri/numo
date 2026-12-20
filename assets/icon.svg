@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#0A0A0A"/>
-  <path d="M260 490A252 252 0 0 1 764 490L764 700A105 105 0 0 1 554 700L554 706A42 42 0 0 0 470 706L470 700A105 105 0 0 1 260 700Z" fill="#FFFFFF"/>
-  <ellipse cx="437" cy="484" rx="36" ry="60" fill="#0A0A0A"/>
-  <ellipse cx="587" cy="484" rx="36" ry="60" fill="#0A0A0A"/>
+  <g transform="translate(512 512) scale(4.3830)">
+    <path d="M0 -94C80 -94 94 -80 94 0 94 80 80 94 0 94 -80 94 -94 80 -94 0 -94 -80 -80 -94 0 -94Z" fill="#0A0A0A"/>
+    <ellipse cx="-25" cy="-10" rx="12" ry="20" fill="#FFFFFF"/>
+    <ellipse cx="25" cy="-10" rx="12" ry="20" fill="#FFFFFF"/>
+  </g>
 </svg>

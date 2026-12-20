@@ -1,49 +1,69 @@
+<a href="https://github.com/sponsors/ManasDasri"><img align="right" src="site/signs/8.svg" width="160" alt="Sponsor Numo and put your logo here"></a>
+
+<img src="assets/icon.svg" width="96" alt="">
+
 # Numo
 
-One assistant that keeps a whole job straight, in a small native app.
+A team of bots for your Mac. Open source, private and simple.
 
-You talk to Numo in one chat. You pick a folder and say what you want. It plans the job, does the reading, shows you every change before it makes it, and can undo it afterwards. It's written in Rust with [GPUI](https://github.com/zed-industries/gpui), so there is no bundled browser.
+Make a bot for each kind of work: a researcher, a code fixer, one for receipts. Pick its shape and colour, name it, and say how it should behave. Message a bot directly, or ask your main bot, which brings in the right one, checks its quotes against your files and gives you one answer. Numo is the main bot to begin with, and you can pick another.
 
-**Status: early, Mac only.** Numo can read text, PDFs, Word files, photos and scans, sort and rename files, and write text files such as tables. It can't send email, use websites or delete anything. The plan is in [docs/plan.md](docs/plan.md).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/numo-dark.jpg">
+  <img src="site/numo-light.jpg" alt="Numo's window, with Numo reporting back on a question it passed to the Receipts bot">
+</picture>
+
+**Status: early, and Mac only.** Bots can read text, PDFs, Word files, photos and scans, sort and rename files, and write text files such as tables and code. They can't run programs or tests, use websites, send email or delete anything. There's no signed download yet, so for now you build it yourself.
 
 ## Run it
 
 You need a Mac, [Rust](https://rustup.rs) and [Claude Code](https://code.claude.com/docs/en/setup). Full Xcode isn't needed, only the command line tools.
 
 ```sh
-cargo run --release
-```
-
-To build an app you can keep in Applications:
-
-```sh
 scripts/bundle.sh
+open target/Numo.app
 ```
 
-That makes `target/Numo.app`, about 19 MB. It's signed for your own Mac only. Sharing it needs an Apple Developer ID, passed as `SIGN_AS`, and Apple's notarization.
+Numo runs the Claude Code already on your computer. If you aren't signed in, it opens Claude Code's own sign-in page, and never sees that login. Replies count towards your Claude plan's limits. You can use an Anthropic API key instead, and then each run stops at $5, plus $1 for each helper.
 
-Numo runs the Claude Code app already on your computer. If you aren't signed in, it opens Claude Code's own sign-in page. Numo never sees or stores that login, and replies count towards your Claude plan's limits.
+## In a code folder
 
-You can use an Anthropic API key instead, from the Numo menu. It's kept in your Mac's keychain and passed only to Claude Code. Each run stops at $5, plus $1 for each helper.
+- Bots search your code and skip hidden files, `node_modules` and whatever `.gitignore` names.
+- They make small edits instead of rewriting files, and show you the diff before they save it.
+- Code fixer, Reviewer and Docs writer are ready to pick when you make a bot.
+- They never run your code, so they tell you how to test a change.
 
-What it reads from your folder is sent to Anthropic, the same as when you use Claude Code yourself.
+## Private by default
 
-## What a bot can touch
+- Numo has no server, no account and no analytics.
+- Your chats and undo copies stay on your Mac, encrypted, with the key in your keychain.
+- A bot sees only the folder you give it, and asks before it changes a file. You can undo its changes, unless you've edited those files since.
+- **What a bot reads goes to Anthropic**, because Claude does the thinking. Nothing else in Numo leaves your Mac.
 
-- Only the folder you pick. Paths and links that lead outside it are refused, and so are hidden files.
-- Only Numo's own tools. Claude Code's built-in tools, including the shell, are switched off.
-- Nothing changes until you say yes, unless you turn off "Ask before changing files" for that job.
-- Every set of changes can be undone, unless you've edited those files since. Nothing is ever deleted.
-- Helpers can only read. Their quotes are checked word for word against your files.
+[SECURITY.md](SECURITY.md) has the details and the limits.
 
-These rules are code, not requests to the model. They live in [`folder.rs`](crates/core/src/folder.rs), [`changes.rs`](crates/core/src/changes.rs) and [`job.rs`](crates/core/src/job.rs), and have tests.
+## Small
 
-Numo reads up to about 50 files by itself and uses helpers for bigger piles. Helpers run on Claude Sonnet. The reason is in [docs/measurements.md](docs/measurements.md).
+It's written in Rust with [GPUI](https://github.com/zed-industries/gpui), with no web browser packed inside. [docs/measurements.md](docs/measurements.md) has the size, memory and speed, and how to check them.
+
+## Sponsors
+
+Numo is free, with no paid version. Sponsors pay for the work, from $7 a month, and get their logo here and on the website. They don't get your data, ads in the app or a say in what the bots do.
+
+<p align="center">
+  <a href="https://github.com/sponsors/ManasDasri"><img src="site/signs/7.svg" width="160" alt="Your logo here"></a>
+  <a href="https://github.com/sponsors/ManasDasri"><img src="site/signs/4.svg" width="160" alt="Your logo here"></a>
+  <a href="https://github.com/sponsors/ManasDasri"><img src="site/signs/2.svg" width="160" alt="Your logo here"></a>
+  <a href="https://github.com/sponsors/ManasDasri"><img src="site/signs/3.svg" width="160" alt="Your logo here"></a>
+</p>
+
+<p align="center"><a href="https://github.com/sponsors/ManasDasri"><b>Sponsor Numo</b></a></p>
 
 ## Layout
 
-- `crates/core`: jobs, tools, the record and the Claude Code connection. No window needed.
+- `crates/core`: bots, tools, the encrypted record and the Claude Code connection. No window needed.
 - `crates/app`: the window.
+- `site`: the website. Its bots come from the app: `NUMO_DRAW=1 cargo test -p numo` draws them again.
 
 To run a job without the window, saying yes to every change:
 

@@ -1,7 +1,7 @@
 # Plan: Numo, an open-source orchestrator in a small native Rust app
 
 **The bet (your USP)**
-- You talk to one orchestrator in one chat. It plans, hands work to helpers, checks their results and gives you one answer.
+- You have a team of bots, and one main bot of your choice runs it. It plans, brings in the others, checks their quotes and gives you one answer. You can also message any bot directly.
 - The gap: [OpenMausBot](https://github.com/milind-soni/OpenMausBot) (about 33k stars) is an Electron app with many bots, rooms and model pickers. [An open issue](https://github.com/milind-soni/OpenMausBot/issues/1883) reports its "Chief of Staff" needing repeated approval to delegate.
 - Anyone can claim "coherent", "simple" and "light", so we measure all three and publish the results.
 - First users: freelance developers, who can use it, star it and contribute. First job: receipts and invoices into a clean folder, a spreadsheet and draft follow-ups.
@@ -12,7 +12,7 @@
 - Questions and approvals reach you as one card. Jobs survive a restart.
 
 **Simple**
-- One window: the chat, with the live plan beside it. No model picker or bot setup needed to begin.
+- One window: your bots, the chat, and the live plan beside it. Numo is there from the start, so no setup is needed to begin.
 - Target: a new user finishes a real job within five minutes, without help.
 
 **How it's built**
@@ -36,11 +36,14 @@
 2. `core`: orchestrator, job record, file tools, undo and spending limit, run on 20 realistic jobs through both connections. If helpers don't beat a single bot, drop them. First result, on 40 files: equally accurate but slower, so Numo reads alone up to about 50 files and the choice to keep them is still open.
 3. The real window: chat, live plan, approvals and restarts, plus tests with malicious documents.
 4. Gmail drafts, then approved sending. Check Google's review rules and cost first.
-5. Publish the comparison, then do a security review, signed installers and a public launch.
+5. GitHub: answer when someone tags the bot in an issue or pull request. Only in repositories you choose, asking you before it posts or pushes, and never taking orders from the issue's text. `@numo` belongs to another organisation, so the bot needs a different name.
+6. Publish the comparison, then do a security review, signed installers and a public launch.
 
 **Open source and sponsors**
 - Everything is Apache-2.0, with no paid edition. People pay their own AI costs, so each new user costs us almost nothing.
 - Sponsors usually follow adoption, so expect little at first. Open GitHub Sponsors at launch, then approach AI and developer-tool companies once there is real usage. OpenMausBot's README lists sponsors of this kind.
+- Sponsorship starts at $7 a month.
+- Payments come later. [GitHub Sponsors](https://docs.github.com/en/enterprise-cloud@latest/sponsors/getting-started-with-github-sponsors/about-github-sponsors) takes cards, and nothing we found says it takes UPI. [Razorpay Subscriptions](https://razorpay.com/docs/payments/subscriptions/faqs) lists both, with UPI in rupees only, so it's the first one to try. Either way the payment page is theirs, and Numo never handles card details.
 - Sponsors get a logo in the README and site. They never get user data, ads in the app or a say in which tools the bot picks.
 
 **Decided**
