@@ -12,7 +12,6 @@ use crate::mcp::SERVER;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Session(String),
     Paragraph,
     Text(String),
     TurnDone,
@@ -41,8 +40,6 @@ pub struct Setup<'a> {
     pub door: &'a Path,
     pub prompt: &'a str,
     pub model: Option<&'a str>,
-    pub resume: Option<&'a str>,
-    pub keep: bool,
     // The most one run may spend when an API key pays for it.
     pub dollars: u32,
 }
@@ -123,6 +120,9 @@ impl Session {
             .args(["--allowedTools", &format!("mcp__{SERVER}")])
             .args(["--mcp-config", &servers.to_string()])
             .args(["--system-prompt", setup.prompt])
+            // Numo's own record is encrypted, so nothing else may keep a copy.
+            .args(["--no-session-persistence"])
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             // A card can wait on the user for as long as they like.
             .env("MCP_TOOL_TIMEOUT", "86400000")
             .current_dir(&places.home);
@@ -135,12 +135,6 @@ impl Session {
         }
         if let Some(model) = setup.model {
             command.args(["--model", model]);
-        }
-        if let Some(session) = setup.resume {
-            command.args(["--resume", session]);
-        }
-        if !setup.keep {
-            command.arg("--no-session-persistence");
         }
         let mut child =
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
@@ -184,9 +178,6 @@ fn parse(line: &str) -> Option<Event> {
     let message: Value = serde_json::from_str(line).ok()?;
     let event = &message["event"];
     match (message["type"].as_str()?, event["type"].as_str()) {
-        ("system", _) if message["subtype"] == "init" => {
-            Some(Event::Session(message["session_id"].as_str()?.into()))
-        }
         ("stream_event", Some("content_block_start"))
             if event["content_block"]["type"] == "text" =>
         {
@@ -217,10 +208,7 @@ mod tests {
     #[test]
     fn reads_the_stream() {
         let cases = [
-            (
-                r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
-                Some(Event::Session("s1".into())),
-            ),
+            (r#"{"type":"system","subtype":"init","session_id":"s1"}"#, None),
             (
                 r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
                 Some(Event::Paragraph),

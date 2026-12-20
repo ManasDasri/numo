@@ -22,7 +22,7 @@ use crate::{
     mcp::{Outcome, Tools},
     prompts,
     read::{self, Content},
-    record::{Bot, Card, Helper, HelperState, Line, Look, Plan, Record, Step},
+    record::{Backups, Bot, Card, Helper, HelperState, Line, Look, Plan, Record, Step},
 };
 
 const MAX_CALLS: usize = 200;
@@ -197,6 +197,8 @@ impl Job {
         let name = folder.root().file_name().unwrap_or_default().to_string_lossy().into_owned();
         state.bot.folder = Some(folder.root().into());
         state.folder = folder;
+        // Working without asking was agreed for the old folder only.
+        state.bot.ask_first = true;
         self.0.add(&mut state, Line::Note(format!("Now working in {name}")));
         self.0.save_bot(&mut state);
         Ok(())
@@ -212,7 +214,6 @@ impl Job {
             return Ok(());
         }
         let fresh = state.session.is_none();
-        let resumed = state.bot.session.is_some();
         if fresh {
             job.connect(&mut state)?;
         }
@@ -220,8 +221,11 @@ impl Job {
             (state.calls, state.helpers) = (0, 0);
             (state.started, state.waited) = (Instant::now(), Duration::ZERO);
         }
+        if fresh {
+            state.told.clear();
+        }
         let mut reminder = job.about(&mut state);
-        if fresh && !resumed {
+        if fresh {
             reminder += &recap(&state);
         }
         for summary in std::mem::take(&mut state.undone) {
@@ -288,8 +292,8 @@ impl Inner {
         Door::open(self.places.home.join(name), tools)
     }
 
-    fn backups(&self, state: &State, index: usize) -> PathBuf {
-        self.places.home.join("backups").join(state.bot.id.to_string()).join(index.to_string())
+    fn backups(&self, state: &State, line: usize) -> Backups<'_> {
+        Backups { record: &self.record, bot: state.bot.id, line }
     }
 
     fn add(&self, state: &mut State, line: Line) -> usize {
@@ -357,29 +361,11 @@ impl Inner {
         let job = Arc::downgrade(self);
         let session = Session::start(
             &self.places,
-            &Setup {
-                door: door.path(),
-                prompt: prompts::LEAD,
-                model: None,
-                resume: state.bot.session.as_deref(),
-                keep: true,
-                dollars: LEAD_DOLLARS,
-            },
+            &Setup { door: door.path(), prompt: prompts::LEAD, model: None, dollars: LEAD_DOLLARS },
             move |event| on_event(&job, run, event),
         )?;
         state.session = Some((session, door));
         Ok(())
-    }
-
-    // Claude Code forgets old conversations, so carry on from Numo's own record.
-    fn start_over(self: &Arc<Self>, state: &mut State) -> io::Result<()> {
-        state.bot.session = None;
-        state.told.clear();
-        self.save_bot(state);
-        self.connect(state)?;
-        let about = self.about(state);
-        let text = format!("{about}{}Carry on with the last thing I asked.", recap(state));
-        state.session.as_mut().map_or(Ok(()), |(session, _)| session.send(&text))
     }
 
     // What the bot should know about itself, whenever that has changed.
@@ -393,8 +379,12 @@ impl Inner {
             Some(folder) => format!("Folder: {}\n", folder.display()),
             None => "Folder: only a private one for files you make. If you need the user's files, ask them to add a folder with the + button.\n".into(),
         };
-        let team = if bot.leads() { self.record.bots().unwrap_or_default() } else { Vec::new() };
-        for other in team.iter().filter(|other| !other.leads()) {
+        let mut team = Vec::new();
+        if self.leads(bot.id) {
+            about += "You lead the user's team.\n";
+            team = self.record.bots().unwrap_or_default();
+        }
+        for other in team.iter().filter(|other| other.id != bot.id) {
             let folder =
                 other.folder.as_ref().map_or("no folder".into(), |f| f.display().to_string());
             about += &format!("The user's bot \"{}\": {} ({folder})\n", other.name, other.role);
@@ -451,7 +441,7 @@ impl Inner {
         let folder = state.folder.clone();
         drop(state);
         match name {
-            "list_files" | "read_file" => {
+            "list_files" | "read_file" | "search_files" => {
                 let found = look(&folder, name, input);
                 if found.is_ok() {
                     self.show_look(run, name, input);
@@ -487,6 +477,11 @@ impl Inner {
             if !matches!(state.lines.last(), Some(Line::Note(_))) {
                 self.add(state, Line::Note("Looked through the folder".into()));
             }
+            return;
+        }
+        if name == "search_files" {
+            let words: String = get(input, "words").unwrap_or_default();
+            self.add(state, Line::Note(format!("Searched for {words}")));
             return;
         }
         let path: String = get(input, "path").unwrap_or_default();
@@ -525,7 +520,7 @@ impl Inner {
         changes: Vec<Change>,
     ) -> Outcome {
         changes::check(folder, &changes).map_err(|error| error.to_string())?;
-        if self.state().bot.ask_first {
+        if self.must_ask() {
             let card = Card::Changes { summary: summary.clone(), changes: changes.clone() };
             match self.ask(run, card)? {
                 Answer::Yes => {}
@@ -546,6 +541,13 @@ impl Inner {
             .map_err(|error| format!("Nothing was changed: {error}."))?;
         self.add(&mut state, Line::Changed(batch));
         Ok(Content::Text("Done. The user can undo this.".into()))
+    }
+
+    // Always, once another bot's files are in the conversation: something in them could be a trick.
+    fn must_ask(&self) -> bool {
+        let state = self.state();
+        let brought_in = |line: &Line| matches!(line, Line::Helpers(helpers) if helpers.iter().any(|h| h.look.is_some()));
+        state.bot.ask_first || state.lines.iter().any(brought_in)
     }
 
     fn ask(&self, run: usize, card: Card) -> Result<Answer, String> {
@@ -569,18 +571,25 @@ impl Inner {
         Ok(answer)
     }
 
-    // Who does a task, where, and what they're told. Only Numo may send work to other folders.
-    fn assign(&self, leads: bool, folder: &Folder, task: Task) -> Result<Worker, String> {
+    // Asked each time, because the user can pick another main bot at any moment.
+    fn leads(&self, bot: i64) -> bool {
+        self.record.lead().is_ok_and(|lead| lead == bot)
+    }
+
+    // Who does a task, where, and what they're told. Only the main bot may send work to other folders.
+    fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
         let Some(name) = task.bot else {
             let helper = Helper { name: task.name, look: None, state: HelperState::Waiting };
             return Ok(Worker { helper, folder: folder.clone(), brief: task.brief });
         };
-        if !leads {
-            return Err("Only Numo can bring in the user's other bots.".into());
+        if !self.leads(from) {
+            return Err(
+                "Only the bot that leads the team can bring in the user's other bots.".into()
+            );
         }
         let bots = self.record.bots().map_err(|error| error.to_string())?;
         let found =
-            bots.into_iter().find(|bot| !bot.leads() && bot.name.eq_ignore_ascii_case(&name));
+            bots.into_iter().find(|bot| bot.id != from && bot.name.eq_ignore_ascii_case(&name));
         let bot = found.ok_or_else(|| format!("The user has no bot called {name}."))?;
         let folder = folder_of(&self.places, &bot).map_err(|e| format!("{}: {e}", bot.name))?;
         let brief = format!("You are {}. Your usual job: {}\n\n{}", bot.name, bot.role, task.brief);
@@ -589,8 +598,8 @@ impl Inner {
     }
 
     fn delegate(self: &Arc<Self>, run: usize, folder: &Folder, tasks: Vec<Task>) -> Outcome {
-        let leads = self.state().bot.leads();
-        let tasks = tasks.into_iter().map(|task| self.assign(leads, folder, task));
+        let from = self.state().bot.id;
+        let tasks = tasks.into_iter().map(|task| self.assign(from, folder, task));
         let tasks = tasks.collect::<Result<Vec<Worker>, String>>()?;
         let mut state = self.state();
         if tasks.is_empty() || state.helpers + tasks.len() > MAX_HELPERS {
@@ -651,7 +660,7 @@ impl Inner {
             job.check_limits(&mut state, run)?;
             drop(state);
             match name {
-                "list_files" | "read_file" => look(&folder, name, input),
+                "list_files" | "read_file" | "search_files" => look(&folder, name, input),
                 "report" => {
                     let evidence: Vec<Quote> = get(input, "evidence")?;
                     let quotes = check_quotes(&folder, &evidence)?;
@@ -670,8 +679,6 @@ impl Inner {
             door: door.path(),
             prompt: prompts::HELPER,
             model: Some(HELPER_MODEL),
-            resume: None,
-            keep: false,
             dollars: HELPER_DOLLARS,
         };
         let mut session = Session::start(&self.places, &setup, move |event| match event {
@@ -709,6 +716,7 @@ fn look(folder: &Folder, name: &str, input: &Value) -> Outcome {
     let path: String = get(input, "path").unwrap_or_default();
     let found = match name {
         "list_files" => folder.list(&path).map(Content::Text),
+        "search_files" => folder.search(&get::<String>(input, "words")?, &path).map(Content::Text),
         _ => folder
             .existing(&path)
             .and_then(|full| read::read(&full, input["part"].as_u64().unwrap_or(1) as usize)),
@@ -742,12 +750,6 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
         return;
     }
     match event {
-        Event::Session(session) => {
-            if state.bot.session.as_ref() != Some(&session) {
-                state.bot.session = Some(session);
-                job.save_bot(&mut state);
-            }
-        }
         Event::Paragraph => {
             job.set_working(&mut state, true);
             if let Some(Line::Reply(_)) = state.lines.last() {
@@ -763,10 +765,7 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
             job.set_working(&mut state, false);
         }
         Event::TurnFailed(reason) | Event::Closed(reason) => {
-            let forgotten = reason.contains("No conversation found");
-            if !forgotten || job.start_over(&mut state).is_err() {
-                job.fail(&mut state, &reason);
-            }
+            job.fail(&mut state, &reason);
         }
     }
 }
@@ -805,7 +804,7 @@ fn recap(state: &State) -> String {
         _ => None,
     });
     let said: Vec<String> = said.collect();
-    let recent = said[said.len().saturating_sub(20)..].join("\n");
+    let recent = said[said.len().saturating_sub(40)..].join("\n");
     format!("<job_so_far>\nPlan and facts: {plan}\n{recent}\n</job_so_far>\n\n")
 }
 

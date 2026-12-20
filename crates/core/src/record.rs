@@ -1,10 +1,12 @@
 use std::{
+    fs::{self, File},
+    io::{self, Read as _},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{Connection, Result, params};
+use rusqlite::{Connection, ErrorCode, Result, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::changes::{Batch, Change};
@@ -82,20 +84,12 @@ pub struct Bot {
     pub folder: Option<PathBuf>,
     pub latest: String,
     pub plan: Plan,
-    pub session: Option<String>,
     pub ask_first: bool,
     pub updated: i64,
 }
 
-impl Bot {
-    // Numo runs the team, and is always there.
-    pub fn leads(&self) -> bool {
-        self.id == 0
-    }
-}
-
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 2] = [
+const HISTORY: [&str; 4] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -120,16 +114,44 @@ const HISTORY: [&str; 2] = [
      ALTER TABLE bots ADD COLUMN color INTEGER NOT NULL DEFAULT 0;
      UPDATE bots SET name = 'Bot ' || id, shape = 1 + id % 8, color = 1 + id % 9;
      INSERT INTO bots (id, name, folder, updated) VALUES (0, 'Numo', '', 0);",
+    "ALTER TABLE bots DROP COLUMN session;
+     CREATE TABLE backups (
+         bot INTEGER NOT NULL REFERENCES bots ON DELETE CASCADE,
+         line INTEGER NOT NULL,
+         number INTEGER NOT NULL,
+         body BLOB NOT NULL,
+         PRIMARY KEY (bot, line, number)
+     );",
+    "ALTER TABLE bots ADD COLUMN leads INTEGER NOT NULL DEFAULT 0;
+     UPDATE bots SET leads = (id = 0);",
 ];
+// What an unencrypted database starts with.
+const PLAIN: &[u8] = b"SQLite format 3\0";
 
 pub struct Record {
     database: Mutex<Connection>,
 }
 
 impl Record {
-    pub fn open(path: &Path) -> Result<Self> {
+    // The key is 64 hex digits, and lives in the Mac's keychain.
+    pub fn open(path: &Path, key: &str) -> io::Result<Self> {
+        if is_plain(path)? {
+            encrypt(path, key).map_err(io::Error::other)?;
+        }
+        Self::unlock(path, key).map_err(|error| match error.sqlite_error_code() {
+            Some(ErrorCode::NotADatabase) => {
+                io::Error::other("the key in your keychain doesn't fit them")
+            }
+            _ => io::Error::other(error),
+        })
+    }
+
+    fn unlock(path: &Path, key: &str) -> Result<Self> {
         let database = Connection::open(path)?;
-        database.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        database.execute_batch(&format!(
+            "PRAGMA key = \"x'{key}'\";
+             PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;"
+        ))?;
         let version: usize =
             database.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? as usize;
         for (step, change) in HISTORY.iter().enumerate().skip(version) {
@@ -152,12 +174,12 @@ impl Record {
         self.bot(id)
     }
 
-    // Numo first, then whichever bot was busy last.
+    // The main bot first, then whichever was busy last.
     pub fn bots(&self) -> Result<Vec<Bot>> {
         let database = self.database.lock().unwrap();
         let mut query = database.prepare(
-            "SELECT id, name, role, shape, color, folder, latest, plan, session, ask_first, updated
-             FROM bots ORDER BY id != 0, updated DESC, id DESC",
+            "SELECT id, name, role, shape, color, folder, latest, plan, ask_first, updated
+             FROM bots ORDER BY leads DESC, updated DESC, id DESC",
         )?;
         let bots = query.query_map([], |row| {
             Ok(Bot {
@@ -168,9 +190,8 @@ impl Record {
                 folder: Some(row.get::<_, String>(5)?).filter(|f| !f.is_empty()).map(PathBuf::from),
                 latest: row.get(6)?,
                 plan: from_json(&row.get::<_, String>(7)?)?,
-                session: row.get(8)?,
-                ask_first: row.get(9)?,
-                updated: row.get(10)?,
+                ask_first: row.get(8)?,
+                updated: row.get(9)?,
             })
         })?;
         bots.collect()
@@ -186,7 +207,7 @@ impl Record {
         let folder = bot.folder.as_ref().map(|folder| folder.to_string_lossy()).unwrap_or_default();
         self.database.lock().unwrap().execute(
             "UPDATE bots SET name = ?2, role = ?3, shape = ?4, color = ?5, folder = ?6, latest = ?7,
-                 plan = ?8, session = ?9, ask_first = ?10, updated = ?11
+                 plan = ?8, ask_first = ?9, updated = ?10
              WHERE id = ?1",
             params![
                 bot.id,
@@ -197,7 +218,6 @@ impl Record {
                 folder,
                 bot.latest,
                 json(&bot.plan),
-                bot.session,
                 bot.ask_first,
                 bot.updated,
             ],
@@ -205,10 +225,25 @@ impl Record {
         Ok(())
     }
 
-    // Forgets the bot. The files it worked on are never touched.
-    pub fn forget(&self, id: i64) -> Result<()> {
-        self.database.lock().unwrap().execute("DELETE FROM bots WHERE id = ?1", [id])?;
+    // The main bot, which can bring in the others. It's Numo until the user picks another.
+    pub fn lead(&self) -> Result<i64> {
+        let database = self.database.lock().unwrap();
+        database.query_row("SELECT id FROM bots WHERE leads", [], |row| row.get(0))
+    }
+
+    pub fn set_lead(&self, id: i64) -> Result<()> {
+        self.bot(id)?;
+        self.database.lock().unwrap().execute("UPDATE bots SET leads = (id = ?1)", [id])?;
         Ok(())
+    }
+
+    // Forgets the bot, unless it's the main one. The files it worked on are never touched.
+    pub fn forget(&self, id: i64) -> Result<()> {
+        let database = self.database.lock().unwrap();
+        match database.execute("DELETE FROM bots WHERE id = ?1 AND NOT leads", [id])? {
+            0 => Err(rusqlite::Error::QueryReturnedNoRows),
+            _ => Ok(()),
+        }
     }
 
     pub fn lines(&self, bot: i64) -> Result<Vec<Line>> {
@@ -227,6 +262,68 @@ impl Record {
         )?;
         Ok(())
     }
+}
+
+pub(crate) struct Backups<'a> {
+    pub record: &'a Record,
+    pub bot: i64,
+    pub line: usize,
+}
+
+impl Backups<'_> {
+    pub fn keep(&self, number: usize, body: &[u8]) -> io::Result<()> {
+        let saved = self.record.database.lock().unwrap().execute(
+            "INSERT OR REPLACE INTO backups (bot, line, number, body) VALUES (?1, ?2, ?3, ?4)",
+            params![self.bot, self.line as i64, number as i64, body],
+        );
+        saved.map(|_| ()).map_err(io::Error::other)
+    }
+
+    pub fn get(&self, number: usize) -> io::Result<Vec<u8>> {
+        let found = self.record.database.lock().unwrap().query_row(
+            "SELECT body FROM backups WHERE bot = ?1 AND line = ?2 AND number = ?3",
+            params![self.bot, self.line as i64, number as i64],
+            |row| row.get(0),
+        );
+        found.map_err(io::Error::other)
+    }
+}
+
+pub fn is_plain(path: &Path) -> io::Result<bool> {
+    let mut start = Vec::new();
+    match File::open(path) {
+        Ok(file) => _ = file.take(PLAIN.len() as u64).read_to_end(&mut start)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(start == PLAIN)
+}
+
+// Early versions of Numo kept everything in the open.
+fn encrypt(path: &Path, key: &str) -> Result<()> {
+    let safe = path.with_extension("encrypting");
+    _ = fs::remove_file(&safe);
+    let old = Connection::open(path)?;
+    let version: i64 = old.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    old.execute("ATTACH ?1 AS safe KEY ?2", params![safe.to_string_lossy(), format!("x'{key}'")])?;
+    old.query_row("SELECT sqlcipher_export('safe')", [], |_| Ok(()))?;
+    old.execute_batch(&format!("PRAGMA safe.user_version = {version}; DETACH safe;"))?;
+    old.close().map_err(|(_, error)| error)?;
+    // Only replaces the old one once the new one opens.
+    drop(Record::unlock(&safe, key)?);
+    fs::rename(&safe, path)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+    for end in ["-wal", "-shm"] {
+        _ = fs::remove_file(format!("{}{end}", path.display()));
+        _ = fs::remove_file(format!("{}{end}", safe.display()));
+    }
+    Ok(())
+}
+
+pub fn new_key() -> io::Result<String> {
+    let mut random = [0; 32];
+    File::open("/dev/urandom")?.read_exact(&mut random)?;
+    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn json(value: &impl Serialize) -> String {
@@ -248,30 +345,40 @@ mod tests {
     use super::*;
     use crate::folder::tests::scratch;
 
+    const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
     #[test]
     fn a_bot_survives_a_restart() {
         let base = scratch("record");
         let path = base.join("numo.db");
         let (id, saved) = {
-            let record = Record::open(&path).unwrap();
+            let record = Record::open(&path, KEY).unwrap();
             let look = Look { shape: 3, color: 4 };
             let mut bot = record.create("Receipts", "Sorts receipts", look).unwrap();
-            assert!(bot.ask_first && !bot.leads() && bot.folder.is_none() && bot.look == look);
+            assert!(bot.ask_first && bot.folder.is_none() && bot.look == look);
             bot.folder = Some("/Receipts".into());
             bot.plan.steps.push(Step { title: "Read them".into(), status: Status::Doing });
             bot.plan.facts.push("Totals are in USD".into());
-            bot.session = Some("abc".into());
             record.save(&mut bot).unwrap();
             record.save_line(bot.id, 0, &Line::Ask("Sort these".into())).unwrap();
             record.save_line(bot.id, 1, &Line::Reply("Wor".into())).unwrap();
             record.save_line(bot.id, 1, &Line::Reply("Working".into())).unwrap();
             (bot.id, bot)
         };
-        let record = Record::open(&path).unwrap();
+        let on_disk = std::fs::read(&path).unwrap();
+        let words = b"Sort these";
+        assert!(!on_disk.windows(words.len()).any(|part| part == words), "encrypted on disk");
+        assert!(Record::open(&path, &KEY.replace('0', "1")).is_err(), "the wrong key is refused");
+        let record = Record::open(&path, KEY).unwrap();
         assert_eq!(record.bot(id).unwrap(), saved);
         let lines = vec![Line::Ask("Sort these".into()), Line::Reply("Working".into())];
         assert_eq!(record.lines(id).unwrap(), lines);
-        assert!(record.bots().unwrap()[0].leads(), "Numo comes first");
+        assert_eq!((record.lead().unwrap(), record.bots().unwrap()[0].id), (0, 0));
+        record.set_lead(id).unwrap();
+        assert_eq!((record.lead().unwrap(), record.bots().unwrap()[0].id), (id, id));
+        assert!(record.forget(id).is_err(), "there's always a main bot");
+        assert!(record.set_lead(99).is_err());
+        record.set_lead(0).unwrap();
         record.forget(id).unwrap();
         assert_eq!(record.bots().unwrap().len(), 1);
         assert!(record.lines(id).unwrap().is_empty());
@@ -290,8 +397,9 @@ mod tests {
         )
         .unwrap();
         drop(old);
-        for _ in 0..2 {
-            let record = Record::open(&path).unwrap();
+        for time in 0..2 {
+            assert_eq!(is_plain(&path).unwrap(), time == 0);
+            let record = Record::open(&path, KEY).unwrap();
             let bots = record.bots().unwrap();
             assert_eq!(bots.len(), 2);
             assert_eq!((bots[0].name.as_str(), bots[1].name.as_str()), ("Numo", "Bot 1"));

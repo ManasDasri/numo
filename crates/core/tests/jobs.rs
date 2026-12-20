@@ -27,7 +27,7 @@ impl Bench {
         let base = base.canonicalize().unwrap();
         fs::write(base.join("Receipts/acme.txt"), "ACME\nTotal: USD 120.00").unwrap();
         fs::write(base.join("Receipts/studio.txt"), "Studio North\nTotal: USD 480.00").unwrap();
-        let record = Arc::new(Record::open(&base.join("home/numo.db")).unwrap());
+        let record = Arc::new(Record::open(&base.join("home/numo.db"), &"ab".repeat(32)).unwrap());
         let mut bench = Self { base, record, id: 0, api_key: None };
         bench.id = bench.add_bot("Receipts");
         bench
@@ -230,21 +230,14 @@ fn a_job_carries_on_after_a_restart() {
         &job.lines().iter().rev().nth(1).unwrap(),
         Line::Card { card: Card::Changes { .. }, answer: Some(_) }
     ));
-    assert_eq!(job.bot().session.as_deref(), Some("session-1"));
     job.send("carry on").unwrap();
     finish(&updates);
-    assert!(last_reply(&job).ends_with("carry on"));
-    drop(job);
-
-    // Claude Code has lost the conversation, so Numo retells it.
-    let mut bot = bench.record.bot(bench.id).unwrap();
-    bot.session = Some("forgotten".into());
-    bench.record.save(&mut bot).unwrap();
-    let (job, updates) = bench.open();
-    job.send("and now?").unwrap();
-    wait_for(&updates, |update| matches!(update, Update::Added(Line::Reply(_))));
     let reply = last_reply(&job);
-    assert!(reply.contains("Use USD") && reply.contains("User: and now?"), "{reply}");
+    assert!(
+        reply.contains("Use USD") && reply.contains("<job_so_far>"),
+        "Numo retells it: {reply}"
+    );
+    assert!(reply.ends_with("carry on"));
 }
 
 #[test]
@@ -320,7 +313,7 @@ fn an_api_key_is_used_only_when_asked_for() {
 }
 
 #[test]
-fn only_numo_can_bring_in_another_bot() {
+fn only_the_main_bot_can_bring_in_another() {
     let mut bench = Bench::new("team");
     let report = json!([["report", {
         "findings": "ACME is 120",
@@ -333,6 +326,11 @@ fn only_numo_can_bring_in_another_bot() {
     let (numo, updates) = bench.open();
     let reply = run(&numo, &updates, calls.clone());
     assert!(reply.contains("## Receipts\nACME is 120"), "{reply}");
+    numo.set_ask_first(false);
+    numo.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    numo.send("no").unwrap();
+    finish(&updates);
     let reply = run(&numo, &updates, json!([["read_file", { "path": "acme.txt" }]]));
     assert!(reply.contains("ERROR"), "Numo itself stays in its own folder: {reply}");
     numo.send("who's here?").unwrap();
@@ -346,8 +344,18 @@ fn only_numo_can_bring_in_another_bot() {
     bench.id = bench.add_bot("Nosy");
     fs::create_dir_all(bench.base.join("Nosy")).unwrap();
     let (nosy, updates) = bench.open();
-    let reply = run(&nosy, &updates, calls);
-    assert!(reply.contains("Only Numo can"), "{reply}");
+    let reply = run(&nosy, &updates, calls.clone());
+    assert!(reply.contains("Only the bot that leads"), "{reply}");
+    bench.record.set_lead(bench.id).unwrap();
+    let reply = run(&nosy, &updates, calls.clone());
+    assert!(reply.contains("## Receipts\nACME is 120"), "{reply}");
+    let (numo, updates) = {
+        bench.id = 0;
+        drop(numo);
+        bench.open()
+    };
+    let reply = run(&numo, &updates, calls);
+    assert!(reply.contains("Only the bot that leads"), "Numo stepped down: {reply}");
 }
 
 #[test]
@@ -357,7 +365,9 @@ fn a_bot_can_start_without_a_folder_and_move_to_one() {
     let (job, updates) = bench.open();
     let read = json!([["read_file", { "path": "acme.txt" }]]);
     assert!(run(&job, &updates, read.clone()).contains("ERROR"));
+    job.set_ask_first(false);
     job.use_folder(&bench.base.join("Receipts")).unwrap();
+    assert!(job.bot().ask_first, "a new folder means asking again");
     assert!(run(&job, &updates, read).contains("USD 120.00"));
     drop(job);
 

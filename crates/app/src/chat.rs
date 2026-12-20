@@ -1,4 +1,11 @@
-use std::{collections::HashMap, env, fs, io, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    env, fs, io,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::component::{
     Theme,
@@ -9,6 +16,7 @@ use gpui_kit::*;
 use numo_core::{
     Answer, Bot, Job, Line, Look, Places, Record, Status, Update,
     claude_code::{self, Account, SignIn},
+    is_plain, new_key,
 };
 
 use crate::{
@@ -16,8 +24,9 @@ use crate::{
     face::{COLORS, SHAPES},
 };
 
-// The name of Numo's entry in the Mac's keychain.
+// The names of Numo's entries in the Mac's keychain.
 const KEY: &str = "numo-anthropic-api-key";
+const RECORD_KEY: &str = "numo-record-key";
 
 pub enum Start {
     Fresh,
@@ -57,6 +66,8 @@ pub struct Chat {
     pub started: bool,
     pub problem: Option<SharedString>,
     pub bots: Vec<Bot>,
+    // The main bot, which can bring in the others.
+    pub lead: i64,
     pub open: HashMap<i64, OpenBot>,
     pub current: Option<i64>,
     pub editing: Option<Editing>,
@@ -102,7 +113,7 @@ impl Chat {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let role = cx.new(|cx| {
             let role = TextareaState::new(window, cx).auto_grow(3, 6);
-            role.placeholder("What should this bot take care of?")
+            role.placeholder("What does it do, and how should it behave?")
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -136,6 +147,7 @@ impl Chat {
             started: false,
             problem: None,
             bots: Vec::new(),
+            lead: 0,
             open: HashMap::new(),
             current: None,
             editing: None,
@@ -155,23 +167,10 @@ impl Chat {
             chat.start_trial(cx);
             return chat;
         }
-        match home().and_then(|home| {
-            let record = Record::open(&home.join("numo.db")).map_err(io::Error::other)?;
-            Ok((record.bots().map_err(io::Error::other)?, record))
-        }) {
-            Ok((bots, record)) => (chat.bots, chat.record) = (bots, Some(Arc::new(record))),
-            Err(error) => chat.problem = Some(format!("Can't open your bots: {error}").into()),
-        }
-        chat.started = chat.bots.iter().any(|bot| !bot.latest.is_empty());
-        if let Start::Folder(folder) = start {
-            chat.started = true;
-            chat.open_bot(0, window, cx);
-            chat.use_folder(folder, cx);
-        } else if chat.started {
-            chat.open_bot(0, window, cx);
-        }
-        let saved = cx.read_credentials(KEY);
+        let (record, saved) = (open_record(cx), cx.read_credentials(KEY));
         cx.spawn_in(window, async move |chat, cx| {
+            let record = record.await;
+            _ = chat.update_in(cx, |chat, window, cx| chat.show(record, start, window, cx));
             let saved = saved.await.ok().flatten();
             let key = saved.and_then(|(_, key)| String::from_utf8(key).ok());
             _ = chat.update_in(cx, |chat, window, cx| match key {
@@ -181,6 +180,32 @@ impl Chat {
         })
         .detach();
         chat
+    }
+
+    fn show(
+        &mut self,
+        record: Result<(Vec<Bot>, Record)>,
+        start: Start,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match record {
+            Ok((bots, record)) => {
+                // They come with the main bot first.
+                self.lead = bots.first().map_or(0, |bot| bot.id);
+                (self.bots, self.record) = (bots, Some(Arc::new(record)));
+            }
+            Err(error) => self.problem = Some(format!("Can't open your bots: {error}").into()),
+        }
+        self.started = self.bots.iter().any(|bot| !bot.latest.is_empty());
+        if let Start::Folder(folder) = start {
+            self.started = true;
+            self.open_bot(self.lead, window, cx);
+            self.use_folder(folder, cx);
+        } else if self.started {
+            self.open_bot(self.lead, window, cx);
+        }
+        cx.notify();
     }
 
     pub fn current(&self) -> Option<&OpenBot> {
@@ -204,7 +229,7 @@ impl Chat {
                     Account::SignedIn => Stage::Ready,
                 };
                 if chat.stage == Stage::Ready && chat.current.is_none() {
-                    chat.open_bot(0, window, cx);
+                    chat.open_bot(chat.lead, window, cx);
                 }
                 cx.notify();
             });
@@ -303,8 +328,7 @@ impl Chat {
             return;
         }
         let made = self.bots.len() as u8;
-        let look =
-            Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % COLORS.len() as u8 };
+        let look = Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % (COLORS - 1) };
         self.edit(None, "", "", look, window, cx);
     }
 
@@ -347,7 +371,7 @@ impl Chat {
         if name.is_empty() {
             return;
         }
-        // Numo calls bots by name, so two can't share one.
+        // The main bot calls others by name, so two can't share one.
         let same = |bot: &Bot| Some(bot.id) != id && bot.name.eq_ignore_ascii_case(&name);
         if self.bots.iter().any(same) {
             self.problem = Some(format!("You already have a bot called {name}.").into());
@@ -481,9 +505,9 @@ impl Chat {
                 }
             }
             Update::Bot(bot) => {
-                // The one that just moved on goes to the top, under Numo.
+                // The one that just moved on goes to the top, under the main bot.
                 self.bots.retain(|other| other.id != id);
-                let place = if bot.leads() { 0 } else { 1.min(self.bots.len()) };
+                let place = if id == self.lead { 0 } else { 1.min(self.bots.len()) };
                 self.bots.insert(place, bot.clone());
                 // A new plan is worth showing once. After that it's up to the user.
                 self.details |=
@@ -538,6 +562,20 @@ impl Chat {
         }
     }
 
+    pub fn make_lead(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(record) = &self.record else { return };
+        match record.set_lead(id) {
+            Ok(()) => {
+                self.lead = id;
+                self.bots.sort_by_key(|bot| bot.id != id);
+            }
+            Err(error) => {
+                self.problem = Some(format!("Couldn't change the main bot: {error}").into())
+            }
+        }
+        cx.notify();
+    }
+
     pub fn forget(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let sure = window.prompt(
             PromptLevel::Warning,
@@ -559,14 +597,13 @@ impl Chat {
                 } else {
                     chat.bots.retain(|bot| bot.id != id);
                     _ = home().map(|home| {
-                        _ = fs::remove_dir_all(home.join(format!("backups/{id}")));
                         // Set aside, so a later bot with this number can't see its files.
                         let kept = format!("bots/{id}-removed-{}", numo_core::now());
                         fs::rename(home.join(format!("bots/{id}")), home.join(kept))
                     });
                 }
                 if chat.current == Some(id) {
-                    chat.open_bot(0, window, cx);
+                    chat.open_bot(chat.lead, window, cx);
                 }
                 cx.notify();
             });
@@ -581,5 +618,34 @@ fn home() -> io::Result<PathBuf> {
     let folder = env::var_os("NUMO_HOME").map(PathBuf::from).or_else(usual);
     let folder = folder.ok_or_else(|| io::Error::other("Can't find your home folder."))?;
     fs::create_dir_all(&folder)?;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
     Ok(folder)
+}
+
+fn open_record(cx: &App) -> Task<Result<(Vec<Bot>, Record)>> {
+    let saved = cx.read_credentials(RECORD_KEY);
+    cx.spawn(async move |cx| {
+        let path = home()?.join("numo.db");
+        // Test runs stay out of the real keychain.
+        let given = if cfg!(feature = "driver") { env::var("NUMO_KEY").ok() } else { None };
+        let key = match given {
+            Some(key) => key,
+            None => match saved.await? {
+                Some((_, key)) => String::from_utf8(key)?,
+                None => make_key(&path, cx).await?,
+            },
+        };
+        let record = Record::open(&path, &key)?;
+        Ok((record.bots()?, record))
+    })
+}
+
+async fn make_key(path: &Path, cx: &AsyncApp) -> Result<String> {
+    // A new key would never open what the lost one locked.
+    if path.exists() && !is_plain(path)? {
+        return Err(io::Error::other("their key is missing from your keychain").into());
+    }
+    let key = new_key()?;
+    cx.update(|cx| cx.write_credentials(RECORD_KEY, "record-key", key.as_bytes())).await?;
+    Ok(key)
 }

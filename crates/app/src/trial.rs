@@ -55,7 +55,6 @@ impl Chat {
             folder: Some("/Invoices".into()),
             latest: latest.into(),
             plan: Plan::default(),
-            session: None,
             ask_first: true,
             updated: now() - id * 4000,
         };

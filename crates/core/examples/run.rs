@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use numo_core::{Answer, Job, Line, Places, Record, Update, claude_code, relay};
+use numo_core::{Answer, Job, Line, Places, Record, Update, claude_code, new_key, relay};
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -21,7 +21,7 @@ fn main() -> io::Result<()> {
 fn run(folder: &Path, request: &str) -> io::Result<()> {
     let home = env::temp_dir().join(format!("numo-run-{}", std::process::id()));
     fs::create_dir_all(&home)?;
-    let record = Arc::new(Record::open(&home.join("numo.db")).map_err(io::Error::other)?);
+    let record = Arc::new(Record::open(&home.join("numo.db"), &new_key()?)?);
     let places = Places {
         home: home.clone(),
         numo: env::current_exe()?,

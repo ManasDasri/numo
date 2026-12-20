@@ -17,7 +17,7 @@ use numo_core::{Answer, Batch, Bot, Card, Change, Helper, HelperState, Line, Loo
 use crate::{
     AddFolder, NewBot, Stop, UseKey,
     chat::{Chat, Editing, OpenBot, Stage},
-    face::{COLORS, SHAPES, face, ink},
+    face::{COLORS, SHAPES, color_name, face, ink, shape_name},
 };
 
 const COLUMN: Pixels = px(760.);
@@ -28,37 +28,53 @@ const IDEAS: [&str; 3] = [
     "Sort these files into sensible folders",
     "Pull the key facts into one spreadsheet",
 ];
-const STARTERS: [(&str, &str, Look); 4] = [
+const CODE_IDEAS: [&str; 3] = [
+    "Explain how this project fits together",
+    "Find a bug and show me the fix",
+    "What's missing from the README?",
+];
+const STARTERS: [(&str, &str, Look); 6] = [
+    (
+        "Code fixer",
+        "Find and fix bugs in this project, one at a time. Keep the style that's there, change as little as you can, and tell me how to check each fix.",
+        Look { shape: 7, color: 8 },
+    ),
+    (
+        "Reviewer",
+        "Review the code here like a careful teammate. Put real bugs and security problems first, with the file and line. Skip matters of taste.",
+        Look { shape: 6, color: 3 },
+    ),
+    (
+        "Docs writer",
+        "Keep the README and docs true to the code. Write short, plain sentences with examples that match what's really there.",
+        Look { shape: 4, color: 1 },
+    ),
+    (
+        "Researcher",
+        "Read papers, notes and reports, then sum up what they agree and disagree on. Always quote the source, and say when you're not sure.",
+        Look { shape: 2, color: 2 },
+    ),
     (
         "Receipts",
         "Sort receipts and invoices by month, keep a table of totals, and point out anything missing.",
-        Look { shape: 6, color: 7 },
-    ),
-    (
-        "Contracts",
-        "Read contracts, list who, how much and when they end, and warn me about renewals.",
-        Look { shape: 3, color: 2 },
+        Look { shape: 8, color: 5 },
     ),
     (
         "Tidy",
         "Keep this folder in order: clear names, sensible folders, and tell me about duplicates.",
-        Look { shape: 5, color: 5 },
-    ),
-    (
-        "Research",
-        "Read papers and notes, then sum up what they agree on, with quotes.",
-        Look { shape: 2, color: 1 },
+        Look { shape: 3, color: 7 },
     ),
 ];
 // Where each bot sits on the welcome screen, as a share of the window, and its size.
-const CROWD: [(f32, f32, f32, Look); 7] = [
-    (0.10, 0.16, 92., Look { shape: 1, color: 7 }),
-    (0.80, 0.11, 108., Look { shape: 2, color: 5 }),
-    (0.04, 0.60, 116., Look { shape: 3, color: 4 }),
-    (0.87, 0.52, 124., Look { shape: 5, color: 1 }),
-    (0.24, 0.82, 84., Look { shape: 7, color: 2 }),
-    (0.68, 0.80, 100., Look { shape: 4, color: 3 }),
-    (0.31, 0.04, 68., Look { shape: 6, color: 8 }),
+const CROWD: [(f32, f32, f32, Look); 8] = [
+    (0.09, 0.15, 104., Look { shape: 1, color: 4 }),
+    (0.80, 0.10, 112., Look { shape: 2, color: 2 }),
+    (0.04, 0.56, 124., Look { shape: 3, color: 7 }),
+    (0.86, 0.46, 120., Look { shape: 4, color: 1 }),
+    (0.20, 0.80, 100., Look { shape: 5, color: 6 }),
+    (0.74, 0.80, 108., Look { shape: 8, color: 5 }),
+    (0.32, 0.04, 78., Look { shape: 7, color: 8 }),
+    (0.60, 0.03, 72., Look { shape: 6, color: 3 }),
 ];
 
 impl Render for Chat {
@@ -84,7 +100,7 @@ impl Render for Chat {
                 .child(div().flex_1().min_w_0().child(main))
                 .children(details.map(|open| {
                     let over = width < px(980.);
-                    details_panel(open, cx).when(over, |panel| {
+                    details_panel(open, open.bot.id == self.lead, cx).when(over, |panel| {
                         panel.absolute().top_0().bottom_0().right_0().shadow_lg()
                     })
                 }))
@@ -161,7 +177,9 @@ impl Chat {
             ],
         };
         let note = match self.stage {
-            Stage::SignedOut => "Opens Anthropic's own page. Numo never sees your login.",
+            Stage::SignedOut => {
+                "Sign-in is on Anthropic's own page. Your chats are kept on this Mac, encrypted. What a bot reads goes to Claude."
+            }
             Stage::Ready => "You're already signed in.",
             _ => "",
         };
@@ -247,13 +265,13 @@ impl Chat {
         let latest: SharedString = match open {
             Some(open) => open.doing(),
             None if !bot.latest.is_empty() => bot.latest.clone().into(),
-            None if bot.leads() => "Runs your team".into(),
+            None if id == self.lead => "Runs your team".into(),
             None => "Ready for a job".into(),
         };
         let when = if bot.latest.is_empty() { String::new() } else { ago(now() - bot.updated) };
         let avatar = face(bot.look, px(40.));
         let avatar = match open {
-            Some(_) if !asking => avatar.glancing(("row", id as usize)),
+            Some(_) if !asking => avatar.hopping().into_any_element(),
             _ => avatar.into_any_element(),
         };
         let muted = cx.theme().muted_foreground;
@@ -287,6 +305,9 @@ impl Chat {
                                     .font_medium()
                                     .child(bot.name.clone()),
                             )
+                            .when(id == self.lead, |row| {
+                                row.child(div().text_xs().text_color(muted).child("Main"))
+                            })
                             .child(div().text_xs().text_color(muted).child(when)),
                     )
                     .child(
@@ -311,7 +332,7 @@ impl Chat {
         .with_row_style(StyleRefinement::default().p_0())
         .size_full();
         let messages = if open.lines.is_empty() {
-            greeting(open, cx).into_any_element()
+            greeting(open, open.bot.id == self.lead, cx).into_any_element()
         } else {
             messages.into_any_element()
         };
@@ -370,43 +391,42 @@ impl Chat {
     fn form(&self, editing: &Editing, cx: &mut Context<Self>) -> impl IntoElement {
         let Editing { id, look } = *editing;
         let ring = cx.theme().ring;
-        let option = |name: &'static str, number: u8, chosen: bool| {
+        let option = |id: (&'static str, usize), name: &'static str, chosen: bool| {
             div()
-                .id((name, number as usize))
+                .id(id)
                 .role(Role::Button)
-                .aria_label(format!("{name} {number}"))
+                .aria_label(name)
                 .tab_index(0)
                 .p(px(4.))
-                .rounded_full()
+                .rounded(px(16.))
                 .border_2()
                 .cursor_pointer()
                 .border_color(if chosen { ring } else { transparent_black() })
                 .focus_visible(|option| option.border_color(ring))
         };
-        let colors = (1..=COLORS.len() as u8).map(|color| {
-            let dot = div().size(px(22.)).rounded_full().bg(ink(Look { color, ..look }, cx));
-            option("Color", color, color == look.color)
-                .on_click(
-                    cx.listener(move |chat, _, _, cx| chat.choose_look(Look { color, ..look }, cx)),
-                )
-                .child(dot)
-        });
-        let colors = colors.collect::<Vec<_>>();
-        let shapes = (1..SHAPES).map(|shape| {
-            option("Shape", shape, shape == look.shape)
+        // Only Numo has the first shape.
+        let shapes = (u8::from(id != Some(0))..SHAPES).map(|shape| {
+            option(("shape", shape as usize), shape_name(shape), shape == look.shape)
+                .child(face(Look { shape, ..look }, px(38.)))
                 .on_click(
                     cx.listener(move |chat, _, _, cx| chat.choose_look(Look { shape, ..look }, cx)),
                 )
-                .child(face(Look { shape, ..look }, px(36.)))
         });
         let shapes = shapes.collect::<Vec<_>>();
+        let colors = (0..COLORS).map(|color| {
+            option(("color", color as usize), color_name(color), color == look.color)
+                .child(div().size(px(24.)).rounded_full().bg(ink(Look { color, ..look }, cx)))
+                .on_click(
+                    cx.listener(move |chat, _, _, cx| chat.choose_look(Look { color, ..look }, cx)),
+                )
+        });
+        let colors = colors.collect::<Vec<_>>();
         let starters = STARTERS.map(|(name, role, look)| {
             Button::new(name)
-                .ghost()
-                .small()
+                .outline()
                 .rounded(PILL)
                 .accessibility_label(name)
-                .child(h_flex().gap_2().child(face(look, px(20.))).child(name))
+                .child(h_flex().gap_2().child(face(look, px(22.))).child(name))
                 .on_click(cx.listener(move |chat, _, window, cx| {
                     chat.edit(None, name, role, look, window, cx)
                 }))
@@ -416,21 +436,23 @@ impl Chat {
             Some(_) => ("Change this bot", "Save"),
             None => ("New bot", "Create"),
         };
+        let muted = cx.theme().muted_foreground;
         let content = v_flex()
-            .w(px(400.))
+            .w(px(480.))
             .max_w_full()
             .py_6()
             .gap_4()
             .items_center()
-            .child(face(look, px(120.)).follow_mouse())
-            .child(div().text_lg().font_semibold().child(title))
-            .child(div().w_full().child(Input::new(&self.name).aria_label("Name")))
-            .child(div().w_full().child(Textarea::new(&self.role).aria_label("What it does")))
-            .when(id.is_none(), |form| {
-                form.child(h_flex().flex_wrap().justify_center().gap_1().children(starters))
-            })
+            .child(face(look, px(124.)).follow_mouse())
+            .child(h_flex().flex_wrap().justify_center().gap(px(2.)).children(shapes))
             .child(h_flex().gap(px(2.)).children(colors))
-            .child(h_flex().gap(px(2.)).children(shapes))
+            .child(div().pt_2().text_lg().font_semibold().child(title))
+            .child(div().w_full().child(Input::new(&self.name).aria_label("Name")))
+            .child(div().w_full().child(Textarea::new(&self.role).aria_label("How it behaves")))
+            .when(id.is_none(), |form| {
+                form.child(div().text_sm().text_color(muted).child("Or start from one of these"))
+                    .child(h_flex().flex_wrap().justify_center().gap_2().children(starters))
+            })
             .children(problem(self.problem.clone(), cx))
             .child(
                 h_flex()
@@ -498,11 +520,18 @@ fn header(open: &OpenBot, showing: bool, cx: &mut Context<Chat>) -> impl IntoEle
     h_flex().h(HEADER).flex_none().justify_center().child(pill)
 }
 
+fn ideas(folder: &Path) -> &'static [&'static str] {
+    if folder.join(".git").exists() { &CODE_IDEAS } else { &IDEAS }
+}
+
 // What a bot says before its first job.
-fn greeting(open: &OpenBot, cx: &mut Context<Chat>) -> impl IntoElement {
+fn greeting(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> impl IntoElement {
     let bot = &open.bot;
-    let hello = if bot.leads() {
-        "Hi, I'm Numo. Give me a job and I'll see it through. When you add more bots, I'll bring them in and check their work.".to_owned()
+    let hello = if leads {
+        format!(
+            "Hi, I'm {}. Give me a job and I'll see it through. When you add more bots, I'll bring them in and check their work.",
+            bot.name
+        )
     } else if bot.role.is_empty() {
         format!("Hi, I'm {}.", bot.name)
     } else {
@@ -513,11 +542,11 @@ fn greeting(open: &OpenBot, cx: &mut Context<Chat>) -> impl IntoElement {
         Some(folder) => format!("I'm set up in {}. What should I do first?", name(folder)),
     };
     let choices =
-        match bot.folder {
+        match &bot.folder {
             None => vec![Button::new("folder").primary().label("Choose a folder").on_click(
                 cx.listener(|chat, _, window, cx| chat.add_folder(&AddFolder, window, cx)),
             )],
-            Some(_) => IDEAS
+            Some(folder) => ideas(folder)
                 .iter()
                 .map(|idea| {
                     Button::new(*idea)
@@ -549,20 +578,21 @@ fn greeting(open: &OpenBot, cx: &mut Context<Chat>) -> impl IntoElement {
 fn status(open: &OpenBot, cx: &App) -> AnyElement {
     let text = if open.working { open.doing() } else { "".into() };
     let muted = cx.theme().muted_foreground;
-    let avatar = face(open.bot.look, px(22.));
+    let avatar = face(open.bot.look, px(30.));
     let avatar = open.working.then(|| match open.asking() {
-        None => avatar.glancing("working"),
+        None => avatar.shifting("working"),
         Some(_) => avatar.into_any_element(),
     });
     h_flex()
-        .h(px(32.))
-        .gap_2()
+        .h(if open.working { px(52.) } else { px(32.) })
+        .pl_1()
+        .gap_3()
         .children(avatar)
         .child(LiveRegion::new("status", text).text_sm().text_color(muted))
         .into_any_element()
 }
 
-fn details_panel(open: &OpenBot, cx: &mut Context<Chat>) -> Stateful<Div> {
+fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Stateful<Div> {
     let muted = cx.theme().muted_foreground;
     let bot = &open.bot;
     let id = bot.id;
@@ -591,10 +621,10 @@ fn details_panel(open: &OpenBot, cx: &mut Context<Chat>) -> Stateful<Div> {
         .gap_1()
         .child(face(bot.look, px(72.)))
         .child(div().pt_2().text_lg().font_semibold().child(bot.name.clone()))
-        .child(div().text_sm().text_color(muted).child(match bot.leads() {
-            true => "Runs your team".to_owned(),
-            false => bot.role.clone(),
-        }));
+        .when(leads, |top| top.child(div().text_sm().child("Main bot, runs your team")))
+        .when(!bot.role.is_empty(), |top| {
+            top.child(div().text_sm().text_color(muted).child(bot.role.clone()))
+        });
     v_flex()
         .id("panel")
         .w(px(280.))
@@ -630,22 +660,40 @@ fn details_panel(open: &OpenBot, cx: &mut Context<Chat>) -> Stateful<Div> {
                     .on_click(move |_, _, cx| cx.reveal_path(&folder)),
             )
         }))
-        .when(!bot.leads(), |panel| {
-            let change = Button::new("change-bot").outline().small().rounded(PILL).label("Change");
-            let remove = Button::new("remove-bot").ghost().small().rounded(PILL).label("Remove");
+        .when(!leads, |panel| {
+            let lead = Button::new("make-lead").outline().small().rounded(PILL);
             panel.child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        change.on_click(
-                            cx.listener(|chat, _, window, cx| chat.change_bot(window, cx)),
-                        ),
-                    )
-                    .child(remove.on_click(
-                        cx.listener(move |chat, _, window, cx| chat.forget(id, window, cx)),
-                    )),
+                h_flex().child(
+                    lead.label("Make main bot")
+                        .tooltip("It brings in your other bots and checks their work")
+                        .on_click(cx.listener(move |chat, _, _, cx| chat.make_lead(id, cx))),
+                ),
             )
         })
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("change-bot")
+                        .outline()
+                        .small()
+                        .rounded(PILL)
+                        .label("Change")
+                        .on_click(cx.listener(|chat, _, window, cx| chat.change_bot(window, cx))),
+                )
+                .when(!leads, |row| {
+                    row.child(
+                        Button::new("remove-bot")
+                            .ghost()
+                            .small()
+                            .rounded(PILL)
+                            .label("Remove")
+                            .on_click(
+                                cx.listener(move |chat, _, window, cx| chat.forget(id, window, cx)),
+                            ),
+                    )
+                }),
+        )
 }
 
 fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
@@ -655,7 +703,8 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
     let folder = open.job.as_ref().map(|job| job.folder()).unwrap_or_default();
     let moving = open.asking().is_none();
     let muted = cx.theme().muted_foreground;
-    let quiet = |text: String| div().px_3().py_1().text_sm().text_color(muted).child(text);
+    let quiet =
+        |text: String| div().min_w_0().px_3().py_1().text_sm().text_color(muted).child(text);
     let content = match line {
         Line::Ask(text) => {
             let (back, front) = (cx.theme().foreground, cx.theme().background);
@@ -668,7 +717,7 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
             let reply = TextView::markdown(key, text).selectable(true);
             bubble(cx).child(reply.on_link_click(|url, _, window, cx| open_link(url, window, cx)))
         }
-        Line::Helpers(helpers) => team(index, &helpers, moving, cx),
+        Line::Helpers(helpers) => team(&helpers, moving, cx),
         // The line after an approved card already says what was done.
         Line::Card { card: Card::Changes { .. }, answer: Some(answer) } if answer == "Yes" => {
             return Empty.into_any_element();
@@ -678,7 +727,10 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
                 Card::Question { text, .. } => text,
                 Card::Changes { summary, .. } => summary,
             };
-            v_flex().child(quiet(asked)).child(div().px_3().text_sm().font_medium().child(answer))
+            v_flex()
+                .min_w_0()
+                .child(quiet(asked))
+                .child(div().px_3().text_sm().font_medium().child(answer))
         }
         Line::Card { card, answer: None } => open_card(chat, index, card, &folder, cx),
         Line::Changed(batch) => changed(chat, index, batch, cx),
@@ -687,7 +739,7 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
 }
 
 // The bots working on this, each with its own face.
-fn team(index: usize, helpers: &[Helper], moving: bool, cx: &App) -> Div {
+fn team(helpers: &[Helper], moving: bool, cx: &App) -> Div {
     let rows = helpers.iter().enumerate().map(|(number, helper)| {
         let muted = cx.theme().muted_foreground;
         let (state, color) = match &helper.state {
@@ -699,10 +751,10 @@ fn team(index: usize, helpers: &[Helper], moving: bool, cx: &App) -> Div {
             }
             HelperState::Failed(reason) => (reason.clone(), cx.theme().danger),
         };
-        let spare = Look { shape: 1 + (number * 3 % 8) as u8, color: 1 + (number * 2 % 9) as u8 };
+        let spare = Look { shape: 1 + (number * 3 % 8) as u8, color: 1 + (number * 4 % 9) as u8 };
         let avatar = face(helper.look.unwrap_or(spare), px(30.));
         let avatar = match helper.state {
-            HelperState::Working if moving => avatar.glancing(("helper", index * 100 + number)),
+            HelperState::Working if moving => avatar.hopping().into_any_element(),
             _ => avatar.into_any_element(),
         };
         h_flex().gap_3().child(avatar).child(
@@ -789,23 +841,43 @@ fn change_row(id: SharedString, change: &Change, folder: &Path, cx: &App) -> Div
             };
             row(from.clone(), how)
         }
-        Change::Write { path, content } => {
-            let lines = count(content.lines().count(), "line");
-            let how = match folder.join(path).exists() {
-                true => format!("replaces the file that's there, {lines}"),
-                false => format!("is a new file, {lines}"),
+        Change::Write { path, .. } | Change::Edit { path, .. } => {
+            let parts = change.diff(folder);
+            let size = |part: &str| part.lines().count();
+            let (old, new) = parts.iter().fold((0, 0), |(old, new), (before, after)| {
+                (old + size(before), new + size(after))
+            });
+            let there = folder.join(path).exists();
+            let how = match there {
+                true => format!("+{new} −{old}"),
+                false => format!("is a new file, {}", count(new, "line")),
             };
+            let (added, removed) = (cx.theme().success, cx.theme().danger);
+            let code = |text: &str, sign: &str, color: Hsla| {
+                let lines: Vec<String> =
+                    text.lines().map(|line| format!("{sign} {line}")).collect();
+                let lines = (!text.is_empty()).then(|| lines.join("\n"));
+                lines.map(|lines| div().px_2().bg(color.opacity(0.14)).child(lines))
+            };
+            let parts = parts.iter().map(|(before, after)| {
+                if !there {
+                    return div().px_2().child(after.clone());
+                }
+                div().children(code(before, "−", removed)).children(code(after, "+", added))
+            });
             v_flex().gap_1().child(row(path.clone(), how)).child(
                 div()
                     .id(id)
-                    .max_h(px(140.))
+                    .max_h(px(260.))
                     .overflow_y_scroll()
-                    .p_2()
+                    .py_2()
+                    .v_flex()
+                    .gap_2()
                     .rounded(cx.theme().radius)
                     .bg(cx.theme().background)
                     .text_xs()
                     .font_family("Menlo")
-                    .child(content.clone()),
+                    .children(parts),
             )
         }
     }

@@ -6,20 +6,50 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::folder::{Folder, refuse};
+use crate::{
+    folder::{Folder, refuse},
+    record::Backups,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "action", rename_all = "lowercase")]
 pub enum Change {
     Move { from: String, to: String },
     Write { path: String, content: String },
+    Edit { path: String, edits: Vec<Swap> },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Swap {
+    pub find: String,
+    pub replace: String,
 }
 
 impl Change {
     fn paths(&self) -> Vec<&str> {
         match self {
             Self::Move { from, to } => vec![from, to],
-            Self::Write { path, .. } => vec![path],
+            Self::Write { path, .. } | Self::Edit { path, .. } => vec![path],
+        }
+    }
+
+    // What goes and what comes in its place, for the user to look over.
+    pub fn diff(&self, folder: &Path) -> Vec<(String, String)> {
+        match self {
+            Self::Move { .. } => Vec::new(),
+            Self::Write { path, content } => {
+                let old = fs::read(folder.join(path)).unwrap_or_default();
+                vec![changed_lines(&String::from_utf8_lossy(&old), content)]
+            }
+            Self::Edit { path, edits } => {
+                let mut text = fs::read_to_string(folder.join(path)).unwrap_or_default();
+                let lines = |edit: &Swap| {
+                    let before = std::mem::take(&mut text);
+                    text = before.replacen(edit.find.as_str(), &edit.replace, 1);
+                    changed_lines(&before, &text)
+                };
+                edits.iter().map(lines).collect()
+            }
         }
     }
 }
@@ -36,13 +66,42 @@ pub struct Batch {
 struct Applied {
     now_at: PathBuf,
     was_at: Option<PathBuf>,
-    backup: Option<PathBuf>,
+    // Its number among this batch's backups.
+    backup: Option<usize>,
     made_folders: Vec<PathBuf>,
     // Tells Numo whether anyone touched the file after it did.
     fingerprint: String,
 }
 
-// Checks every path before the user is asked to approve anything.
+// Leaves out the lines that are the same at the start and the end.
+fn changed_lines(old: &str, new: &str) -> (String, String) {
+    let (mut old, mut new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let same = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
+    (old, new) = (old.split_off(same), new.split_off(same));
+    let same = old.iter().rev().zip(new.iter().rev()).take_while(|(old, new)| old == new).count();
+    old.truncate(old.len() - same);
+    new.truncate(new.len() - same);
+    (old.join("\n"), new.join("\n"))
+}
+
+fn edited(file: &Path, edits: &[Swap]) -> io::Result<String> {
+    let mut text = fs::read_to_string(file)?;
+    for Swap { find, replace } in edits {
+        // More than one match would leave it to chance which one changes.
+        match text.matches(find.as_str()).count() {
+            1 if !find.is_empty() => text = text.replacen(find.as_str(), replace, 1),
+            found => {
+                let start: String = find.chars().take(60).collect();
+                return Err(io::Error::other(format!(
+                    "\"{start}\" is in the file {found} times, and it has to be there exactly once"
+                )));
+            }
+        }
+    }
+    Ok(text)
+}
+
+// Checks every path and edit before the user is asked to approve anything.
 pub fn check(folder: &Folder, changes: &[Change]) -> io::Result<()> {
     if changes.is_empty() {
         return Err(io::Error::other("there are no changes in this list"));
@@ -55,13 +114,18 @@ pub fn check(folder: &Folder, changes: &[Change]) -> io::Result<()> {
         }
         seen.push(full);
     }
+    for change in changes {
+        if let Change::Edit { path, edits } = change {
+            edited(&folder.existing(path)?, edits)?;
+        }
+    }
     Ok(())
 }
 
 // All of it happens or none of it does.
 pub fn apply(
     folder: &Folder,
-    backups: &Path,
+    backups: &Backups,
     summary: &str,
     changes: Vec<Change>,
 ) -> io::Result<Batch> {
@@ -69,8 +133,7 @@ pub fn apply(
     let mut batch =
         Batch { summary: summary.into(), changes: Vec::new(), undone: false, applied: Vec::new() };
     for change in changes {
-        let backup = backups.join(batch.applied.len().to_string());
-        match make(folder, &backup, &change) {
+        match make(folder, backups, batch.applied.len(), &change) {
             Ok(applied) => {
                 batch.applied.push(applied);
                 batch.changes.push(change);
@@ -84,7 +147,7 @@ pub fn apply(
     Ok(batch)
 }
 
-fn make(folder: &Folder, backup: &Path, change: &Change) -> io::Result<Applied> {
+fn make(folder: &Folder, backups: &Backups, number: usize, change: &Change) -> io::Result<Applied> {
     match change {
         Change::Move { from, to } => {
             let source = folder.existing(from)?;
@@ -106,26 +169,30 @@ fn make(folder: &Folder, backup: &Path, change: &Change) -> io::Result<Applied> 
                 fingerprint,
             })
         }
-        Change::Write { path, content } => {
+        Change::Write { path, .. } | Change::Edit { path, .. } => {
             let target = folder.target(path)?;
             if target.is_dir() {
                 return Err(refuse("that's a folder"));
             }
+            let content = match change {
+                Change::Edit { edits, .. } => &edited(&target, edits)?,
+                Change::Write { content, .. } => content,
+                Change::Move { .. } => unreachable!(),
+            };
             let replaces = target.exists();
             if replaces {
-                fs::create_dir_all(backup.parent().unwrap_or(backup))?;
-                fs::copy(&target, backup)?;
+                backups.keep(number, &fs::read(&target)?)?;
             }
             let made_folders = make_parents(&target)?;
             fs::write(&target, content)?;
             let fingerprint = fingerprint(&target)?;
-            let backup = replaces.then(|| backup.to_path_buf());
+            let backup = replaces.then_some(number);
             Ok(Applied { now_at: target, was_at: None, backup, made_folders, fingerprint })
         }
     }
 }
 
-pub fn undo(batch: &mut Batch, backups: &Path) -> io::Result<()> {
+pub fn undo(batch: &mut Batch, backups: &Backups) -> io::Result<()> {
     if batch.undone {
         return Ok(());
     }
@@ -150,11 +217,10 @@ pub fn undo(batch: &mut Batch, backups: &Path) -> io::Result<()> {
                 fs::create_dir_all(was_at.parent().unwrap_or(was_at))?;
                 fs::rename(&applied.now_at, was_at)?;
             }
-            (None, Some(backup)) => _ = fs::copy(backup, &applied.now_at)?,
+            (None, Some(number)) => fs::write(&applied.now_at, backups.get(*number)?)?,
             (None, None) => {
                 // A new file is kept in backups rather than deleted for good.
-                fs::create_dir_all(backups)?;
-                fs::copy(&applied.now_at, backups.join(format!("undone-{index}")))?;
+                backups.keep(index, &fs::read(&applied.now_at)?)?;
                 fs::remove_file(&applied.now_at)?;
             }
         }
@@ -188,7 +254,7 @@ fn fingerprint(path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder::tests::scratch;
+    use crate::{folder::tests::scratch, record::Record};
 
     fn mv(from: &str, to: &str) -> Change {
         Change::Move { from: from.into(), to: to.into() }
@@ -201,8 +267,10 @@ mod tests {
     #[test]
     fn a_batch_applies_and_undoes_as_one() {
         let base = scratch("batch");
-        let (root, backups) = (base.join("picked"), base.join("backups"));
+        let root = base.join("picked");
         fs::create_dir_all(&root).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
         fs::write(root.join("a.txt"), "a").unwrap();
         fs::write(root.join("totals.csv"), "old").unwrap();
         let folder = Folder::open(&root).unwrap();
@@ -225,10 +293,44 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_has_to_match_exactly_once() {
+        let base = scratch("edit");
+        let root = base.join("picked");
+        fs::create_dir_all(&root).unwrap();
+        let code = "fn a() {\n    1\n}\nfn b() {\n    2\n}\n";
+        fs::write(root.join("lib.rs"), code).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
+        let folder = Folder::open(&root).unwrap();
+        let edit = |swaps: &[(&str, &str)]| Change::Edit {
+            path: "lib.rs".into(),
+            edits: swaps
+                .iter()
+                .map(|(find, replace)| Swap { find: (*find).into(), replace: (*replace).into() })
+                .collect(),
+        };
+
+        for bad in ["}", "nowhere", ""] {
+            assert!(check(&folder, &[edit(&[(bad, "x")])]).is_err(), "{bad:?}");
+        }
+        let good = edit(&[("fn a() {\n    1\n", "fn a() {\n    10\n"), ("2", "20")]);
+        let whole_lines = [("    1", "    10"), ("    2", "    20")];
+        assert_eq!(good.diff(&root), whole_lines.map(|(old, new)| (old.into(), new.into())));
+        let mut batch = apply(&folder, &backups, "", vec![good]).unwrap();
+        let now = || fs::read_to_string(root.join("lib.rs")).unwrap();
+        assert_eq!(now(), "fn a() {\n    10\n}\nfn b() {\n    20\n}\n");
+        undo(&mut batch, &backups).unwrap();
+        assert_eq!(now(), code);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn a_failed_batch_leaves_nothing_behind() {
         let base = scratch("failed");
-        let (root, backups) = (base.join("picked"), base.join("backups"));
+        let root = base.join("picked");
         fs::create_dir_all(&root).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
         fs::write(root.join("a.txt"), "a").unwrap();
         fs::write(root.join("b.txt"), "b").unwrap();
         let folder = Folder::open(&root).unwrap();
@@ -254,8 +356,10 @@ mod tests {
     #[test]
     fn undo_never_overwrites_newer_work() {
         let base = scratch("newer");
-        let (root, backups) = (base.join("picked"), base.join("backups"));
+        let root = base.join("picked");
         fs::create_dir_all(&root).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
         fs::write(root.join("a.txt"), "a").unwrap();
         let folder = Folder::open(&root).unwrap();
 
