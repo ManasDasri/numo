@@ -14,6 +14,14 @@ You need a Mac, [Rust](https://rustup.rs) and [Claude Code](https://code.claude.
 cargo run --release
 ```
 
+To build an app you can keep in Applications:
+
+```sh
+scripts/bundle.sh
+```
+
+That makes `target/Numo.app`, about 19 MB. It's signed for your own Mac only. Sharing it needs an Apple Developer ID, passed as `SIGN_AS`, and Apple's notarization.
+
 Numo runs the Claude Code app already on your computer. If you aren't signed in, it opens Claude Code's own sign-in page. Numo never sees or stores that login, and replies count towards your Claude plan's limits.
 
 You can use an Anthropic API key instead, from the Numo menu. It's kept in your Mac's keychain and passed only to Claude Code. Each run stops at $5, plus $1 for each helper.

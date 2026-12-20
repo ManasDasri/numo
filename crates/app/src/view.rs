@@ -124,7 +124,7 @@ impl Chat {
             Stage::SigningIn => vec![],
         };
         let knot = match self.stage {
-            Stage::SigningIn => glow("setup", cx),
+            Stage::SigningIn => glow("setup", true, cx),
             _ => knot(true, cx).into_any_element(),
         };
         let content = v_flex()
@@ -202,7 +202,9 @@ impl Chat {
                     ),
             )
             .map(|row| match open {
-                Some(open) if open.working => row.child(glow(("job-glow", id as usize), cx)),
+                Some(open) if open.working => {
+                    row.child(glow(("job-glow", id as usize), open.asking().is_none(), cx))
+                }
                 _ => row.child(
                     div().invisible().group_hover(group, |button| button.visible()).child(
                         Button::new(("forget", id as usize))
@@ -315,7 +317,7 @@ fn status(open: &OpenJob, cx: &App) -> AnyElement {
         .text_sm()
         .text_color(cx.theme().muted_foreground);
     if open.working && open.asking().is_none() {
-        tied(glow("working", cx), px(6.), status).into_any_element()
+        tied(glow("working", true, cx), px(6.), status).into_any_element()
     } else {
         status.into_any_element()
     }
@@ -327,9 +329,10 @@ fn has_plan(open: &OpenJob) -> bool {
 
 fn plan(open: &OpenJob, cx: &mut Context<Chat>) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
+    let moving = open.asking().is_none();
     let steps = open.info.plan.steps.iter().enumerate().map(|(index, step)| {
         let mark = match step.status {
-            Status::Doing => glow(("step", index), cx),
+            Status::Doing => glow(("step", index), moving, cx),
             Status::Done => knot(false, cx).into_any_element(),
             Status::Todo | Status::Dropped => {
                 knot(true, cx).border_color(cx.theme().border).into_any_element()
@@ -384,6 +387,7 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
     let Some(open) = chat.read(cx).current() else { return Empty.into_any_element() };
     let Some(line) = open.lines.get(index).cloned() else { return Empty.into_any_element() };
     let (job, folder) = (open.info.id, open.info.folder.clone());
+    let moving = open.asking().is_none();
     let muted = cx.theme().muted_foreground;
     let content = match line {
         Line::Ask(text) => {
@@ -399,7 +403,7 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
             let reply = TextView::markdown(id, text).selectable(true);
             div().py_2().child(reply.on_link_click(|url, _, window, cx| open_link(url, window, cx)))
         }
-        Line::Helpers(helpers) => branch(index, &helpers, cx),
+        Line::Helpers(helpers) => branch(index, &helpers, moving, cx),
         // The line after an approved card already says what was done.
         Line::Card { card: Card::Changes { .. }, answer: Some(answer) } if answer == "Yes" => {
             return Empty.into_any_element();
@@ -422,7 +426,7 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
 }
 
 // Helpers leave the thread together and come back to it.
-fn branch(index: usize, helpers: &[Helper], cx: &App) -> Div {
+fn branch(index: usize, helpers: &[Helper], moving: bool, cx: &App) -> Div {
     let rows = helpers.iter().enumerate().map(|(number, helper)| {
         let color = cx.theme().muted_foreground;
         let (mark, state, color) = match &helper.state {
@@ -430,7 +434,7 @@ fn branch(index: usize, helpers: &[Helper], cx: &App) -> Div {
                 (knot(true, cx).into_any_element(), "Waiting for a turn".into(), color)
             }
             HelperState::Working => {
-                (glow(("helper", index * 100 + number), cx), "Reading".into(), color)
+                (glow(("helper", index * 100 + number), moving, cx), "Reading".into(), color)
             }
             HelperState::Done { quotes: 0 } => {
                 (knot(false, cx).into_any_element(), "Done".into(), color)
@@ -513,7 +517,7 @@ fn open_card(chat: &Entity<Chat>, index: usize, card: Card, folder: &Path, cx: &
         .text_sm()
         .text_color(cx.theme().muted_foreground)
         .child("Or type what you'd rather have.");
-    tied(glow(("card", index), cx), px(32.), body.child(hint))
+    tied(glow(("card", index), false, cx), px(32.), body.child(hint))
 }
 
 fn change_row(id: SharedString, change: &Change, folder: &Path, cx: &App) -> Div {
@@ -639,19 +643,25 @@ fn knot(open: bool, cx: &App) -> Div {
         .map(|knot| if open { knot.bg(cx.theme().background) } else { knot.bg(color) })
 }
 
-fn glow(id: impl Into<ElementId>, cx: &App) -> AnyElement {
+// Keeps still while it's the user's turn, because moving costs battery.
+fn glow(id: impl Into<ElementId>, moving: bool, cx: &App) -> AnyElement {
     let color = cx.theme().progress_bar;
+    let lit = move |knot: Div, strength: f32| {
+        knot.shadow(vec![BoxShadow {
+            color: color.opacity(0.6 * strength),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(10.),
+            spread_radius: px(4. * strength),
+            inset: false,
+        }])
+    };
+    let knot = knot(false, cx);
+    if !moving {
+        return lit(knot, 0.8).into_any_element();
+    }
     let breathe = Animation::new(Duration::from_millis(1600)).repeat();
-    knot(false, cx)
-        .with_animation(id, breathe, move |knot, time| {
-            let strength = (time * std::f32::consts::PI).sin();
-            knot.shadow(vec![BoxShadow {
-                color: color.opacity(0.6 * strength),
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(10.),
-                spread_radius: px(4. * strength),
-                inset: false,
-            }])
-        })
-        .into_any_element()
+    knot.with_animation(id, breathe, move |knot, time| {
+        lit(knot, (time * std::f32::consts::PI).sin())
+    })
+    .into_any_element()
 }
