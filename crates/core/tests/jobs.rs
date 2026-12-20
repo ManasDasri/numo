@@ -1,0 +1,238 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
+    time::Duration,
+};
+
+use numo_core::{Answer, Card, HelperState, Job, Line, Places, Record, Update};
+use serde_json::{Value, json};
+
+struct Bench {
+    base: PathBuf,
+    record: Arc<Record>,
+    id: i64,
+}
+
+impl Bench {
+    fn new(name: &str) -> Self {
+        let base = std::env::temp_dir().join(format!("numo-job-{name}-{}", std::process::id()));
+        _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("home")).unwrap();
+        fs::create_dir_all(base.join("Receipts")).unwrap();
+        let base = base.canonicalize().unwrap();
+        fs::write(base.join("Receipts/acme.txt"), "ACME\nTotal: USD 120.00").unwrap();
+        fs::write(base.join("Receipts/studio.txt"), "Studio North\nTotal: USD 480.00").unwrap();
+        let record = Arc::new(Record::open(&base.join("home/numo.db")).unwrap());
+        let id = record.create(&base.join("Receipts")).unwrap();
+        Self { base, record, id }
+    }
+
+    fn open(&self) -> (Job, Receiver<Update>) {
+        let (sender, updates) = mpsc::channel();
+        let places = Places {
+            home: self.base.join("home"),
+            numo: "unused".into(),
+            claude: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py"),
+        };
+        let notify = move |update| _ = sender.send(update);
+        (Job::open(self.record.clone(), self.id, places, notify).unwrap(), updates)
+    }
+
+    fn file(&self, path: &str) -> PathBuf {
+        self.base.join("Receipts").join(path)
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+fn wait_for(updates: &Receiver<Update>, wanted: impl Fn(&Update) -> bool) -> Update {
+    loop {
+        let update = updates.recv_timeout(Duration::from_secs(10)).expect("nothing came back");
+        if wanted(&update) {
+            return update;
+        }
+    }
+}
+
+fn finish(updates: &Receiver<Update>) {
+    wait_for(updates, |update| *update == Update::Working(false));
+}
+
+fn open_card(updates: &Receiver<Update>) {
+    wait_for(updates, |update| matches!(update, Update::Added(Line::Card { .. })));
+}
+
+fn run(job: &Job, updates: &Receiver<Update>, calls: Value) -> String {
+    job.send(&calls.to_string()).unwrap();
+    finish(updates);
+    last_reply(job)
+}
+
+fn last_reply(job: &Job) -> String {
+    let lines = job.lines();
+    let reply = lines.iter().rev().find_map(|line| match line {
+        Line::Reply(text) => Some(text.clone()),
+        _ => None,
+    });
+    reply.unwrap_or_default()
+}
+
+fn tidy() -> Value {
+    json!([["change_files", { "summary": "Tidy up", "changes": [
+        { "action": "move", "from": "acme.txt", "to": "march/acme.txt" },
+        { "action": "write", "path": "totals.csv", "content": "file,total\nacme,120\n" },
+    ]}]])
+}
+
+#[test]
+fn changes_wait_for_a_yes_and_can_be_undone() {
+    let bench = Bench::new("changes");
+    let (job, updates) = bench.open();
+
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    assert!(bench.file("acme.txt").exists(), "nothing moves before the answer");
+    job.answer(1, Answer::No);
+    finish(&updates);
+    assert!(bench.file("acme.txt").exists() && !bench.file("totals.csv").exists());
+    assert!(last_reply(&job).contains("The user said no"));
+
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    job.send("call it spring instead").unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).contains("call it spring instead"));
+
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    let card = job.lines().len() - 1;
+    job.answer(card, Answer::Yes);
+    finish(&updates);
+    assert!(bench.file("march/acme.txt").exists() && bench.file("totals.csv").exists());
+
+    let changed = job.lines().iter().position(|line| matches!(line, Line::Changed(_))).unwrap();
+    job.undo(changed).unwrap();
+    assert!(bench.file("acme.txt").exists());
+    assert!(!bench.file("march").exists() && !bench.file("totals.csv").exists());
+    job.send("what now?").unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).contains("The user undid this: Tidy up"));
+}
+
+#[test]
+fn a_bot_cannot_reach_outside_the_folder_even_without_approvals() {
+    let bench = Bench::new("outside");
+    let (job, updates) = bench.open();
+    job.set_ask_first(false);
+    for path in ["../home/numo.db", "/etc/hosts", "../../../x.txt"] {
+        let write = json!({ "action": "write", "path": path, "content": "owned" });
+        let calls = json!([
+            ["read_file", { "path": path }],
+            ["change_files", { "summary": "", "changes": [write] }],
+        ]);
+        let reply = run(&job, &updates, calls);
+        assert_eq!(reply.matches("ERROR").count(), 2, "{path}: {reply}");
+    }
+    let reply = run(&job, &updates, json!([["run_shell", { "command": "ls" }], ["report", {}]]));
+    assert_eq!(reply.matches("There is no such tool").count(), 2);
+}
+
+#[test]
+fn helpers_must_quote_what_is_really_there() {
+    let bench = Bench::new("helpers");
+    let (job, updates) = bench.open();
+    let report = |quote: &str| {
+        json!(["report", {
+            "findings": format!("Found {quote}"),
+            "evidence": [{ "path": "acme.txt", "quote": quote }],
+        }])
+    };
+    let change = json!(["change_files", { "summary": "", "changes": [] }]);
+    let tasks = json!([
+        { "name": "Honest", "brief": json!([report("Total: USD 120.00")]).to_string() },
+        { "name": "Corrected", "brief": json!([report("USD 999"), report("USD 120")]).to_string() },
+        { "name": "Silent", "brief": json!([["list_files", {}]]).to_string() },
+        { "name": "Greedy", "brief": json!([change]).to_string() },
+    ]);
+    let reply = run(&job, &updates, json!([["delegate", { "tasks": tasks }]]));
+    assert!(reply.contains("## Honest\nFound Total: USD 120.00"), "{reply}");
+    assert!(reply.contains("Found USD 120\n") && !reply.contains("Found USD 999"), "{reply}");
+
+    let Some(Line::Helpers(helpers)) = job.lines().into_iter().nth(1) else { panic!() };
+    assert_eq!(helpers[0].state, HelperState::Done { quotes: 1 });
+    assert_eq!(helpers[1].state, HelperState::Done { quotes: 1 });
+    assert!(matches!(&helpers[2].state, HelperState::Failed(_)));
+    assert!(matches!(&helpers[3].state, HelperState::Failed(_)));
+}
+
+#[test]
+fn stopping_closes_open_cards() {
+    let bench = Bench::new("stop");
+    let (job, updates) = bench.open();
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    job.stop();
+    finish(&updates);
+    assert!(
+        matches!(&job.lines()[1], Line::Card { answer: Some(answer), .. } if answer == "Not answered")
+    );
+    job.answer(1, Answer::Yes);
+    assert!(bench.file("acme.txt").exists());
+
+    job.send("still there?").unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).contains("heard: still there?"));
+}
+
+#[test]
+fn endless_work_is_stopped() {
+    let bench = Bench::new("limits");
+    let (job, updates) = bench.open();
+    let calls: Vec<Value> = (0..250).map(|_| json!(["list_files", {}])).collect();
+    job.send(&json!(calls).to_string()).unwrap();
+    let problem = wait_for(&updates, |update| matches!(update, Update::Problem(_)));
+    assert!(matches!(problem, Update::Problem(text) if text.contains("200 steps")));
+}
+
+#[test]
+fn a_job_carries_on_after_a_restart() {
+    let bench = Bench::new("restart");
+    {
+        let (job, updates) = bench.open();
+        let plan =
+            json!({ "goal": "Sort receipts", "steps": [{ "title": "Read", "status": "doing" }] });
+        let calls = json!([["set_plan", plan], ["remember", { "fact": "Use USD" }]]);
+        run(&job, &updates, calls);
+        assert_eq!(job.info().title, "Sort receipts");
+        job.send(&tidy().to_string()).unwrap();
+        open_card(&updates);
+    }
+    let (job, updates) = bench.open();
+    assert!(matches!(
+        &job.lines().last().unwrap(),
+        Line::Card { card: Card::Changes { .. }, answer: Some(_) }
+    ));
+    assert_eq!(job.info().session.as_deref(), Some("session-1"));
+    job.send("carry on").unwrap();
+    finish(&updates);
+    assert_eq!(last_reply(&job), "heard: carry on");
+    drop(job);
+
+    // Claude Code has lost the conversation, so Numo retells it.
+    let mut info = bench.record.job(bench.id).unwrap();
+    info.session = Some("forgotten".into());
+    bench.record.save(&info).unwrap();
+    let (job, updates) = bench.open();
+    job.send("and now?").unwrap();
+    wait_for(&updates, |update| matches!(update, Update::Added(Line::Reply(_))));
+    let reply = last_reply(&job);
+    assert!(reply.contains("Use USD") && reply.contains("User: and now?"), "{reply}");
+}

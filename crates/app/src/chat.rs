@@ -1,4 +1,4 @@
-use std::{env, fs, io, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, env, fs, io, path::PathBuf, sync::Arc};
 
 use gpui_kit::component::{
     Theme,
@@ -7,23 +7,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use numo_core::{
-    claude_code::{self, Account, Event, Session},
-    tools::Workspace,
+    Answer, Folder, Job, JobInfo, Line, Places, Record, Update,
+    claude_code::{self, Account},
 };
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Kind {
-    Ask,
-    Reply,
-    Step,
-}
-
-#[derive(Clone)]
-pub struct Line {
-    pub id: usize,
-    pub kind: Kind,
-    pub text: SharedString,
-}
+use crate::{NewJob, Stop};
 
 pub enum Start {
     Fresh,
@@ -31,27 +19,41 @@ pub enum Start {
     Trial,
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub enum Stage {
-    Checking,
+    Ready,
     NoClaudeCode,
     SignedOut,
     SigningIn,
-    PickFolder,
-    Ready,
+}
+
+pub struct OpenJob {
+    // Only a made-up trial job has none.
+    pub job: Option<Job>,
+    pub info: JobInfo,
+    pub lines: Vec<Line>,
+    pub working: bool,
+    pub problem: Option<SharedString>,
+    pub _updates: Task<()>,
 }
 
 pub struct Chat {
     pub stage: Stage,
     pub problem: Option<SharedString>,
-    pub working: bool,
-    pub lines: Rc<Vec<Line>>,
+    pub jobs: Vec<JobInfo>,
+    pub open: HashMap<i64, OpenJob>,
+    pub current: Option<i64>,
     pub scroller: Entity<MessageScrollerState>,
     pub composer: Entity<TextareaState>,
-    folder: Option<PathBuf>,
-    session: Option<Session>,
-    // Dropping this stops an old session's events from arriving.
-    _events: Option<Task<()>>,
-    _subscriptions: [Subscription; 3],
+    record: Option<Arc<Record>>,
+    _subscriptions: [Subscription; 4],
+}
+
+impl OpenJob {
+    // The card waiting for an answer, if there is one.
+    pub fn asking(&self) -> Option<usize> {
+        self.lines.iter().rposition(|line| matches!(line, Line::Card { answer: None, .. }))
+    }
 }
 
 impl Chat {
@@ -61,57 +63,69 @@ impl Chat {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
                 .submit_on_enter(true)
-                .placeholder("Ask what's in this folder")
+                .placeholder("What should Numo do here?")
         });
-        let subscriptions = [
-            cx.observe(&scroller, |_, _, cx| cx.notify()),
-            cx.observe_window_appearance(window, |_, window, cx| {
-                Theme::sync_system_appearance(Some(window), cx);
-            }),
-            cx.subscribe_in(&composer, window, |chat, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
-                    chat.send(window, cx);
-                }
-            }),
-        ];
+        let subscriptions =
+            [
+                cx.observe(&scroller, |_, _, cx| cx.notify()),
+                cx.observe_window_appearance(window, |_, window, cx| {
+                    Theme::sync_system_appearance(Some(window), cx);
+                }),
+                cx.subscribe_in(&composer, window, |chat, _, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::PressEnter { shift: false, .. } => chat.send(window, cx),
+                        InputEvent::Change => cx.notify(),
+                        _ => {}
+                    }
+                }),
+                cx.on_app_quit(|chat, _| {
+                    chat.open.values().filter_map(|open| open.job.as_ref()).for_each(Job::stop);
+                    async {}
+                }),
+            ];
         let mut chat = Self {
-            stage: Stage::Checking,
+            stage: Stage::Ready,
             problem: None,
-            working: false,
-            lines: Rc::default(),
+            jobs: Vec::new(),
+            open: HashMap::new(),
+            current: None,
             scroller,
             composer,
-            folder: None,
-            session: None,
-            _events: None,
+            record: None,
             _subscriptions: subscriptions,
         };
-        match start {
-            Start::Fresh => chat.check_account(window, cx),
-            Start::Folder(folder) => {
-                chat.folder = Some(folder);
-                chat.check_account(window, cx);
-            }
-            Start::Trial => chat.start_trial(cx),
+        if let Start::Trial = start {
+            chat.start_trial(cx);
+            return chat;
         }
+        match home().and_then(|home| {
+            let record = Record::open(&home.join("numo.db")).map_err(io::Error::other)?;
+            Ok((record.jobs().map_err(io::Error::other)?, record))
+        }) {
+            Ok((jobs, record)) => (chat.jobs, chat.record) = (jobs, Some(Arc::new(record))),
+            Err(error) => chat.problem = Some(format!("Can't open your jobs: {error}").into()),
+        }
+        if let Start::Folder(folder) = start {
+            chat.start_job(folder, window, cx);
+        }
+        chat.check_account(window, cx);
         chat
     }
 
+    pub fn current(&self) -> Option<&OpenJob> {
+        self.open.get(&self.current?)
+    }
+
     pub fn check_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.stage = Stage::Checking;
-        cx.notify();
         let account = cx.background_spawn(async { claude_code::account() });
         cx.spawn_in(window, async move |chat, cx| {
             let account = account.await;
-            _ = chat.update_in(cx, |chat, window, cx| {
+            _ = chat.update(cx, |chat, cx| {
                 chat.stage = match account {
                     Account::NotInstalled => Stage::NoClaudeCode,
                     Account::SignedOut => Stage::SignedOut,
-                    Account::SignedIn => Stage::PickFolder,
+                    Account::SignedIn => Stage::Ready,
                 };
-                if let (Stage::PickFolder, Some(folder)) = (&chat.stage, chat.folder.clone()) {
-                    chat.open_folder(folder, window, cx);
-                }
                 cx.notify();
             });
         })
@@ -133,7 +147,7 @@ impl Chat {
         .detach();
     }
 
-    pub fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn new_job(&mut self, _: &NewJob, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -143,122 +157,183 @@ impl Chat {
         cx.spawn_in(window, async move |chat, cx| {
             let Ok(Ok(Some(mut folders))) = picked.await else { return };
             let Some(folder) = folders.pop() else { return };
-            _ = chat.update_in(cx, |chat, window, cx| chat.open_folder(folder, window, cx));
+            _ = chat.update_in(cx, |chat, window, cx| chat.start_job(folder, window, cx));
         })
         .detach();
     }
 
-    fn open_folder(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = match Workspace::open(&folder) {
-            Ok(workspace) => workspace.root().to_path_buf(),
-            Err(error) => {
-                self.folder = None;
-                return self.fail(format!("Can't open {}: {error}", folder.display()), cx);
+    fn start_job(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(record) = self.record.clone() else { return };
+        let made = Folder::open(&folder).and_then(|folder| {
+            let id = record.create(folder.root()).map_err(io::Error::other)?;
+            record.job(id).map_err(io::Error::other)
+        });
+        match made {
+            Ok(info) => {
+                let id = info.id;
+                self.jobs.insert(0, info);
+                self.open_job(id, window, cx);
             }
-        };
-        self.push(Kind::Step, format!("Opened {}", folder.display()), cx);
-        self.folder = Some(folder);
-        self.problem = None;
-        self.stage = Stage::Ready;
-        self.connect(cx);
-        self.composer.update(cx, |composer, cx| composer.focus(window, cx));
+            Err(error) => {
+                self.problem = Some(format!("Can't use {}: {error}.", folder.display()).into());
+                cx.notify();
+            }
+        }
     }
 
-    fn connect(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = &self.folder else { return };
-        let (sender, events) = async_channel::unbounded();
-        let session = env::current_exe().and_then(|numo| {
-            Session::start(&numo, &home()?, folder, move |event| _ = sender.try_send(event))
-        });
-        match session {
-            Ok(session) => self.session = Some(session),
-            Err(error) => return self.fail(error.to_string(), cx),
-        }
-        self._events = Some(cx.spawn(async move |chat, cx| {
-            while let Ok(event) = events.recv().await {
-                if chat.update(cx, |chat, cx| chat.on_event(event, cx)).is_err() {
-                    break;
+    pub fn open_job(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem = None;
+        if !self.open.contains_key(&id) {
+            match self.load(id, cx) {
+                Ok(open) => _ = self.open.insert(id, open),
+                Err(error) => {
+                    self.problem = Some(format!("Can't open this job: {error}.").into());
+                    return cx.notify();
                 }
             }
-        }));
-    }
-
-    fn on_event(&mut self, event: Event, cx: &mut Context<Self>) {
-        match event {
-            Event::Text(text) => self.stream(&text, cx),
-            Event::ToolStarted(tool) => self.push(Kind::Step, step(&tool), cx),
-            Event::TurnDone => self.finish(cx),
-            Event::TurnFailed(reason) => self.fail(reason, cx),
-            Event::Closed(reason) => {
-                self.session = None;
-                self.fail(reason, cx);
-            }
         }
-    }
-
-    pub fn finish(&mut self, cx: &mut Context<Self>) {
-        self.working = false;
+        self.current = Some(id);
+        let count = self.open[&id].lines.len();
+        self.scroller.update(cx, |scroller, cx| {
+            scroller.reset(count, cx);
+            scroller.scroll_to_end(cx);
+        });
+        self.composer.update(cx, |composer, cx| composer.focus(window, cx));
         cx.notify();
     }
 
-    fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
-        self.problem = Some(reason.into());
-        self.finish(cx);
+    fn load(&self, id: i64, cx: &mut Context<Self>) -> io::Result<OpenJob> {
+        let record = self.record.clone().ok_or_else(|| io::Error::other("no records"))?;
+        let places =
+            Places { home: home()?, numo: env::current_exe()?, claude: claude_code::find()? };
+        let (sender, updates) = async_channel::unbounded();
+        let job = Job::open(record, id, places, move |update| _ = sender.try_send(update))?;
+        let listen = cx.spawn(async move |chat, cx| {
+            while let Ok(update) = updates.recv().await {
+                if chat.update(cx, |chat, cx| chat.on_update(id, update, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(OpenJob {
+            info: job.info(),
+            lines: job.lines(),
+            job: Some(job),
+            working: false,
+            problem: None,
+            _updates: listen,
+        })
+    }
+
+    pub fn on_update(&mut self, id: i64, update: Update, cx: &mut Context<Self>) {
+        let Some(open) = self.open.get_mut(&id) else { return };
+        let showing = self.current == Some(id);
+        match update {
+            Update::Added(line) => {
+                open.lines.push(line);
+                if showing {
+                    self.scroller.update(cx, |scroller, cx| _ = scroller.append(1, cx));
+                }
+            }
+            Update::Changed(index, line) => {
+                open.lines[index] = line;
+                if showing {
+                    self.scroller.update(cx, |scroller, cx| {
+                        _ = scroller.remeasure_items(index..index + 1, cx);
+                    });
+                }
+            }
+            Update::Job(info) => {
+                // The job that just moved on goes to the top of the list.
+                self.jobs.retain(|job| job.id != id);
+                self.jobs.insert(0, info.clone());
+                open.info = info;
+            }
+            Update::Working(working) => open.working = working,
+            Update::Problem(problem) => open.problem = Some(problem.into()),
+        }
+        cx.notify();
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_owned();
-        if text.is_empty() || self.working {
-            return;
+        if !text.is_empty() && self.say(&text, cx) {
+            self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
         }
-        // A restarted session has no memory of the chat until job records exist.
-        if self.session.is_none() {
-            self.connect(cx);
-        }
-        let Some(session) = &mut self.session else { return };
-        if let Err(error) = session.send(&text) {
-            self.session = None;
-            return self.fail(format!("Couldn't reach Claude Code: {error}"), cx);
-        }
-        self.problem = None;
-        self.working = true;
-        self.push(Kind::Ask, text, cx);
-        self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
-        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
     }
 
-    pub fn push(&mut self, kind: Kind, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let lines = Rc::make_mut(&mut self.lines);
-        lines.push(Line { id: lines.len(), kind, text: text.into() });
-        self.scroller.update(cx, |scroller, cx| _ = scroller.append(1, cx));
+    pub fn say(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.current.and_then(|id| self.open.get_mut(&id)) else { return false };
+        let Some(job) = &open.job else { return false };
+        let sent = job.send(text);
+        open.problem = sent.as_ref().err().map(|error| error.to_string().into());
+        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        cx.notify();
+        sent.is_ok()
+    }
+
+    pub fn answer(&mut self, index: usize, answer: Answer) {
+        if let Some(job) = self.current().and_then(|open| open.job.as_ref()) {
+            job.answer(index, answer);
+        }
+    }
+
+    pub fn undo(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(open) = self.current.and_then(|id| self.open.get_mut(&id)) else { return };
+        let Some(job) = &open.job else { return };
+        open.problem = job.undo(index).err().map(|error| format!("Can't undo: {error}.").into());
         cx.notify();
     }
 
-    pub fn stream(&mut self, text: &str, cx: &mut Context<Self>) {
-        match Rc::make_mut(&mut self.lines).last_mut() {
-            Some(line) if line.kind == Kind::Reply => {
-                line.text = format!("{}{text}", line.text).into();
-                let end = self.lines.len();
-                self.scroller
-                    .update(cx, |scroller, cx| _ = scroller.remeasure_items(end - 1..end, cx));
-                cx.notify();
-            }
-            _ => self.push(Kind::Reply, text.to_owned(), cx),
+    pub fn stop(&mut self, _: &Stop, _: &mut Window, _: &mut Context<Self>) {
+        if let Some(job) = self.current().and_then(|open| open.job.as_ref()) {
+            job.stop();
         }
     }
-}
 
-fn step(tool: &str) -> String {
-    match tool {
-        "list_folder" => "Looked in the folder".into(),
-        other => format!("Used {other}"),
+    pub fn set_ask_first(&mut self, ask_first: bool) {
+        if let Some(job) = self.current().and_then(|open| open.job.as_ref()) {
+            job.set_ask_first(ask_first);
+        }
+    }
+
+    pub fn forget(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let sure = window.prompt(
+            PromptLevel::Warning,
+            "Forget this job?",
+            Some("The chat goes, and its changes can't be undone any more. Your files stay as they are."),
+            &["Forget", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |chat, cx| {
+            if sure.await != Ok(0) {
+                return;
+            }
+            _ = chat.update(cx, |chat, cx| {
+                // Closing it first stops any work still going on.
+                chat.open.remove(&id);
+                let forgotten = chat.record.as_ref().map(|record| record.forget(id));
+                if let Some(Err(error)) = forgotten {
+                    chat.problem = Some(format!("Couldn't forget this job: {error}").into());
+                } else {
+                    chat.jobs.retain(|job| job.id != id);
+                    _ = home().map(|home| fs::remove_dir_all(home.join(format!("backups/{id}"))));
+                }
+                if chat.current == Some(id) {
+                    chat.current = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
 // Kept apart from the user's files, so Claude Code never loads instructions from them.
 fn home() -> io::Result<PathBuf> {
-    let home = env::home_dir().ok_or_else(|| io::Error::other("Can't find your home folder."))?;
-    let folder = home.join("Library/Application Support/Numo");
+    let usual = || Some(env::home_dir()?.join("Library/Application Support/Numo"));
+    let folder = env::var_os("NUMO_HOME").map(PathBuf::from).or_else(usual);
+    let folder = folder.ok_or_else(|| io::Error::other("Can't find your home folder."))?;
     fs::create_dir_all(&folder)?;
     Ok(folder)
 }
