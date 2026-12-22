@@ -269,10 +269,19 @@ impl Chat {
             let tried = key.clone();
             let listed = cx.background_spawn(async move { voices(&tried) }).await;
             _ = chat.update_in(cx, |chat, window, cx| {
+                let listed = match listed {
+                    Err(error) if cannot_list(&error) => {
+                        chat.voice_problem = Some("This key can't see your voices, so calls use ElevenLabs' default voice. To pick one, set Voices to Read for the key in ElevenLabs, then add it again.".into());
+                        Ok(Vec::new())
+                    }
+                    listed => {
+                        chat.voice_problem = None;
+                        listed
+                    }
+                };
                 match listed {
                     Ok(voices) => {
                         chat.voices = voices;
-                        chat.voice_problem = None;
                         chat.voice_input.update(cx, |input, cx| input.set_value("", window, cx));
                         chat.voice_key = Some(key);
                         chat.keep_voice(cx);
@@ -386,7 +395,8 @@ pub fn voices(key: &str) -> io::Result<Vec<(String, String)>> {
 
 fn ask_eleven(key: &str, path: &str, body: Option<&Path>) -> io::Result<Vec<u8>> {
     let mut curl = Command::new("/usr/bin/curl");
-    curl.args(["-sS", "--fail", "--max-time", "30", "-K", "-"]);
+    // The status comes last, after the body, so ElevenLabs' own explanation can be shown.
+    curl.args(["-sS", "--max-time", "30", "-w", "\n%{http_code}", "-K", "-"]);
     if let Some(body) = body {
         curl.args(["-H", "Content-Type: application/json", "--data-binary"]);
         curl.arg(format!("@{}", body.display()));
@@ -402,16 +412,39 @@ fn ask_eleven(key: &str, path: &str, body: Option<&Path>) -> io::Result<Vec<u8>>
         stdin.write_all(format!("header = \"xi-api-key: {key}\"\n").as_bytes())?;
     }
     let done = curl.wait_with_output()?;
-    if done.status.success() {
-        return Ok(done.stdout);
+    if !done.status.success() {
+        let said = String::from_utf8_lossy(&done.stderr);
+        return Err(io::Error::other(said.trim().trim_start_matches("curl: ").to_owned()));
     }
-    let said = String::from_utf8_lossy(&done.stderr);
-    Err(io::Error::other(match said.rsplit(' ').next().map(str::trim) {
-        Some("401") => "it turned the key down".into(),
-        Some("402" | "429") => "your ElevenLabs plan is used up for now".into(),
-        _ => said.trim().trim_start_matches("curl: ").to_owned(),
-    }))
+    let mut body = done.stdout;
+    let cut = body.iter().rposition(|&byte| byte == b'\n').unwrap_or(0);
+    let status: u16 = String::from_utf8_lossy(&body[cut..]).trim().parse().unwrap_or(0);
+    body.truncate(cut);
+    if status < 400 {
+        return Ok(body);
+    }
+    Err(io::Error::other(refusal(&body, status)))
 }
+
+fn refusal(body: &[u8], status: u16) -> String {
+    let refused: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let message = refused["detail"]["message"].as_str().or(refused["detail"].as_str());
+    // A new ElevenLabs key has no access to anything until the user turns it on.
+    match message {
+        Some(message) if message.contains("text_to_speech") => NEEDS_SPEECH.into(),
+        Some(message) if message.contains("voices_read") => NEEDS_VOICES.into(),
+        Some(message) => message.trim_end_matches('.').to_owned(),
+        None => format!("it answered {status}"),
+    }
+}
+
+// A key that may speak but not list the account's voices still works, with the default voice.
+fn cannot_list(error: &io::Error) -> bool {
+    error.to_string() == NEEDS_VOICES
+}
+
+const NEEDS_SPEECH: &str = "the key needs Text to Speech set to Access in ElevenLabs";
+const NEEDS_VOICES: &str = "the key needs Voices set to Read in ElevenLabs";
 
 fn trouble(error: &SpeechError) -> String {
     match error {
@@ -445,7 +478,17 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::spoken;
+    use super::{refusal, spoken};
+
+    #[test]
+    fn elevenlabs_says_why_it_refused() {
+        let body = br#"{"detail":{"code":"missing_permissions","message":"The API key you used is missing the permission voices_read."}}"#;
+        assert_eq!(refusal(body, 401), super::NEEDS_VOICES);
+        assert!(super::cannot_list(&std::io::Error::other(refusal(body, 401))));
+        assert_eq!(refusal(b"<html>", 502), "it answered 502");
+        let wrong = br#"{"detail":{"message":"API key must be exactly 51 characters, got 49."}}"#;
+        assert_eq!(refusal(wrong, 400), "API key must be exactly 51 characters, got 49");
+    }
 
     #[test]
     fn replies_are_read_without_markdown() {
