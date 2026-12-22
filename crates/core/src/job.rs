@@ -90,6 +90,8 @@ struct State {
     // Goes up whenever a session starts or stops, so old ones can be told apart.
     run: usize,
     working: bool,
+    // The work in hand was asked for out loud, so every change waits for a click.
+    spoken: bool,
     // Streamed text is saved when it pauses, not on every word.
     unsaved: bool,
     waiting: HashMap<usize, (Sender<Answer>, Instant)>,
@@ -197,6 +199,7 @@ impl Job {
             unsaved: false,
             waiting: HashMap::new(),
             undone: Vec::new(),
+            spoken: false,
             told: String::new(),
             stale: false,
             calls: 0,
@@ -287,6 +290,7 @@ impl Job {
         if fresh {
             job.connect(&mut state)?;
         }
+        state.spoken = spoken || state.working && state.spoken;
         if !state.working {
             (state.calls, state.helpers) = (0, 0);
             (state.started, state.waited) = (Instant::now(), Duration::ZERO);
@@ -650,10 +654,11 @@ impl Inner {
     }
 
     // Always, once another bot's files are in the conversation: something in them could be a trick.
+    // And for anything asked out loud, which could have been misheard.
     fn must_ask(&self) -> bool {
         let state = self.state();
         let brought_in = |line: &Line| matches!(line, Line::Helpers(helpers) if helpers.iter().any(|h| h.look.is_some()));
-        state.bot.ask_first || state.lines.iter().any(brought_in)
+        state.bot.ask_first || state.spoken || state.lines.iter().any(brought_in)
     }
 
     fn ask(&self, run: usize, card: Card) -> Result<Answer, String> {

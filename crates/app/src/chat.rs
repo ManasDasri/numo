@@ -521,6 +521,8 @@ impl Chat {
         if self.stage != Stage::Ready {
             return;
         }
+        // The new bot form hides the call, so the call ends rather than listening unseen.
+        self.end_call(cx);
         let made = self.bots.len() as u8;
         let look = Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % (COLORS - 1) };
         self.edit(None, &Bot { look, ..Bot::default() }, window, cx);
@@ -699,6 +701,10 @@ impl Chat {
 
     pub fn open_bot(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         (self.problem, self.editing) = (None, None);
+        // A call only listens while its bot is on screen.
+        if self.call.as_ref().is_some_and(|call| call.bot != id) {
+            self.end_call(cx);
+        }
         if !self.open.contains_key(&id) {
             match self.load(id, cx) {
                 Ok(open) => _ = self.open.insert(id, open),

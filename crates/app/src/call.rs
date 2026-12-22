@@ -101,6 +101,10 @@ impl Chat {
 
     fn heard(&mut self, event: &SpeechEvent, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
+        // Never listen for a bot that isn't on screen.
+        if self.current != Some(call.bot) || self.editing.as_ref().is_some_and(|e| e.id.is_none()) {
+            return self.end_call(cx);
+        }
         match event {
             SpeechEvent::Partial(_) => {
                 let hearing = call.hearing.clone();

@@ -202,6 +202,13 @@ fn a_call_gets_short_spoken_answers_and_never_answers_a_card() {
     assert!(!bench.file("totals.csv").exists(), "a spoken yes approves nothing");
     job.answer(job.lines().len() - 1, Answer::No);
     finish(&updates);
+
+    job.set_ask_first(false);
+    job.say(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    assert!(bench.file("acme.txt").exists(), "asked out loud, a change still waits for a click");
+    job.answer(job.lines().len() - 1, Answer::No);
+    finish(&updates);
 }
 
 #[test]
