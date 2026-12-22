@@ -11,7 +11,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    claude_code::{Account, Event, Places, Setup, find_program},
+    claude_code::{Account, Event, Limit, Places, Setup, find_program},
     mcp::SERVER,
 };
 
@@ -60,6 +60,28 @@ pub fn models(codex: &Path, home: &Path) -> io::Result<Vec<(String, String)>> {
         Some((id.to_owned(), model["displayName"].as_str().unwrap_or(id).to_owned()))
     });
     Ok(named.collect())
+}
+
+// The plan's limits, read without sending anything.
+pub fn usage(codex: &Path, home: &Path) -> io::Result<Vec<Limit>> {
+    let read = Server::start(codex, home)?.call("account/rateLimits/read", json!(null))?;
+    Ok(limits(&read["rateLimits"]))
+}
+
+fn limits(snapshot: &Value) -> Vec<Limit> {
+    let windows = [&snapshot["primary"], &snapshot["secondary"]];
+    let limits = windows.into_iter().filter(|window| window.is_object()).map(|window| Limit {
+        window: match window["windowDurationMins"].as_i64().unwrap_or_default() {
+            300 => "5 hours".into(),
+            10080 => "Week".into(),
+            43200 => "Month".into(),
+            minutes if minutes % 1440 == 0 => format!("{} days", minutes / 1440),
+            minutes => format!("{} hours", minutes / 60),
+        },
+        used: window["usedPercent"].as_f64().unwrap_or_default() as f32 / 100.,
+        resets: window["resetsAt"].as_i64(),
+    });
+    limits.collect()
 }
 
 // Codex's own ChatGPT sign-in in the browser. Dropping it cancels.
@@ -171,6 +193,7 @@ fn parse(message: &Value) -> Option<Event> {
         )),
         Some("numo/closed") => Some(Event::Closed("Codex stopped.".into())),
         Some("item/started") if params["item"]["type"] == "agentMessage" => Some(Event::Paragraph),
+        Some("account/rateLimits/updated") => Some(Event::Usage(limits(&params["rateLimits"]))),
         Some("item/agentMessage/delta") => Some(Event::Text(params["delta"].as_str()?.into())),
         Some("turn/completed") => match params["turn"]["status"].as_str() {
             Some("completed") => Some(Event::TurnDone),
@@ -295,6 +318,14 @@ mod tests {
                 Some(Event::TurnFailed("model not found".into())),
             ),
             (json!({"id":"turn","result":{}}), None),
+            (
+                json!({"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":4,"windowDurationMins":43200,"resetsAt":9},"secondary":null}}}),
+                Some(Event::Usage(vec![Limit {
+                    window: "Month".into(),
+                    used: 0.04,
+                    resets: Some(9),
+                }])),
+            ),
             (json!({"method":"something/new"}), None),
         ];
         for (message, expected) in cases {

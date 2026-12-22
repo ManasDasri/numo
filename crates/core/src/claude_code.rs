@@ -17,6 +17,8 @@ pub enum Event {
     TurnDone,
     TurnFailed(String),
     Closed(String),
+    // The plan's limits, whenever the provider reports them.
+    Usage(Vec<Limit>),
 }
 
 pub const CLAUDE: &str = "claude";
@@ -34,6 +36,14 @@ pub const EFFORTS: [(&str, &str); 6] = [
     ("xhigh", "Extra high"),
     ("max", "Max"),
 ];
+
+// How much of one of a plan's limits is used, from 0 to 1, and when it starts over.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Limit {
+    pub window: String,
+    pub used: f32,
+    pub resets: Option<i64>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Account {
@@ -224,6 +234,22 @@ fn parse(line: &str) -> Option<Event> {
             Some(Event::TurnFailed(reason.unwrap_or("Claude couldn't finish that reply.").into()))
         }
         ("result", _) => Some(Event::TurnDone),
+        ("rate_limit_event", _) => {
+            // Sorted, so the 5-hour window always comes before the week.
+            let mut windows: Vec<_> =
+                message["rate_limit_info"]["unifiedWindows"].as_object()?.iter().collect();
+            windows.sort_by_key(|(name, _)| *name);
+            let limits = windows.into_iter().map(|(name, window)| Limit {
+                window: match name.as_str() {
+                    "five_hour" => "5 hours".into(),
+                    "seven_day" => "Week".into(),
+                    other => other.replace("seven_day_", "Week, ").replace('_', " "),
+                },
+                used: window["utilization"].as_f64().unwrap_or_default() as f32,
+                resets: window["resetsAt"].as_i64(),
+            });
+            Some(Event::Usage(limits.collect()))
+        }
         _ => None,
     }
 }
@@ -265,6 +291,13 @@ mod tests {
                 Some(Event::TurnFailed(
                     "Claude didn't accept your sign-in. You can change it in the Numo menu.".into(),
                 )),
+            ),
+            (
+                r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":0.04,"resetsAt":20},"five_hour":{"utilization":0.25,"resetsAt":10}}}}"#,
+                Some(Event::Usage(vec![
+                    Limit { window: "5 hours".into(), used: 0.25, resets: Some(10) },
+                    Limit { window: "Week".into(), used: 0.04, resets: Some(20) },
+                ])),
             ),
             (r#"{"type":"assistant","message":{}}"#, None),
             (r#"{"type":"something_new"}"#, None),

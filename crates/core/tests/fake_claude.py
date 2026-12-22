@@ -33,6 +33,8 @@ for line in sys.stdin:
     if not calls:
         key = os.environ.get("ANTHROPIC_API_KEY")
         text("heard: " + message)
+        if "how much is left" in message:
+            say({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.25, "resetsAt": 100}}}})
         if "which model" in message:
             text(f" (model {option('--model')}, effort {option('--effort')})")
         if "pay" in message:

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use numo_core::{Answer, Bot, Card, HelperState, Job, Line, Places, Record, Update};
+use numo_core::{Answer, Bot, Card, HelperState, Job, Limit, Line, Places, Record, Update};
 use serde_json::{Value, json};
 
 struct Bench {
@@ -408,6 +408,17 @@ fn a_bot_gets_its_soul_and_only_the_skills_it_was_given() {
     job.send("hi").unwrap();
     finish(&updates);
     assert!(last_reply(&job).contains("# Ponytail"));
+}
+
+#[test]
+fn limits_reach_the_app_and_are_kept() {
+    let bench = Bench::new("usage");
+    let (job, updates) = bench.open();
+    job.send(&json!("how much is left?").to_string()).unwrap();
+    let limits = vec![Limit { window: "5 hours".into(), used: 0.25, resets: Some(100) }];
+    wait_for(&updates, |update| *update == Update::Usage("claude".into(), limits.clone()));
+    finish(&updates);
+    assert_eq!(bench.record.usage().unwrap(), [("claude".to_owned(), limits)]);
 }
 
 #[test]
