@@ -12,7 +12,7 @@ use gpui_kit::component::{
     select::Select,
     speech::SpeechWaveform,
     switch::Switch,
-    text::TextView,
+    text::{TextView, TextViewStyle},
     tooltip::Tooltip,
     v_flex,
 };
@@ -1338,6 +1338,46 @@ fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Statefu
         })
 }
 
+fn reply(key: SharedString, text: String, cx: &App) -> Div {
+    let theme = cx.theme();
+    let mut table = StyleRefinement::default();
+    table.overflow.x = Some(Overflow::Scroll);
+    let style = TextViewStyle::default()
+        .paragraph_gap(rems(0.95))
+        .heading_font_size(|level, _| {
+            px(match level {
+                1 => 23.,
+                2 => 20.,
+                3 => 17.,
+                _ => 15.,
+            })
+        })
+        .table(table)
+        .code_block(
+            StyleRefinement::default()
+                .bg(theme.sidebar)
+                .rounded(px(12.))
+                .text_size(px(13.))
+                .line_height(px(21.)),
+        );
+    let reply = TextView::markdown(key, text)
+        .style(style)
+        .w_full()
+        .line_height(relative(1.6))
+        .list_style(StyleRefinement::default().text_color(theme.link).font_medium().pr_2())
+        .inline_code_style(
+            StyleRefinement::default()
+                .bg(theme.muted)
+                .text_color(theme.foreground)
+                .rounded(px(5.))
+                .px_1()
+                .text_size(px(13.)),
+        )
+        .selectable(true)
+        .on_link_click(|url, _, window, cx| open_link(url, window, cx));
+    div().w_full().min_w_0().py_3().child(reply)
+}
+
 fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
     let Some(open) = chat.read(cx).current() else { return Empty.into_any_element() };
     let Some(line) = open.lines.get(index).cloned() else { return Empty.into_any_element() };
@@ -1356,8 +1396,7 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
         Line::Note(text) => quiet(text),
         Line::Reply(text) => {
             let key = SharedString::from(format!("reply-{id}-{index}"));
-            let reply = TextView::markdown(key, text).selectable(true);
-            bubble(cx).child(reply.on_link_click(|url, _, window, cx| open_link(url, window, cx)))
+            reply(key, text, cx)
         }
         Line::Helpers(helpers) => team(&helpers, moving, cx),
         // The line after an approved card already says what was done.
