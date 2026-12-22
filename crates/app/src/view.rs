@@ -261,9 +261,9 @@ impl Chat {
                     .flex_none()
                     .px_3()
                     .justify_end()
-                    .when(!self.usage.is_empty(), |header| {
-                        header.justify_between().child(self.usage_meter(cx))
-                    })
+                    .gap_1()
+                    // On the right, since the window's own buttons take the left.
+                    .when(!self.usage.is_empty(), |header| header.child(self.usage_meter(cx)))
                     .child(
                         Button::new("new-bot")
                             .ghost()
@@ -310,7 +310,7 @@ impl Chat {
         let color = usage_color(most, cx);
         let shown = self.usage.clone();
         Popover::new("usage")
-            .anchor(Anchor::TopLeft)
+            .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("usage-meter")
                     .ghost()
