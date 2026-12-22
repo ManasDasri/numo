@@ -10,7 +10,7 @@ use gpui_kit::component::{
     popover::Popover,
     progress::ProgressCircle,
     select::Select,
-    speech::SpeechState,
+    speech::SpeechWaveform,
     switch::Switch,
     text::TextView,
     tooltip::Tooltip,
@@ -26,7 +26,7 @@ use crate::{
     AddFolder, NewBot, Stop, UseKey,
     call::{Call, Phase},
     chat::{Chat, Editing, OpenBot, Stage},
-    face::{BAYER, COLORS, SHAPES, color_name, face, ink, shape_name},
+    face::{COLORS, SHAPES, color_name, face, ink, shape_name},
 };
 
 const COLUMN: Pixels = px(760.);
@@ -582,8 +582,7 @@ impl Chat {
                 ("Tap to try again".into(), div().child(trouble.clone()).into_any_element())
             }
             (None, Phase::Listening) if heard.is_empty() => {
-                let ink = ink(open.bot.look, cx);
-                (listening, dither_meter(call.hearing.clone(), ink).into_any_element())
+                (listening, SpeechWaveform::new(&call.hearing).liquid().w_full().into_any_element())
             }
             (None, Phase::Listening) => {
                 (listening, div().line_clamp(2).child(latest(&heard)).into_any_element())
@@ -1066,35 +1065,6 @@ fn until(seconds: i64) -> String {
         minutes @ ..2880 => format!("in {} h", (minutes + 30) / 60),
         minutes => format!("in {} days", (minutes + 720) / 1440),
     }
-}
-
-// As tall as one line of the message box, so a button sits level with the text beside it.
-// What the microphone hears as columns of 1-bit dots, newest on the right and taller when louder.
-// In silence it settles to a dotted line.
-fn dither_meter(hearing: Entity<SpeechState>, color: Hsla) -> impl IntoElement {
-    const CELL: f32 = 3.;
-    let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
-        let levels: Vec<f32> = hearing.read(cx).levels().collect();
-        let across = (f32::from(bounds.size.width) / CELL) as usize;
-        let down = (f32::from(bounds.size.height) / CELL) as usize;
-        for x in 0..across {
-            let level = levels.get(x * levels.len() / across.max(1)).copied().unwrap_or(0.);
-            for y in 0..down {
-                let from_middle = ((y as f32 + 0.5) / down as f32 * 2. - 1.).abs();
-                let line = if from_middle < 1.01 / down as f32 { 0.4 } else { 0. };
-                let density = ((level * 1.3 - from_middle) * 3.).max(line);
-                if density > (BAYER[y % 4][x % 4] + 0.5) / 16. {
-                    let at = bounds.origin + point(px(x as f32 * CELL), px(y as f32 * CELL));
-                    window.paint_quad(fill(
-                        Bounds::new(at, size(px(CELL - 1.), px(CELL - 1.))),
-                        color,
-                    ));
-                }
-            }
-        }
-        window.request_animation_frame();
-    };
-    canvas(|_, _, _| (), paint).w_full().h(px(18.))
 }
 
 // The end of what the user is saying, which is the part they're watching for.
