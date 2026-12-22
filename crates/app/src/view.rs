@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, TitleBar,
@@ -24,7 +24,7 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey,
-    call::{Call, Phase},
+    call::{Call, Phase, ROW},
     chat::{Chat, Editing, OpenBot, Stage},
     face::{COLORS, SHAPES, color_name, face, ink, shape_name},
 };
@@ -318,15 +318,26 @@ impl Chat {
                 let (problem, input) = (this.voice_problem.clone(), this.voice_input.clone());
                 let (save, forget) = (chat.clone(), chat.clone());
                 let about = if using {
-                    "Replies are read by ElevenLabs. Each reply's text is sent to ElevenLabs to be spoken. What you say stays on this Mac."
+                    "Pick a voice to hear it. Each reply's text is sent to ElevenLabs to be spoken. What you say stays on this Mac."
                 } else {
-                    "Replies are read by your Mac. Add an ElevenLabs key for a more natural voice. Each reply's text is then sent to ElevenLabs. What you say stays on this Mac."
+                    "Replies are read by your Mac. For a more natural voice, make an ElevenLabs key with Text to Speech set to Access and Voices set to Read, and paste it here. Each reply's text is then sent to ElevenLabs. What you say stays on this Mac."
                 };
                 let choice = if using {
-                    Button::new("forget-voice")
-                        .outline()
-                        .label("Use the Mac's voice")
-                        .on_click(move |_, _, cx| forget.update(cx, |chat, cx| chat.forget_voice_key(cx)))
+                    let loading = this.voices.is_empty() && problem.is_none();
+                    v_flex()
+                        .gap_2()
+                        .when(loading, |list| {
+                            list.child(div().text_xs().text_color(muted).child("Getting your voices…"))
+                        })
+                        .when(!this.voices.is_empty(), |list| list.child(drum(&chat, this, cx)))
+                        .child(
+                            Button::new("forget-voice")
+                                .outline()
+                                .label("Use the Mac's voice")
+                                .on_click(move |_, _, cx| {
+                                    forget.update(cx, |chat, cx| chat.forget_voice_key(cx))
+                                }),
+                        )
                         .into_any_element()
                 } else {
                     v_flex()
@@ -477,11 +488,17 @@ impl Chat {
                 cx,
             ))
             .child(self.composer(open, cx));
+        // On a call the call bar shows what the bot is doing, so it isn't shown twice.
+        let on_call = self.call.as_ref().is_some_and(|call| call.bot == open.bot.id);
         v_flex()
             .size_full()
             .child(header(open, self.details, self.settings().is_some(), cx))
             .child(div().flex_1().min_h_0().child(messages))
-            .child(centered(status(open, cx)))
+            .child(centered(if on_call {
+                div().h_2().into_any_element()
+            } else {
+                status(open, cx)
+            }))
             .child(centered(footer))
     }
 
@@ -539,28 +556,26 @@ impl Chat {
     fn call_bar(&self, call: &Call, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let heard = call.hearing.read(cx).transcript();
+        // While the bot works it still listens, so the user can add to the job.
+        let listening: SharedString = if call.waiting { open.doing() } else { "Listening".into() };
         let (status, line): (SharedString, AnyElement) = match (&call.trouble, call.phase()) {
             (Some(trouble), _) => {
                 ("Tap to try again".into(), div().child(trouble.clone()).into_any_element())
             }
-            (None, Phase::Listening) if heard.is_empty() => (
-                "Listening".into(),
-                SpeechWaveform::new(&call.hearing).liquid().w_full().into_any_element(),
-            ),
-            (None, Phase::Listening) => {
-                ("Listening".into(), div().truncate().child(heard).into_any_element())
+            (None, Phase::Listening) if heard.is_empty() => {
+                (listening, SpeechWaveform::new(&call.hearing).liquid().w_full().into_any_element())
             }
-            (None, Phase::Thinking) => {
-                (open.doing(), div().text_color(muted).truncate().child(heard).into_any_element())
+            (None, Phase::Listening) => {
+                (listening, div().line_clamp(2).child(latest(&heard)).into_any_element())
             }
             (None, Phase::Speaking) => (
                 "Speaking".into(),
-                div().text_color(muted).child("Tap to cut in").into_any_element(),
+                div().text_color(muted).child("Talk or tap to cut in").into_any_element(),
             ),
         };
-        let speaking = matches!(call.phase(), Phase::Speaking);
+        let busy = call.waiting || matches!(call.phase(), Phase::Speaking);
         let bot = face(open.bot.look, px(30.));
-        let bot = if speaking { bot.hopping().into_any_element() } else { bot.into_any_element() };
+        let bot = if busy { bot.hopping().into_any_element() } else { bot.into_any_element() };
         h_flex()
             .id("call")
             .gap_3()
@@ -1033,7 +1048,116 @@ fn until(seconds: i64) -> String {
     }
 }
 
-// As tall as one line of the message box, so a button sits level with the text beside it.
+// The voices on a drum: the picked one large in the band, its neighbours smaller and fainter as
+// they curve away. Scrolling or clicking a row turns it, with a short roll.
+fn drum(chat: &Entity<Chat>, this: &Chat, cx: &App) -> impl IntoElement {
+    let at = this.voices.iter().position(|(id, _)| *id == this.voice).unwrap_or(0) as i32;
+    let theme = cx.theme();
+    let rows = (-3..=3).map(|away: i32| {
+        let row = div().h(px(ROW)).flex_none();
+        let Some((_, name)) = usize::try_from(at + away).ok().and_then(|i| this.voices.get(i))
+        else {
+            return row.into_any_element();
+        };
+        let who = name.split_once(" - ").map_or(name.as_str(), |(who, _)| who).to_owned();
+        let far = away.unsigned_abs() as usize;
+        let chat = chat.clone();
+        row.id(("drum", (at + away) as usize))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px([18., 14., 12., 10.][far]))
+            .opacity([1., 0.55, 0.28, 0.12][far])
+            .when(far == 0, |row| row.font_semibold())
+            .when(far > 0, |row| row.cursor_pointer())
+            .on_click(move |_, _, cx| chat.update(cx, |chat, cx| chat.turn_voice(away, cx)))
+            .child(who)
+            .into_any_element()
+    });
+    let roll = this.turned;
+    let wheel = chat.clone();
+    let fade = |angle| {
+        linear_gradient(
+            angle,
+            linear_color_stop(theme.popover, 0.),
+            linear_color_stop(theme.popover.opacity(0.), 1.),
+        )
+    };
+    let about = this
+        .voices
+        .get(at as usize)
+        .and_then(|(_, name)| name.split_once(" - "))
+        .map(|(_, about)| about.to_owned());
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .id("drum")
+                .relative()
+                .h(px(ROW * 5.))
+                .overflow_hidden()
+                .on_scroll(move |event, _, cx| {
+                    let by = event.delta.pixel_delta(px(ROW)).y;
+                    wheel.update(cx, |chat, cx| chat.scroll_voices(f32::from(by), cx))
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(ROW * 2.))
+                        .h(px(ROW))
+                        .rounded(PILL)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(theme.secondary.opacity(0.6), 0.),
+                            linear_color_stop(theme.secondary, 1.),
+                        )),
+                )
+                .child(
+                    v_flex()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(-ROW))
+                        .children(rows)
+                        .with_animation(
+                            ("roll", at as usize),
+                            Animation::new(Duration::from_millis(220))
+                                .with_easing(ease_out_quint()),
+                            move |rows, time| rows.top(px(-ROW + roll * ROW * (1. - time))),
+                        ),
+                )
+                .child(div().absolute().top_0().left_0().right_0().h(px(ROW * 1.4)).bg(fade(180.)))
+                .child(
+                    div().absolute().bottom_0().left_0().right_0().h(px(ROW * 1.4)).bg(fade(0.)),
+                ),
+        )
+        .child(
+            div()
+                .h(px(16.))
+                .text_xs()
+                .text_center()
+                .text_color(theme.muted_foreground)
+                .truncate()
+                .children(about),
+        )
+}
+
+// The end of what the user is saying, which is the part they're watching for.
+fn latest(heard: &str) -> String {
+    const KEEP: usize = 90;
+    let count = heard.chars().count();
+    if count <= KEEP {
+        return heard.to_owned();
+    }
+    let tail: String = heard.chars().skip(count - KEEP).collect();
+    let tail = tail.split_once(' ').map_or(tail.as_str(), |(_, rest)| rest);
+    format!("…{tail}")
+}
+
 fn level(button: Button) -> impl IntoElement {
     div().h(px(35.)).flex().items_center().child(button)
 }

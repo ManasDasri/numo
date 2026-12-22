@@ -14,11 +14,15 @@ use crate::chat::{Chat, Stage, home};
 
 // How long the user can pause before what they said is sent.
 const PAUSE: Duration = Duration::from_millis(1300);
+// A job still going after this long gets an "On it", so the user knows it's in hand.
+const ACK: Duration = Duration::from_secs(3);
 // The keychain entry for the user's ElevenLabs key.
 pub const VOICE_KEY: &str = "numo-elevenlabs-key";
-// The voice in ElevenLabs' own examples, and its fastest model.
-const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
+// The voice in ElevenLabs' own examples, until the user picks one, and its fastest model.
+pub const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
 const MODEL: &str = "eleven_flash_v2_5";
+// One row of the voice drum.
+pub const ROW: f32 = 34.;
 
 pub struct Call {
     pub bot: i64,
@@ -27,27 +31,47 @@ pub struct Call {
     pub waiting: bool,
     pub trouble: Option<SharedString>,
     voice: Option<Child>,
+    // What the bot is saying, so the mic can tell its echo from the user cutting in.
+    saying: String,
     // Fetching the reply's sound from ElevenLabs.
     preparing: bool,
     _pause: Option<Task<()>>,
+    _ack: Option<Task<()>>,
     _voice: Option<Task<()>>,
     _heard: Subscription,
 }
 
 pub enum Phase {
     Listening,
-    Thinking,
     Speaking,
 }
 
 impl Call {
     pub fn phase(&self) -> Phase {
-        match (self.voice.is_some() || self.preparing, self.waiting) {
-            (true, _) => Phase::Speaking,
-            (false, true) => Phase::Thinking,
-            (false, false) => Phase::Listening,
-        }
+        if self.voice.is_some() || self.preparing { Phase::Speaking } else { Phase::Listening }
     }
+}
+
+impl Call {
+    fn hush(&mut self) {
+        if let Some(mut voice) = self.voice.take() {
+            _ = voice.kill();
+        }
+        (self.preparing, self._voice) = (false, None);
+        clear_voice();
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+// Speakers play into the mic, so words the bot is saying count as its echo, not the user.
+fn echo(heard: &str, saying: &str) -> bool {
+    let saying: Vec<_> = words(saying).collect();
+    words(heard).filter(|word| !saying.contains(word)).count() < 2
 }
 
 impl Drop for Call {
@@ -72,8 +96,10 @@ impl Chat {
             waiting: false,
             trouble: None,
             voice: None,
+            saying: String::new(),
             preparing: false,
             _pause: None,
+            _ack: None,
             _voice: None,
             _heard: heard,
         });
@@ -94,15 +120,20 @@ impl Chat {
     // Tapping the bot while it talks cuts it off, and after a problem tries again.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
-        if let Some(mut voice) = call.voice.take() {
-            _ = voice.kill();
-        }
-        (call.preparing, call._voice, call.trouble) = (false, None, None);
-        clear_voice();
-        if !call.waiting {
-            self.listen(cx);
-        }
+        call.hush();
+        call.saying.clear();
+        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+        call.trouble = None;
+        self.listen(cx);
         cx.notify();
+    }
+
+    fn acknowledge(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &self.call else { return };
+        let talking = !call.hearing.read(cx).transcript().is_empty();
+        if call.waiting && matches!(call.phase(), Phase::Listening) && !talking {
+            self.speak("On it.", cx);
+        }
     }
 
     fn listen(&mut self, cx: &mut Context<Self>) {
@@ -129,21 +160,41 @@ impl Chat {
         let Some(call) = &mut self.call else { return };
         match event {
             SpeechEvent::Partial(_) => {
+                // Talking over the bot cuts it off, but hearing its own voice doesn't. What was
+                // heard over the bot is never sent: listening starts afresh for the user's words.
+                if matches!(call.phase(), Phase::Speaking) {
+                    if !echo(&call.hearing.read(cx).transcript(), &call.saying) {
+                        call.hush();
+                        call.saying.clear();
+                        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+                        self.listen(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
                 let hearing = call.hearing.clone();
                 call._pause = Some(cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(PAUSE).await;
                     hearing.update(cx, |hearing, cx| hearing.stop(cx));
                 }));
             }
+            SpeechEvent::Final(_) if matches!(call.phase(), Phase::Speaking) => self.listen(cx),
             SpeechEvent::Final(text) if text.trim().is_empty() => self.listen(cx),
             SpeechEvent::Final(text) => {
+                let text = text.trim().to_owned();
                 let said = self
                     .open
                     .get(&call.bot)
                     .and_then(|open| open.job.as_ref())
-                    .map(|job| job.say(text.trim()));
+                    .map(|job| job.say(&text));
                 match said {
-                    Some(Ok(())) => call.waiting = true,
+                    Some(Ok(())) => {
+                        call.waiting = true;
+                        call._ack = Some(cx.spawn(async move |chat, cx| {
+                            cx.background_executor().timer(ACK).await;
+                            _ = chat.update(cx, |chat, cx| chat.acknowledge(cx));
+                        }));
+                    }
                     Some(Err(error)) => self.speak(&error.to_string(), cx),
                     None => self.speak("This bot is only a demo, so it can't answer.", cx),
                 }
@@ -181,13 +232,14 @@ impl Chat {
     }
 
     // Reads the text out with ElevenLabs if the user gave a key, else with the Mac's own voice,
-    // then listens again unless a reply is still coming.
+    // listening all the while so the user can talk over it.
     fn speak(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
-        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
-        if let Some(mut voice) = call.voice.take() {
-            _ = voice.kill();
-        }
+        call.hush();
+        call.saying = text.to_owned();
+        self.listen(cx);
+        let Some(call) = &mut self.call else { return };
+        let voice = self.voice.clone();
         let (Some(key), Ok(folder)) = (self.voice_key.clone(), voice_folder()) else {
             return self.play(mac_voice(text), cx);
         };
@@ -195,7 +247,7 @@ impl Chat {
         let text = text.to_owned();
         call._voice = Some(cx.spawn(async move |chat, cx| {
             let said = text.clone();
-            let audio = cx.background_spawn(async move { eleven(&key, &said, &folder) }).await;
+            let audio = cx.background_spawn(async move { eleven(&key, &voice, &said, &folder) }).await;
             _ = chat.update(cx, |chat, cx| {
                 let Some(call) = &mut chat.call else { return };
                 call.preparing = false;
@@ -228,9 +280,11 @@ impl Chat {
                         return false;
                     }
                     call.voice = None;
-                    if !call.waiting {
-                        chat.listen(cx);
-                    }
+                    // What the mic heard while the bot talked was only its echo, so start afresh.
+                    call.saying.clear();
+                    call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+                    // It keeps listening while the bot works, so the user can add to the job.
+                    chat.listen(cx);
                     cx.notify();
                     true
                 });
@@ -252,22 +306,86 @@ impl Chat {
             self.voice_problem = Some("That doesn't look like an ElevenLabs key.".into());
             return cx.notify();
         }
-        let saved = cx.write_credentials(VOICE_KEY, "api-key", key.as_bytes());
+        self.voice_problem = Some("Checking the key…".into());
+        cx.notify();
         cx.spawn_in(window, async move |chat, cx| {
-            let saved = saved.await;
+            let tried = key.clone();
+            let listed = cx.background_spawn(async move { voices(&tried) }).await;
             _ = chat.update_in(cx, |chat, window, cx| {
-                match saved {
-                    Ok(()) => {
-                        chat.voice_key = Some(key);
+                let listed = match listed {
+                    Err(error) if cannot_list(&error) => {
+                        chat.voice_problem = Some("This key can't see your voices, so calls use ElevenLabs' default voice. To pick one, set Voices to Read for the key in ElevenLabs, then add it again.".into());
+                        Ok(Vec::new())
+                    }
+                    listed => {
                         chat.voice_problem = None;
+                        listed
+                    }
+                };
+                match listed {
+                    Ok(voices) => {
+                        chat.voices = voices;
                         chat.voice_input.update(cx, |input, cx| input.set_value("", window, cx));
+                        chat.voice_key = Some(key);
+                        chat.keep_voice(cx);
                     }
                     Err(error) => {
-                        chat.voice_problem = Some(format!("Couldn't save the key: {error}").into())
+                        chat.voice_problem = Some(format!("ElevenLabs said no: {error}.").into())
                     }
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    // Plays a voice once, so the user hears what they picked.
+    pub fn choose_voice(&mut self, id: String, name: &str, cx: &mut Context<Self>) {
+        self.voice = id;
+        self.keep_voice(cx);
+        if self.call.is_some() {
+            self.speak(&format!("Hi, I'm {name}."), cx);
+        }
+        cx.notify();
+    }
+
+    // Scrolling turns the voice drum a row at a time.
+    pub fn scroll_voices(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.turning += by;
+        while self.turning.abs() >= ROW {
+            let step = -self.turning.signum();
+            self.turning += step * ROW;
+            self.turn_voice(step as i32, cx);
+        }
+    }
+
+    // Shows the next voice at once, and plays it once the drum stops.
+    pub fn turn_voice(&mut self, by: i32, cx: &mut Context<Self>) {
+        let at = self.voices.iter().position(|(id, _)| *id == self.voice).unwrap_or(0) as i32;
+        let to = (at + by).clamp(0, self.voices.len() as i32 - 1);
+        let Some((id, name)) = self.voices.get(to as usize).cloned() else { return };
+        if to == at && id == self.voice {
+            return;
+        }
+        (self.voice, self.turned) = (id.clone(), (to - at).signum() as f32);
+        self._settle = Some(cx.spawn(async move |chat, cx| {
+            cx.background_executor().timer(Duration::from_millis(550)).await;
+            _ = chat.update(cx, |chat, cx| chat.choose_voice(id, &name, cx));
+        }));
+        cx.notify();
+    }
+
+    // The key goes in the keychain with the chosen voice as its account name.
+    fn keep_voice(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = &self.voice_key else { return };
+        let saved = cx.write_credentials(VOICE_KEY, &self.voice, key.as_bytes());
+        cx.spawn(async move |chat, cx| {
+            if let Err(error) = saved.await {
+                _ = chat.update(cx, |chat, cx| {
+                    chat.voice_problem = Some(format!("Couldn't save the key: {error}").into());
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -278,7 +396,7 @@ impl Chat {
             let deleted = deleted.await;
             _ = chat.update(cx, |chat, cx| {
                 match deleted {
-                    Ok(()) => chat.voice_key = None,
+                    Ok(()) => (chat.voice_key, chat.voices) = (None, Vec::new()),
                     Err(error) => {
                         chat.voice_problem =
                             Some(format!("Couldn't remove the key: {error}").into())
@@ -317,41 +435,85 @@ fn voice_folder() -> io::Result<PathBuf> {
 }
 
 // Turns a reply into speech with ElevenLabs and returns where the sound was saved.
-fn eleven(key: &str, text: &str, folder: &Path) -> io::Result<PathBuf> {
+fn eleven(key: &str, voice: &str, text: &str, folder: &Path) -> io::Result<PathBuf> {
     let (body, audio) = (folder.join("reply.json"), folder.join("reply.mp3"));
     clear_voice();
     fs::create_dir_all(folder)?;
     fs::write(&body, serde_json::json!({ "text": text, "model_id": MODEL }).to_string())?;
-    let mut curl = Command::new("/usr/bin/curl")
-        .args(["-sS", "--fail", "--max-time", "30", "-K", "-"])
-        .args(["-H", "Content-Type: application/json", "--data-binary"])
-        .arg(format!("@{}", body.display()))
-        .arg("-o")
-        .arg(&audio)
-        .arg(format!(
-            "https://api.elevenlabs.io/v1/text-to-speech/{VOICE}?output_format=mp3_44100_128"
-        ))
+    let path = format!("text-to-speech/{voice}?output_format=mp3_44100_128");
+    let sound = ask_eleven(key, &path, Some(&body));
+    _ = fs::remove_file(&body);
+    fs::write(&audio, sound?)?;
+    Ok(audio)
+}
+
+// The voices on the user's ElevenLabs account, as ids and names. Also tells whether a key works.
+pub fn voices(key: &str) -> io::Result<Vec<(String, String)>> {
+    let listed: serde_json::Value = serde_json::from_slice(&ask_eleven(key, "voices", None)?)?;
+    let mut voices: Vec<(String, String)> = listed["voices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|voice| {
+            Some((voice["voice_id"].as_str()?.to_owned(), voice["name"].as_str()?.to_owned()))
+        })
+        .collect();
+    voices.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(voices)
+}
+
+fn ask_eleven(key: &str, path: &str, body: Option<&Path>) -> io::Result<Vec<u8>> {
+    let mut curl = Command::new("/usr/bin/curl");
+    // The status comes last, after the body, so ElevenLabs' own explanation can be shown.
+    curl.args(["-sS", "--max-time", "30", "-w", "\n%{http_code}", "-K", "-"]);
+    if let Some(body) = body {
+        curl.args(["-H", "Content-Type: application/json", "--data-binary"]);
+        curl.arg(format!("@{}", body.display()));
+    }
+    let mut curl = curl
+        .arg(format!("https://api.elevenlabs.io/v1/{path}"))
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
     // The key goes in on stdin, so it never shows in the list of running programs.
     if let Some(mut stdin) = curl.stdin.take() {
         stdin.write_all(format!("header = \"xi-api-key: {key}\"\n").as_bytes())?;
     }
-    let done = curl.wait_with_output();
-    _ = fs::remove_file(&body);
-    let done = done?;
-    if done.status.success() {
-        return Ok(audio);
+    let done = curl.wait_with_output()?;
+    if !done.status.success() {
+        let said = String::from_utf8_lossy(&done.stderr);
+        return Err(io::Error::other(said.trim().trim_start_matches("curl: ").to_owned()));
     }
-    let said = String::from_utf8_lossy(&done.stderr);
-    Err(io::Error::other(match said.rsplit(' ').next().map(str::trim) {
-        Some("401") => "it turned the key down".into(),
-        Some("402" | "429") => "your ElevenLabs plan is used up for now".into(),
-        _ => said.trim().trim_start_matches("curl: ").to_owned(),
-    }))
+    let mut body = done.stdout;
+    let cut = body.iter().rposition(|&byte| byte == b'\n').unwrap_or(0);
+    let status: u16 = String::from_utf8_lossy(&body[cut..]).trim().parse().unwrap_or(0);
+    body.truncate(cut);
+    if status < 400 {
+        return Ok(body);
+    }
+    Err(io::Error::other(refusal(&body, status)))
 }
+
+fn refusal(body: &[u8], status: u16) -> String {
+    let refused: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let message = refused["detail"]["message"].as_str().or(refused["detail"].as_str());
+    // A new ElevenLabs key has no access to anything until the user turns it on.
+    match message {
+        Some(message) if message.contains("text_to_speech") => NEEDS_SPEECH.into(),
+        Some(message) if message.contains("voices_read") => NEEDS_VOICES.into(),
+        Some(message) => message.trim_end_matches('.').to_owned(),
+        None => format!("it answered {status}"),
+    }
+}
+
+// A key that may speak but not list the account's voices still works, with the default voice.
+fn cannot_list(error: &io::Error) -> bool {
+    error.to_string() == NEEDS_VOICES
+}
+
+const NEEDS_SPEECH: &str = "the key needs Text to Speech set to Access in ElevenLabs";
+const NEEDS_VOICES: &str = "the key needs Voices set to Read in ElevenLabs";
 
 fn trouble(error: &SpeechError) -> String {
     match error {
@@ -385,7 +547,26 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::spoken;
+    use super::{echo, refusal, spoken};
+
+    #[test]
+    fn elevenlabs_says_why_it_refused() {
+        let body = br#"{"detail":{"code":"missing_permissions","message":"The API key you used is missing the permission voices_read."}}"#;
+        assert_eq!(refusal(body, 401), super::NEEDS_VOICES);
+        assert!(super::cannot_list(&std::io::Error::other(refusal(body, 401))));
+        assert_eq!(refusal(b"<html>", 502), "it answered 502");
+        let wrong = br#"{"detail":{"message":"API key must be exactly 51 characters, got 49."}}"#;
+        assert_eq!(refusal(wrong, 400), "API key must be exactly 51 characters, got 49");
+    }
+
+    #[test]
+    fn the_bots_own_voice_is_not_the_user_cutting_in() {
+        let saying = "I renamed twelve files in Receipts. Want me to sort them by month?";
+        assert!(echo("I renamed twelve files", saying));
+        assert!(echo("I renamed twelve fails", saying));
+        assert!(!echo("I renamed stop wait", saying));
+        assert!(!echo("Hold on, use the year", saying));
+    }
 
     #[test]
     fn replies_are_read_without_markdown() {
