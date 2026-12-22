@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::{
     changes::{self, Batch, Change},
-    claude_code::{self, CHATGPT, Event, Places, Setup},
+    claude_code::{self, CHATGPT, CLAUDE, Event, Limit, Places, Setup},
     codex,
     door::Door,
     folder::Folder,
@@ -42,6 +42,7 @@ pub enum Update {
     Bot(Box<Bot>),
     Working(bool),
     Problem(String),
+    Usage(String, Vec<Limit>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -340,6 +341,25 @@ impl Inner {
     }
 
     // Every bot needs its own: a shared name would let one job reach another's folder.
+    // Any session's limits are kept, and passed on, before the event goes where it was going.
+    fn start(
+        self: &Arc<Self>,
+        setup: &Setup,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> io::Result<Session> {
+        let (job, provider) = (Arc::downgrade(self), setup.provider.to_owned());
+        let provider = if provider == CHATGPT { provider } else { CLAUDE.to_owned() };
+        Session::start(&self.places, setup, move |event| match event {
+            Event::Usage(limits) if !limits.is_empty() => {
+                let Some(job) = job.upgrade() else { return };
+                _ = job.record.save_usage(&provider, &limits);
+                (job.notify)(Update::Usage(provider.clone(), limits));
+            }
+            Event::Usage(_) => {}
+            event => on_event(event),
+        })
+    }
+
     fn new_door(&self, tools: Tools) -> io::Result<Door> {
         static OPENED: AtomicUsize = AtomicUsize::new(0);
         let number = OPENED.fetch_add(1, Ordering::Relaxed);
@@ -414,8 +434,7 @@ impl Inner {
         };
         let door = self.new_door(Tools { list: prompts::lead_tools(), call: Box::new(call) })?;
         let job = Arc::downgrade(self);
-        let session = Session::start(
-            &self.places,
+        let session = self.start(
             &Setup {
                 provider: &state.bot.provider,
                 door: door.path(),
@@ -762,12 +781,15 @@ impl Inner {
             effort: Some(task.effort.as_str()).filter(|e| !e.is_empty()),
             dollars: HELPER_DOLLARS,
         };
-        let mut session = Session::start(&self.places, &setup, move |event| match event {
-            Event::TurnDone => _ = sender.send(Err("It finished without reporting back.".into())),
-            Event::TurnFailed(reason) | Event::Closed(reason) => _ = sender.send(Err(reason)),
-            _ => {}
-        })
-        .map_err(|error| error.to_string())?;
+        let mut session = self
+            .start(&setup, move |event| match event {
+                Event::TurnDone => {
+                    _ = sender.send(Err("It finished without reporting back.".into()))
+                }
+                Event::TurnFailed(reason) | Event::Closed(reason) => _ = sender.send(Err(reason)),
+                _ => {}
+            })
+            .map_err(|error| error.to_string())?;
         session.send(&task.brief).map_err(|error| error.to_string())?;
         loop {
             match done.recv_timeout(Duration::from_millis(500)) {
@@ -851,6 +873,8 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
         Event::TurnFailed(reason) | Event::Closed(reason) => {
             job.fail(&mut state, &reason);
         }
+        // Job::start keeps these, so they never get here.
+        Event::Usage(_) => {}
     }
 }
 
