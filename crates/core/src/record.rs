@@ -74,7 +74,7 @@ pub struct Look {
     pub color: u8,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bot {
     pub id: i64,
     pub name: String,
@@ -83,6 +83,9 @@ pub struct Bot {
     pub soul: String,
     pub skills: Vec<String>,
     pub look: Look,
+    // Empty means Claude Code's own choice.
+    pub model: String,
+    pub effort: String,
     // Without one, the bot has only a private folder for files it makes.
     pub folder: Option<PathBuf>,
     pub latest: String,
@@ -92,7 +95,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 5] = [
+const HISTORY: [&str; 6] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -130,6 +133,8 @@ const HISTORY: [&str; 5] = [
     "ALTER TABLE bots ADD COLUMN soul TEXT NOT NULL DEFAULT '';
      ALTER TABLE bots ADD COLUMN skills TEXT NOT NULL DEFAULT '[]';
      UPDATE bots SET soul = 'Calm and direct. Says what it found before what it did. Likes small changes and clear names, and says so when it isn''t sure.' WHERE id = 0;",
+    "ALTER TABLE bots ADD COLUMN model TEXT NOT NULL DEFAULT '';
+     ALTER TABLE bots ADD COLUMN effort TEXT NOT NULL DEFAULT '';",
 ];
 // What an unencrypted database starts with.
 const PLAIN: &[u8] = b"SQLite format 3\0";
@@ -168,19 +173,23 @@ impl Record {
         Ok(Self { database: Mutex::new(database) })
     }
 
-    pub fn create(
-        &self,
-        name: &str,
-        role: &str,
-        soul: &str,
-        skills: &[String],
-        look: Look,
-    ) -> Result<Bot> {
+    // Takes what the user chose for the new bot, and gives it a number.
+    pub fn create(&self, new: &Bot) -> Result<Bot> {
         let database = self.database.lock().unwrap();
         database.execute(
-            "INSERT INTO bots (name, role, soul, skills, shape, color, folder, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7)",
-            params![name, role, soul, json(&skills), look.shape, look.color, now()],
+            "INSERT INTO bots (name, role, soul, skills, shape, color, model, effort, folder, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9)",
+            params![
+                new.name,
+                new.role,
+                new.soul,
+                json(&new.skills),
+                new.look.shape,
+                new.look.color,
+                new.model,
+                new.effort,
+                now()
+            ],
         )?;
         let id = database.last_insert_rowid();
         drop(database);
@@ -191,7 +200,8 @@ impl Record {
     pub fn bots(&self) -> Result<Vec<Bot>> {
         let database = self.database.lock().unwrap();
         let mut query = database.prepare(
-            "SELECT id, name, role, soul, shape, color, folder, latest, plan, ask_first, updated, skills
+            "SELECT id, name, role, soul, shape, color, folder, latest, plan, ask_first, updated, skills,
+                 model, effort
              FROM bots ORDER BY leads DESC, updated DESC, id DESC",
         )?;
         let bots = query.query_map([], |row| {
@@ -207,6 +217,8 @@ impl Record {
                 ask_first: row.get(9)?,
                 updated: row.get(10)?,
                 skills: from_json(&row.get::<_, String>(11)?)?,
+                model: row.get(12)?,
+                effort: row.get(13)?,
             })
         })?;
         bots.collect()
@@ -222,7 +234,8 @@ impl Record {
         let folder = bot.folder.as_ref().map(|folder| folder.to_string_lossy()).unwrap_or_default();
         self.database.lock().unwrap().execute(
             "UPDATE bots SET name = ?2, role = ?3, soul = ?4, shape = ?5, color = ?6, folder = ?7,
-                 latest = ?8, plan = ?9, ask_first = ?10, updated = ?11, skills = ?12
+                 latest = ?8, plan = ?9, ask_first = ?10, updated = ?11, skills = ?12, model = ?13,
+                 effort = ?14
              WHERE id = ?1",
             params![
                 bot.id,
@@ -237,6 +250,8 @@ impl Record {
                 bot.ask_first,
                 bot.updated,
                 json(&bot.skills),
+                bot.model,
+                bot.effort,
             ],
         )?;
         Ok(())
@@ -372,10 +387,19 @@ mod tests {
             let record = Record::open(&path, KEY).unwrap();
             let look = Look { shape: 3, color: 4 };
             let mut bot = record
-                .create("Receipts", "Sorts receipts", "Fussy about totals", &[], look)
+                .create(&Bot {
+                    name: "Receipts".into(),
+                    role: "Sorts receipts".into(),
+                    soul: "Fussy about totals".into(),
+                    look,
+                    model: "haiku".into(),
+                    effort: "low".into(),
+                    ..Bot::default()
+                })
                 .unwrap();
             assert!(bot.ask_first && bot.folder.is_none() && bot.look == look);
             assert_eq!(bot.soul, "Fussy about totals");
+            assert_eq!((bot.model.as_str(), bot.effort.as_str()), ("haiku", "low"));
             bot.folder = Some("/Receipts".into());
             bot.skills = vec!["ponytail".into()];
             bot.plan.steps.push(Step { title: "Read them".into(), status: Status::Doing });

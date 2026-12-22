@@ -9,7 +9,7 @@ mod read;
 mod record;
 
 pub use changes::{Batch, Change, Swap};
-pub use claude_code::Places;
+pub use claude_code::{EFFORTS, MODELS, Places};
 pub use door::relay;
 pub use folder::Folder;
 pub use job::{Answer, Job, Update};

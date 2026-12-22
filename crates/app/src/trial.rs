@@ -54,6 +54,8 @@ impl Chat {
             soul: String::new(),
             skills: Vec::new(),
             look,
+            model: String::new(),
+            effort: String::new(),
             folder: Some("/Invoices".into()),
             latest: latest.into(),
             plan: Plan::default(),

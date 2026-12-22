@@ -19,6 +19,18 @@ pub enum Event {
     Closed(String),
 }
 
+// What the app offers. The first of each, empty, leaves it to Claude Code.
+pub const MODELS: [(&str, &str); 4] =
+    [("", "Default"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
+pub const EFFORTS: [(&str, &str); 6] = [
+    ("", "Default"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra high"),
+    ("max", "Max"),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Account {
     NotInstalled,
@@ -40,6 +52,7 @@ pub struct Setup<'a> {
     pub door: &'a Path,
     pub prompt: &'a str,
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
     // The most one run may spend when an API key pays for it.
     pub dollars: u32,
 }
@@ -135,6 +148,9 @@ impl Session {
         }
         if let Some(model) = setup.model {
             command.args(["--model", model]);
+        }
+        if let Some(effort) = setup.effort {
+            command.args(["--effort", effort]);
         }
         let mut child =
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;

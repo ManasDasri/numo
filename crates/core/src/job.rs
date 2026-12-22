@@ -22,7 +22,7 @@ use crate::{
     mcp::{Outcome, Tools},
     prompts,
     read::{self, Content},
-    record::{Backups, Bot, Card, Helper, HelperState, Line, Look, Plan, Record, Step},
+    record::{Backups, Bot, Card, Helper, HelperState, Line, Plan, Record, Step},
 };
 
 const MAX_CALLS: usize = 200;
@@ -94,6 +94,8 @@ struct State {
     undone: Vec<String>,
     // The last note about itself the bot was given.
     told: String,
+    // The session runs on a model the user has since changed.
+    stale: bool,
     calls: usize,
     helpers: usize,
     started: Instant,
@@ -111,6 +113,8 @@ struct Worker {
     helper: Helper,
     folder: Folder,
     brief: String,
+    model: String,
+    effort: String,
 }
 
 #[derive(Deserialize)]
@@ -156,6 +160,7 @@ impl Job {
             waiting: HashMap::new(),
             undone: Vec::new(),
             told: String::new(),
+            stale: false,
             calls: 0,
             helpers: 0,
             started: Instant::now(),
@@ -183,12 +188,22 @@ impl Job {
         self.0.state().folder.root().into()
     }
 
-    pub fn edit(&self, name: &str, role: &str, soul: &str, skills: &[String], look: Look) {
+    // Takes what the user can change about a bot. A new model or effort needs a new session.
+    pub fn edit(&self, edited: &Bot) {
         let mut state = self.0.state();
         let bot = &mut state.bot;
-        (bot.name, bot.role, bot.soul, bot.look) = (name.into(), role.into(), soul.into(), look);
-        bot.skills = skills.to_vec();
+        let new_brain = (&bot.model, &bot.effort) != (&edited.model, &edited.effort);
+        (bot.name, bot.role, bot.soul) =
+            (edited.name.clone(), edited.role.clone(), edited.soul.clone());
+        (bot.skills, bot.look) = (edited.skills.clone(), edited.look);
+        (bot.model, bot.effort) = (edited.model.clone(), edited.effort.clone());
         self.0.save_bot(&mut state);
+        if new_brain && state.session.is_some() {
+            match state.working {
+                true => state.stale = true,
+                false => self.0.disconnect(&mut state),
+            }
+        }
     }
 
     // Stops any work first, since that was meant for the old folder.
@@ -363,7 +378,13 @@ impl Inner {
         let job = Arc::downgrade(self);
         let session = Session::start(
             &self.places,
-            &Setup { door: door.path(), prompt: prompts::LEAD, model: None, dollars: LEAD_DOLLARS },
+            &Setup {
+                door: door.path(),
+                prompt: prompts::LEAD,
+                model: Some(state.bot.model.as_str()).filter(|m| !m.is_empty()),
+                effort: Some(state.bot.effort.as_str()).filter(|e| !e.is_empty()),
+                dollars: LEAD_DOLLARS,
+            },
             move |event| on_event(&job, run, event),
         )?;
         state.session = Some((session, door));
@@ -408,7 +429,7 @@ impl Inner {
 
     fn disconnect(&self, state: &mut State) {
         state.run += 1;
-        state.session = None;
+        (state.session, state.stale) = (None, false);
         // Dropping the senders wakes every tool call that was waiting on a card.
         state.waiting.clear();
         for index in 0..state.lines.len() {
@@ -590,7 +611,8 @@ impl Inner {
     fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
         let Some(name) = task.bot else {
             let helper = Helper { name: task.name, look: None, state: HelperState::Waiting };
-            return Ok(Worker { helper, folder: folder.clone(), brief: task.brief });
+            let (model, effort) = (HELPER_MODEL.into(), String::new());
+            return Ok(Worker { helper, folder: folder.clone(), brief: task.brief, model, effort });
         };
         if !self.leads(from) {
             return Err(
@@ -608,7 +630,8 @@ impl Inner {
         let brief =
             format!("You are {}. Your usual job: {job}{soul}\n\n{skills}{}", bot.name, task.brief);
         let helper = Helper { name: bot.name, look: Some(bot.look), state: HelperState::Waiting };
-        Ok(Worker { helper, folder, brief })
+        let model = Some(bot.model).filter(|m| !m.is_empty()).unwrap_or(HELPER_MODEL.into());
+        Ok(Worker { helper, folder, brief, model, effort: bot.effort })
     }
 
     fn delegate(self: &Arc<Self>, run: usize, folder: &Folder, tasks: Vec<Task>) -> Outcome {
@@ -692,7 +715,8 @@ impl Inner {
         let setup = Setup {
             door: door.path(),
             prompt: prompts::HELPER,
-            model: Some(HELPER_MODEL),
+            model: Some(&task.model),
+            effort: Some(task.effort.as_str()).filter(|e| !e.is_empty()),
             dollars: HELPER_DOLLARS,
         };
         let mut session = Session::start(&self.places, &setup, move |event| match event {
@@ -777,6 +801,9 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
                 job.save_bot(&mut state);
             }
             job.set_working(&mut state, false);
+            if state.stale {
+                job.disconnect(&mut state);
+            }
         }
         Event::TurnFailed(reason) | Event::Closed(reason) => {
             job.fail(&mut state, &reason);
