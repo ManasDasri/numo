@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui_kit::Context;
 use numo_core::{
-    Bot, Card, Change, Helper, HelperState, Line, Look, Plan, Status, Step, Update, now,
+    Bot, Card, Change, Helper, HelperState, Limit, Line, Look, Plan, Status, Step, Update, now,
 };
 
 use crate::chat::{Chat, OpenBot, Stage};
@@ -13,6 +13,15 @@ const REPLY: &str = "Here is what I found:\n\n- **March** has three invoices\n- 
 impl Chat {
     // A long made-up job with a streaming reply, for measuring size and speed.
     pub fn start_trial(&mut self, cx: &mut Context<Self>) {
+        let limit = |window: &str, used, hours: i64| Limit {
+            window: window.into(),
+            used,
+            resets: Some(now() + hours * 3600),
+        };
+        self.usage = vec![
+            ("claude".into(), vec![limit("5 hours", 0.82, 2), limit("Week", 0.31, 76)]),
+            ("chatgpt".into(), vec![limit("Month", 0.04, 650)]),
+        ];
         let mut lines: Vec<Line> = (0..HISTORY)
             .map(|id| match id % 3 {
                 0 => Line::Ask(format!("What came in, part {id}?")),

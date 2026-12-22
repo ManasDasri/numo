@@ -15,7 +15,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use numo_core::{
-    Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, Line, Look, MODELS, Places, Record, Status, Update,
+    Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, Limit, Line, Look, MODELS, Places, Record, Status,
+    Update,
     claude_code::{self, Account, SignIn},
     codex, is_plain, new_key,
 };
@@ -94,6 +95,8 @@ pub struct Chat {
     record: Option<Arc<Record>>,
     signing_in: Option<Task<()>>,
     pub chatgpt: Account,
+    // Each provider's limits as last heard, Claude first.
+    pub usage: Vec<(String, Vec<Limit>)>,
     // The models the user's ChatGPT plan offers, as ids and names.
     chatgpt_models: Vec<(SharedString, SharedString)>,
     chatgpt_signing_in: Option<Task<()>>,
@@ -213,6 +216,7 @@ impl Chat {
             record: None,
             signing_in: None,
             chatgpt: Account::SignedOut,
+            usage: Vec::new(),
             chatgpt_models: Vec::new(),
             chatgpt_signing_in: None,
             _subscriptions: subscriptions,
@@ -249,6 +253,7 @@ impl Chat {
             Ok((bots, record)) => {
                 // They come with the main bot first.
                 self.lead = bots.first().map_or(0, |bot| bot.id);
+                self.usage = record.usage().unwrap_or_default();
                 (self.bots, self.record) = (bots, Some(Arc::new(record)));
             }
             Err(error) => self.problem = Some(format!("Can't open your bots: {error}").into()),
@@ -326,19 +331,29 @@ impl Chat {
     pub fn check_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(numo_home) = home() else { return };
         let found = cx.background_spawn(async move {
-            let Some(codex) = codex::find() else { return (Account::NotInstalled, Vec::new()) };
+            let Some(codex) = codex::find() else {
+                return (Account::NotInstalled, Vec::new(), Vec::new());
+            };
             let codex_home = codex::home(&numo_home);
             match codex::account(&codex, &codex_home) {
                 Account::SignedIn => {
-                    (Account::SignedIn, codex::models(&codex, &codex_home).unwrap_or_default())
+                    let models = codex::models(&codex, &codex_home).unwrap_or_default();
+                    let usage = codex::usage(&codex, &codex_home).unwrap_or_default();
+                    (Account::SignedIn, models, usage)
                 }
-                account => (account, Vec::new()),
+                account => (account, Vec::new(), Vec::new()),
             }
         });
         cx.spawn_in(window, async move |chat, cx| {
-            let (account, models) = found.await;
+            let (account, models, usage) = found.await;
             _ = chat.update_in(cx, |chat, window, cx| {
                 chat.chatgpt = account;
+                if !usage.is_empty() {
+                    if let Some(record) = &chat.record {
+                        _ = record.save_usage(CHATGPT, &usage);
+                    }
+                    chat.set_usage(CHATGPT.into(), usage, cx);
+                }
                 let models = models.into_iter().map(|(id, name)| (id.into(), name.into()));
                 chat.chatgpt_models = models.collect();
                 chat.fill_models(window, cx);
@@ -346,6 +361,13 @@ impl Chat {
             });
         })
         .detach();
+    }
+
+    fn set_usage(&mut self, provider: String, limits: Vec<Limit>, cx: &mut Context<Self>) {
+        self.usage.retain(|(other, _)| *other != provider);
+        self.usage.push((provider, limits));
+        self.usage.sort_by_key(|(provider, _)| provider == CHATGPT);
+        cx.notify();
     }
 
     pub fn sign_in_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -722,6 +744,9 @@ impl Chat {
     }
 
     pub fn on_update(&mut self, id: i64, update: Update, cx: &mut Context<Self>) {
+        if let Update::Usage(provider, limits) = update {
+            return self.set_usage(provider, limits, cx);
+        }
         let Some(open) = self.open.get_mut(&id) else { return };
         let showing = self.current == Some(id);
         match update {
@@ -751,6 +776,7 @@ impl Chat {
             }
             Update::Working(working) => open.working = working,
             Update::Problem(problem) => open.problem = Some(problem.into()),
+            Update::Usage(..) => {}
         }
         cx.notify();
     }

@@ -7,6 +7,8 @@ use gpui_kit::component::{
     input::{Input, Textarea},
     live_region::LiveRegion,
     message_scroller::MessageScroller,
+    popover::Popover,
+    progress::ProgressCircle,
     select::Select,
     switch::Switch,
     text::TextView,
@@ -15,8 +17,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use numo_core::{
-    Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, Line, Look, PROVIDERS, SKILLS,
-    Status, claude_code::Account, now,
+    Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, Limit, Line, Look, PROVIDERS,
+    SKILLS, Status, claude_code::Account, now,
 };
 
 use crate::{
@@ -254,16 +256,26 @@ impl Chat {
             .flex_none()
             .bg(cx.theme().sidebar)
             .child(
-                h_flex().h(HEADER).flex_none().px_3().justify_end().child(
-                    Button::new("new-bot")
-                        .ghost()
-                        .icon(IconName::Plus)
-                        .rounded(PILL)
-                        .tooltip("New bot")
-                        .on_click(
-                            cx.listener(|chat, _, window, cx| chat.new_bot(&NewBot, window, cx)),
-                        ),
-                ),
+                h_flex()
+                    .h(HEADER)
+                    .flex_none()
+                    .px_3()
+                    .justify_end()
+                    .gap_1()
+                    // On the right, since the window's own buttons take the left.
+                    .when(!self.usage.is_empty(), |header| header.child(self.usage_meter(cx)))
+                    .child(
+                        Button::new("new-bot")
+                            .ghost()
+                            .icon(IconName::Plus)
+                            .rounded(PILL)
+                            .tooltip("New bot")
+                            .on_click(
+                                cx.listener(|chat, _, window, cx| {
+                                    chat.new_bot(&NewBot, window, cx)
+                                }),
+                            ),
+                    ),
             )
             .child(
                 v_flex()
@@ -289,6 +301,35 @@ impl Chat {
                         )
                     }),
             )
+    }
+
+    // The most-used limit as a ring, which opens all of them.
+    fn usage_meter(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let most = self.usage.iter().flat_map(|(_, limits)| limits).map(used);
+        let most = most.fold(0., f32::max);
+        let color = usage_color(most, cx);
+        let shown = self.usage.clone();
+        Popover::new("usage")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("usage-meter")
+                    .ghost()
+                    .small()
+                    .rounded(PILL)
+                    .accessibility_label("Usage")
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(
+                                ProgressCircle::new("most")
+                                    .xsmall()
+                                    .color(color)
+                                    .value(most * 100.),
+                            )
+                            .child(div().text_xs().child(format!("{:.0}%", most * 100.))),
+                    ),
+            )
+            .content(move |_, _, cx| div().w(px(248.)).p_1().child(usage(shown.clone(), cx)))
     }
 
     fn bot_row(&self, bot: &Bot, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -416,14 +457,14 @@ impl Chat {
             .rounded(px(24.))
             .border_1()
             .border_color(cx.theme().border)
-            .child(folder)
+            .child(level(folder))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .child(Textarea::new(&self.composer).appearance(false).aria_label(label)),
             )
-            .child(button)
+            .child(level(button))
     }
 
     fn settings_panel(
@@ -798,6 +839,74 @@ impl Chat {
             .child(look_column)
             .child(details)
     }
+}
+
+// Each provider's limits as thin bars, with how much is used and when each starts over.
+fn usage(usage: Vec<(String, Vec<Limit>)>, cx: &App) -> impl IntoElement + use<> {
+    let muted = cx.theme().muted_foreground;
+    let track = cx.theme().muted;
+    let claude = usage.iter().any(|(provider, _)| provider != CHATGPT);
+    let providers = usage.into_iter().map(|(provider, limits)| {
+        let name = PROVIDERS.iter().find(|(id, _)| *id == provider).map_or("Claude", |p| p.1);
+        let bars = limits.into_iter().map(|limit| {
+            let used = used(&limit);
+            let left = limit.resets.map(|at| format!(" · resets {}", until(at - now())));
+            let shown = format!("{:.0}%{}", used * 100., left.unwrap_or_default());
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .text_xs()
+                        .child(limit.window)
+                        .child(div().text_color(muted).child(shown)),
+                )
+                .child(
+                    div().h(px(4.)).w_full().rounded_full().bg(track).child(
+                        div()
+                            .h_full()
+                            .w(relative(used.clamp(0., 1.)))
+                            .rounded_full()
+                            .bg(usage_color(used, cx)),
+                    ),
+                )
+        });
+        v_flex().gap_2().child(div().text_sm().font_medium().child(name)).children(bars)
+    });
+    v_flex().gap_4().children(providers).when(claude, |card| {
+        card.child(
+            div().text_xs().text_color(muted).child("Claude's numbers update with each reply."),
+        )
+    })
+}
+
+// A limit whose window has started over since it was last heard is back to nothing.
+fn used(limit: &Limit) -> f32 {
+    if limit.resets.is_some_and(|at| at <= now()) { 0. } else { limit.used }
+}
+
+// Calm until a limit is nearly gone.
+fn usage_color(used: f32, cx: &App) -> Hsla {
+    match used {
+        0.95.. => cx.theme().danger,
+        0.8.. => cx.theme().warning,
+        _ => cx.theme().foreground,
+    }
+}
+
+// Rounded to the nearest unit, so two hours less a few seconds still reads "in 2 h".
+fn until(seconds: i64) -> String {
+    match (seconds + 30) / 60 {
+        ..1 => "now".into(),
+        minutes @ ..60 => format!("in {minutes} min"),
+        minutes @ ..2880 => format!("in {} h", (minutes + 30) / 60),
+        minutes => format!("in {} days", (minutes + 720) / 1440),
+    }
+}
+
+// As tall as one line of the message box, so a button sits level with the text beside it.
+fn level(button: Button) -> impl IntoElement {
+    div().h(px(35.)).flex().items_center().child(button)
 }
 
 fn field(label: &'static str, input: impl IntoElement) -> impl IntoElement {

@@ -9,7 +9,10 @@ use std::{
 use rusqlite::{Connection, ErrorCode, Result, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::changes::{Batch, Change};
+use crate::{
+    changes::{Batch, Change},
+    claude_code::Limit,
+};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Plan {
@@ -96,7 +99,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 7] = [
+const HISTORY: [&str; 8] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -137,6 +140,7 @@ const HISTORY: [&str; 7] = [
     "ALTER TABLE bots ADD COLUMN model TEXT NOT NULL DEFAULT '';
      ALTER TABLE bots ADD COLUMN effort TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE bots ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude';",
+    "CREATE TABLE usage (provider TEXT PRIMARY KEY, limits TEXT NOT NULL);",
 ];
 // What an unencrypted database starts with.
 const PLAIN: &[u8] = b"SQLite format 3\0";
@@ -264,6 +268,25 @@ impl Record {
     }
 
     // The main bot, which can bring in the others. It's Numo until the user picks another.
+    pub fn save_usage(&self, provider: &str, limits: &[Limit]) -> Result<()> {
+        let database = self.database.lock().unwrap();
+        database.execute(
+            "INSERT OR REPLACE INTO usage (provider, limits) VALUES (?1, ?2)",
+            params![provider, json(&limits)],
+        )?;
+        Ok(())
+    }
+
+    // Each provider's limits as last heard, Claude first.
+    pub fn usage(&self) -> Result<Vec<(String, Vec<Limit>)>> {
+        let database = self.database.lock().unwrap();
+        let mut query =
+            database.prepare("SELECT provider, limits FROM usage ORDER BY provider = 'chatgpt'")?;
+        let rows =
+            query.query_map([], |row| Ok((row.get(0)?, from_json(&row.get::<_, String>(1)?)?)))?;
+        rows.collect()
+    }
+
     pub fn lead(&self) -> Result<i64> {
         let database = self.database.lock().unwrap();
         database.query_row("SELECT id FROM bots WHERE leads", [], |row| row.get(0))
