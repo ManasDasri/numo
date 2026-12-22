@@ -34,6 +34,7 @@ const LEAD_DOLLARS: u32 = 5;
 const HELPER_DOLLARS: u32 = 1;
 // Helpers mostly read, so they use a lighter model and spend less of the user's plan.
 const HELPER_MODEL: &str = "sonnet";
+pub const ON_SCREEN: &str = "There's something on your screen to answer first.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
@@ -261,11 +262,24 @@ impl Job {
     }
 
     pub fn send(&self, text: &str) -> io::Result<()> {
+        self.send_as(text, false)
+    }
+
+    // Something the user said aloud on a call. It never answers a card: a misheard "yes" mustn't
+    // approve anything.
+    pub fn say(&self, text: &str) -> io::Result<()> {
+        self.send_as(text, true)
+    }
+
+    fn send_as(&self, text: &str, spoken: bool) -> io::Result<()> {
         let job = &self.0;
         let mut state = job.state();
         // Typing while a card is open answers the card.
         if let Some(index) = state.waiting.keys().next().copied() {
             drop(state);
+            if spoken {
+                return Err(io::Error::other(ON_SCREEN));
+            }
             self.answer(index, Answer::typed(text));
             return Ok(());
         }
@@ -286,6 +300,9 @@ impl Job {
         }
         for summary in std::mem::take(&mut state.undone) {
             reminder += &format!("(The user undid this: {summary})\n\n");
+        }
+        if spoken {
+            reminder += prompts::SPOKEN;
         }
         job.add(&mut state, Line::Ask(text.into()));
         state.bot.latest = preview(text);

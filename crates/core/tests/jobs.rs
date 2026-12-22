@@ -188,6 +188,23 @@ fn helpers_must_quote_what_is_really_there() {
 }
 
 #[test]
+fn a_call_gets_short_spoken_answers_and_never_answers_a_card() {
+    let bench = Bench::new("call");
+    let (job, updates) = bench.open();
+    job.say("what came in?").unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).contains("said this aloud on a call"));
+
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    let refused = job.say("yes").unwrap_err();
+    assert_eq!(refused.to_string(), numo_core::ON_SCREEN);
+    assert!(!bench.file("totals.csv").exists(), "a spoken yes approves nothing");
+    job.answer(job.lines().len() - 1, Answer::No);
+    finish(&updates);
+}
+
+#[test]
 fn stopping_closes_open_cards() {
     let bench = Bench::new("stop");
     let (job, updates) = bench.open();

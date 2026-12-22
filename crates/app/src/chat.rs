@@ -23,6 +23,7 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey, UsePlan,
+    call::Call,
     face::{COLORS, SHAPES},
 };
 
@@ -100,6 +101,7 @@ pub struct Chat {
     // The models the user's ChatGPT plan offers, as ids and names.
     chatgpt_models: Vec<(SharedString, SharedString)>,
     chatgpt_signing_in: Option<Task<()>>,
+    pub call: Option<Call>,
     _subscriptions: [Subscription; 9],
 }
 
@@ -219,6 +221,7 @@ impl Chat {
             usage: Vec::new(),
             chatgpt_models: Vec::new(),
             chatgpt_signing_in: None,
+            call: None,
             _subscriptions: subscriptions,
         };
         chat.fit(window, cx);
@@ -747,6 +750,7 @@ impl Chat {
         if let Update::Usage(provider, limits) = update {
             return self.set_usage(provider, limits, cx);
         }
+        self.call_heard(id, &update, cx);
         let Some(open) = self.open.get_mut(&id) else { return };
         let showing = self.current == Some(id);
         match update {
@@ -852,6 +856,9 @@ impl Chat {
             _ = chat.update_in(cx, |chat, window, cx| {
                 // Closing it first stops any work still going on.
                 chat.open.remove(&id);
+                if chat.call.as_ref().is_some_and(|call| call.bot == id) {
+                    chat.end_call(cx);
+                }
                 let forgotten = chat.record.as_ref().map(|record| record.forget(id));
                 if let Some(Err(error)) = forgotten {
                     chat.problem = Some(format!("Couldn't remove this bot: {error}").into());
