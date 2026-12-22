@@ -51,6 +51,8 @@ impl Chat {
             id,
             name: name.into(),
             role: String::new(),
+            soul: String::new(),
+            skills: Vec::new(),
             look,
             folder: Some("/Invoices".into()),
             latest: latest.into(),
