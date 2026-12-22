@@ -8,7 +8,7 @@ use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
 use numo_core::{Line, Update};
 
-use crate::chat::Chat;
+use crate::chat::{Chat, Stage};
 
 // How long the user can pause before what they said is sent.
 const PAUSE: Duration = Duration::from_millis(1300);
@@ -94,17 +94,27 @@ impl Chat {
     }
 
     fn listen(&mut self, cx: &mut Context<Self>) {
-        if let Some(call) = &self.call {
-            call.hearing.update(cx, |hearing, cx| hearing.start(cx));
+        match &self.call {
+            Some(call) if self.on_screen(call.bot) => {
+                call.hearing.update(cx, |hearing, cx| hearing.start(cx));
+            }
+            Some(_) => self.end_call(cx),
+            None => {}
         }
     }
 
+    // Never listen for a bot that isn't on screen.
+    fn on_screen(&self, bot: i64) -> bool {
+        let new_bot = self.editing.as_ref().is_some_and(|editing| editing.id.is_none());
+        self.stage == Stage::Ready && self.current == Some(bot) && !new_bot
+    }
+
     fn heard(&mut self, event: &SpeechEvent, cx: &mut Context<Self>) {
-        let Some(call) = &mut self.call else { return };
-        // Never listen for a bot that isn't on screen.
-        if self.current != Some(call.bot) || self.editing.as_ref().is_some_and(|e| e.id.is_none()) {
+        let Some(bot) = self.call.as_ref().map(|call| call.bot) else { return };
+        if !self.on_screen(bot) {
             return self.end_call(cx);
         }
+        let Some(call) = &mut self.call else { return };
         match event {
             SpeechEvent::Partial(_) => {
                 let hearing = call.hearing.clone();

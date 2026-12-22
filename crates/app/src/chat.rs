@@ -300,6 +300,9 @@ impl Chat {
                     Account::SignedOut => Stage::SignedOut,
                     Account::SignedIn => Stage::Ready,
                 };
+                if chat.stage != Stage::Ready {
+                    chat.end_call(cx);
+                }
                 if chat.stage == Stage::Ready && chat.current.is_none() {
                     chat.open_bot(chat.lead, window, cx);
                 }
@@ -312,6 +315,7 @@ impl Chat {
     pub fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::SigningIn;
         self.problem = None;
+        self.end_call(cx);
         cx.notify();
         // Replacing or dropping this task also ends the sign-in it was waiting for.
         self.signing_in = Some(cx.spawn_in(window, async move |chat, cx| {
@@ -476,6 +480,7 @@ impl Chat {
     pub fn enter_key(&mut self, _: &UseKey, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::EnterKey;
         self.problem = None;
+        self.end_call(cx);
         self.key.update(cx, |key, cx| key.focus(window, cx));
         cx.notify();
     }

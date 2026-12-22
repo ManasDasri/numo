@@ -90,7 +90,8 @@ struct State {
     // Goes up whenever a session starts or stops, so old ones can be told apart.
     run: usize,
     working: bool,
-    // The work in hand was asked for out loud, so every change waits for a click.
+    // Something was asked out loud while this bot was open, so every change waits for a click from
+    // then on. Kept until the app closes, so a spoken request still in a recap is covered too.
     spoken: bool,
     // Streamed text is saved when it pauses, not on every word.
     unsaved: bool,
@@ -290,7 +291,7 @@ impl Job {
         if fresh {
             job.connect(&mut state)?;
         }
-        state.spoken = spoken || state.working && state.spoken;
+        state.spoken |= spoken;
         if !state.working {
             (state.calls, state.helpers) = (0, 0);
             (state.started, state.waited) = (Instant::now(), Duration::ZERO);
