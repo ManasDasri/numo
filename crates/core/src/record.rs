@@ -59,6 +59,8 @@ pub struct Helper {
     // Only live assignments point to a sidebar row.
     #[serde(skip)]
     pub bot_id: Option<i64>,
+    #[serde(skip)]
+    pub task: String,
     #[serde(default)]
     pub look: Option<Look>,
     pub state: HelperState,
