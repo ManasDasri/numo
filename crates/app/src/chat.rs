@@ -23,7 +23,7 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey, UsePlan,
-    call::Call,
+    call::{Call, VOICE_KEY},
     face::{COLORS, SHAPES},
 };
 
@@ -102,6 +102,10 @@ pub struct Chat {
     chatgpt_models: Vec<(SharedString, SharedString)>,
     chatgpt_signing_in: Option<Task<()>>,
     pub call: Option<Call>,
+    // The user's ElevenLabs key, which gives calls a natural voice.
+    pub voice_key: Option<String>,
+    pub voice_input: Entity<InputState>,
+    pub voice_problem: Option<SharedString>,
     _subscriptions: [Subscription; 9],
 }
 
@@ -132,6 +136,8 @@ impl Chat {
         });
         let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("sk-ant-…"));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let voice_input =
+            cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("ElevenLabs key"));
         let role = cx.new(|cx| {
             let role = TextareaState::new(window, cx).auto_grow(2, 4);
             role.placeholder("Such as: sort receipts by month")
@@ -222,6 +228,9 @@ impl Chat {
             chatgpt_models: Vec::new(),
             chatgpt_signing_in: None,
             call: None,
+            voice_key: None,
+            voice_input,
+            voice_problem: None,
             _subscriptions: subscriptions,
         };
         chat.fit(window, cx);
@@ -230,6 +239,12 @@ impl Chat {
             return chat;
         }
         let (record, saved) = (open_record(cx), cx.read_credentials(KEY));
+        let voice = cx.read_credentials(VOICE_KEY);
+        cx.spawn(async move |chat, cx| {
+            let key = voice.await.ok().flatten().and_then(|(_, key)| String::from_utf8(key).ok());
+            _ = chat.update(cx, |chat, _| chat.voice_key = key);
+        })
+        .detach();
         cx.spawn_in(window, async move |chat, cx| {
             let record = record.await;
             _ = chat.update_in(cx, |chat, window, cx| chat.show(record, start, window, cx));
@@ -892,7 +907,7 @@ impl Chat {
 }
 
 // Kept apart from the user's files, so Claude Code never loads instructions from them.
-fn home() -> io::Result<PathBuf> {
+pub fn home() -> io::Result<PathBuf> {
     let usual = || Some(env::home_dir()?.join("Library/Application Support/Numo"));
     let folder = env::var_os("NUMO_HOME").map(PathBuf::from).or_else(usual);
     let folder = folder.ok_or_else(|| io::Error::other("Can't find your home folder."))?;
