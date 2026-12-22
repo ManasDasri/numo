@@ -46,6 +46,10 @@ type Drawing = (SharedString, Vec<u8>);
 
 const HOP: Duration = Duration::from_millis(600);
 
+// The order in which a 4 by 4 patch of dots fills in, for dithering.
+pub const BAYER: [[f32; 4]; 4] =
+    [[0., 8., 2., 10.], [12., 4., 14., 6.], [3., 11., 1., 9.], [15., 7., 13., 5.]];
+
 // Each shape's body and eyes, as drawings GPUI can keep and tint. Free-form paths cost far more memory.
 static LAYERS: LazyLock<Vec<[Drawing; 2]>> = LazyLock::new(|| {
     let drawing = |name: String, inside: String| {
