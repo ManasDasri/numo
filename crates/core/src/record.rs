@@ -81,6 +81,7 @@ pub struct Bot {
     pub role: String,
     // How it talks and what it cares about, like OpenClaw's SOUL.md.
     pub soul: String,
+    pub skills: Vec<String>,
     pub look: Look,
     // Without one, the bot has only a private folder for files it makes.
     pub folder: Option<PathBuf>,
@@ -127,6 +128,7 @@ const HISTORY: [&str; 5] = [
     "ALTER TABLE bots ADD COLUMN leads INTEGER NOT NULL DEFAULT 0;
      UPDATE bots SET leads = (id = 0);",
     "ALTER TABLE bots ADD COLUMN soul TEXT NOT NULL DEFAULT '';
+     ALTER TABLE bots ADD COLUMN skills TEXT NOT NULL DEFAULT '[]';
      UPDATE bots SET soul = 'Calm and direct. Says what it found before what it did. Likes small changes and clear names, and says so when it isn''t sure.' WHERE id = 0;",
 ];
 // What an unencrypted database starts with.
@@ -166,12 +168,19 @@ impl Record {
         Ok(Self { database: Mutex::new(database) })
     }
 
-    pub fn create(&self, name: &str, role: &str, soul: &str, look: Look) -> Result<Bot> {
+    pub fn create(
+        &self,
+        name: &str,
+        role: &str,
+        soul: &str,
+        skills: &[String],
+        look: Look,
+    ) -> Result<Bot> {
         let database = self.database.lock().unwrap();
         database.execute(
-            "INSERT INTO bots (name, role, soul, shape, color, folder, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, '', ?6)",
-            params![name, role, soul, look.shape, look.color, now()],
+            "INSERT INTO bots (name, role, soul, skills, shape, color, folder, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7)",
+            params![name, role, soul, json(&skills), look.shape, look.color, now()],
         )?;
         let id = database.last_insert_rowid();
         drop(database);
@@ -182,7 +191,7 @@ impl Record {
     pub fn bots(&self) -> Result<Vec<Bot>> {
         let database = self.database.lock().unwrap();
         let mut query = database.prepare(
-            "SELECT id, name, role, soul, shape, color, folder, latest, plan, ask_first, updated
+            "SELECT id, name, role, soul, shape, color, folder, latest, plan, ask_first, updated, skills
              FROM bots ORDER BY leads DESC, updated DESC, id DESC",
         )?;
         let bots = query.query_map([], |row| {
@@ -197,6 +206,7 @@ impl Record {
                 plan: from_json(&row.get::<_, String>(8)?)?,
                 ask_first: row.get(9)?,
                 updated: row.get(10)?,
+                skills: from_json(&row.get::<_, String>(11)?)?,
             })
         })?;
         bots.collect()
@@ -212,7 +222,7 @@ impl Record {
         let folder = bot.folder.as_ref().map(|folder| folder.to_string_lossy()).unwrap_or_default();
         self.database.lock().unwrap().execute(
             "UPDATE bots SET name = ?2, role = ?3, soul = ?4, shape = ?5, color = ?6, folder = ?7,
-                 latest = ?8, plan = ?9, ask_first = ?10, updated = ?11
+                 latest = ?8, plan = ?9, ask_first = ?10, updated = ?11, skills = ?12
              WHERE id = ?1",
             params![
                 bot.id,
@@ -226,6 +236,7 @@ impl Record {
                 json(&bot.plan),
                 bot.ask_first,
                 bot.updated,
+                json(&bot.skills),
             ],
         )?;
         Ok(())
@@ -360,11 +371,13 @@ mod tests {
         let (id, saved) = {
             let record = Record::open(&path, KEY).unwrap();
             let look = Look { shape: 3, color: 4 };
-            let mut bot =
-                record.create("Receipts", "Sorts receipts", "Fussy about totals", look).unwrap();
+            let mut bot = record
+                .create("Receipts", "Sorts receipts", "Fussy about totals", &[], look)
+                .unwrap();
             assert!(bot.ask_first && bot.folder.is_none() && bot.look == look);
             assert_eq!(bot.soul, "Fussy about totals");
             bot.folder = Some("/Receipts".into());
+            bot.skills = vec!["ponytail".into()];
             bot.plan.steps.push(Step { title: "Read them".into(), status: Status::Doing });
             bot.plan.facts.push("Totals are in USD".into());
             record.save(&mut bot).unwrap();

@@ -31,7 +31,7 @@ Numo runs the Claude Code already on your computer. If you aren't signed in, it 
 - Bots search your code and skip hidden files, `node_modules` and whatever `.gitignore` names.
 - They make small edits instead of rewriting files, and show you the diff before they save it.
 - Code fixer, Reviewer and Docs writer are ready to pick when you make a bot.
-- In a folder with a `.git`, bots follow the [Ponytail](https://github.com/DietrichGebert/ponytail) skill: reuse what's there, write the least code that works.
+- Developer bots can be given [Ponytail](https://github.com/DietrichGebert/ponytail) skills: write the least code that works, and review or audit a repo for what can be deleted. Code fixer and Reviewer come with them on; you can switch them off.
 - They never run your code, so they tell you how to test a change.
 
 ## Private by default
@@ -74,4 +74,4 @@ cargo run -p numo-core --example run -- <folder> "<request>"
 
 Numo is an independent project, not affiliated with or endorsed by Anthropic.
 
-Licensed under [Apache-2.0](LICENSE). The bundled Ponytail skill is MIT, © DietrichGebert ([licence](crates/core/skills/ponytail/LICENSE)).
+Licensed under [Apache-2.0](LICENSE). The bundled Ponytail skill is MIT, © DietrichGebert ([licence](crates/core/skills/PONYTAIL-LICENSE)).

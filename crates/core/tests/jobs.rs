@@ -34,7 +34,7 @@ impl Bench {
     }
 
     fn add_bot(&self, folder: &str) -> i64 {
-        let mut bot = self.record.create(folder, "Sorts files", "", Look::default()).unwrap();
+        let mut bot = self.record.create(folder, "Sorts files", "", &[], Look::default()).unwrap();
         bot.folder = Some(self.base.join(folder));
         self.record.save(&mut bot).unwrap();
         bot.id
@@ -322,10 +322,16 @@ fn only_the_main_bot_can_bring_in_another() {
     let task = json!({ "name": "x", "bot": "receipts", "brief": report.to_string() });
     let calls = json!([["delegate", { "tasks": [task] }]]);
 
+    let mut receipts = bench.record.bot(bench.id).unwrap();
+    (receipts.soul, receipts.skills) = ("Careful".into(), vec!["ponytail-audit".into()]);
+    bench.record.save(&mut receipts).unwrap();
     bench.id = 0;
     let (numo, updates) = bench.open();
     let reply = run(&numo, &updates, calls.clone());
-    assert!(reply.contains("## Receipts\nACME is 120"), "{reply}");
+    assert!(
+        reply.contains("## Receipts\nACME is 120"),
+        "a bot brings its soul and skills: {reply}"
+    );
     numo.set_ask_first(false);
     numo.send(&tidy().to_string()).unwrap();
     open_card(&updates);
@@ -361,7 +367,7 @@ fn only_the_main_bot_can_bring_in_another() {
 #[test]
 fn a_bot_can_start_without_a_folder_and_move_to_one() {
     let mut bench = Bench::new("move");
-    bench.id = bench.record.create("New", "", "", Look::default()).unwrap().id;
+    bench.id = bench.record.create("New", "", "", &[], Look::default()).unwrap().id;
     let (job, updates) = bench.open();
     let read = json!([["read_file", { "path": "acme.txt" }]]);
     assert!(run(&job, &updates, read.clone()).contains("ERROR"));
@@ -378,17 +384,22 @@ fn a_bot_can_start_without_a_folder_and_move_to_one() {
 }
 
 #[test]
-fn a_bot_gets_its_soul_and_ponytail_only_in_code() {
+fn a_bot_gets_its_soul_and_only_the_skills_it_was_given() {
     let bench = Bench::new("soul");
     let (job, updates) = bench.open();
-    job.edit("Receipts", "Sorts files", "Fussy about totals", Look::default());
+    job.edit("Receipts", "Sorts files", "Fussy about totals", &[], Look::default());
     job.send("hi").unwrap();
     finish(&updates);
     let reply = last_reply(&job);
     assert!(reply.contains("Your soul:\nFussy about totals"), "{reply}");
-    assert!(!reply.contains("# Ponytail"), "not in a folder of receipts");
-    fs::create_dir(bench.file(".git")).unwrap();
-    job.edit("Receipts", "Fixes code", "Fussy about totals", Look::default());
+    assert!(!reply.contains("# Ponytail"), "{reply}");
+    job.edit(
+        "Receipts",
+        "Sorts files",
+        "Fussy about totals",
+        &["ponytail".into()],
+        Look::default(),
+    );
     job.send("hi").unwrap();
     finish(&updates);
     assert!(last_reply(&job).contains("# Ponytail"));

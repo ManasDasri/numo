@@ -55,9 +55,11 @@ pub struct OpenBot {
 }
 
 // The form for a new bot, or for one the user is changing.
+#[derive(Clone)]
 pub struct Editing {
     pub id: Option<i64>,
     pub look: Look,
+    pub skills: Vec<String>,
 }
 
 pub struct Chat {
@@ -335,25 +337,33 @@ impl Chat {
         }
         let made = self.bots.len() as u8;
         let look = Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % (COLORS - 1) };
-        self.edit(None, ["", "", ""], look, window, cx);
+        self.edit(None, ["", "", ""], Vec::new(), look, window, cx);
     }
 
     pub fn change_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.current().map(|open| open.bot.clone()) else { return };
-        self.edit(Some(bot.id), [&bot.name, &bot.role, &bot.soul], bot.look, window, cx);
+        self.edit(
+            Some(bot.id),
+            [&bot.name, &bot.role, &bot.soul],
+            bot.skills,
+            bot.look,
+            window,
+            cx,
+        );
     }
 
     pub fn edit(
         &mut self,
         id: Option<i64>,
         [name, role, soul]: [&str; 3],
+        skills: Vec<String>,
         look: Look,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.started = true;
         self.problem = None;
-        self.editing = Some(Editing { id, look });
+        self.editing = Some(Editing { id, look, skills });
         self.name.update(cx, |input, cx| {
             input.set_value(name.to_owned(), window, cx);
             input.focus(window, cx);
@@ -370,8 +380,18 @@ impl Chat {
         cx.notify();
     }
 
+    pub fn toggle_skill(&mut self, skill: &str, cx: &mut Context<Self>) {
+        if let Some(editing) = &mut self.editing {
+            match editing.skills.iter().position(|s| s == skill) {
+                Some(at) => _ = editing.skills.remove(at),
+                None => editing.skills.push(skill.into()),
+            }
+        }
+        cx.notify();
+    }
+
     pub fn save_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Editing { id, look }) = self.editing else { return };
+        let Some(Editing { id, look, skills }) = self.editing.clone() else { return };
         let name = self.name.read(cx).value().trim().to_owned();
         let role = self.role.read(cx).value().trim().to_owned();
         let soul = self.soul.read(cx).value().trim().to_owned();
@@ -387,13 +407,13 @@ impl Chat {
         match id {
             Some(id) => {
                 if let Some(job) = self.open.get(&id).and_then(|open| open.job.as_ref()) {
-                    job.edit(&name, &role, &soul, look);
+                    job.edit(&name, &role, &soul, &skills, look);
                 }
                 self.close_form(window, cx);
             }
             None => {
                 let Some(record) = &self.record else { return };
-                match record.create(&name, &role, &soul, look) {
+                match record.create(&name, &role, &soul, &skills, look) {
                     Ok(bot) => {
                         let id = bot.id;
                         self.bots.insert(1.min(self.bots.len()), bot);
