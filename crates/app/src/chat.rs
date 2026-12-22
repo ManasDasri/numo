@@ -115,12 +115,12 @@ impl Chat {
         let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("sk-ant-…"));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let role = cx.new(|cx| {
-            let role = TextareaState::new(window, cx).auto_grow(3, 6);
-            role.placeholder("What does it do?")
+            let role = TextareaState::new(window, cx).auto_grow(2, 4);
+            role.placeholder("Such as: sort receipts by month and keep a table of totals.")
         });
         let soul = cx.new(|cx| {
-            let soul = TextareaState::new(window, cx).auto_grow(3, 8);
-            soul.placeholder("Its soul: how it talks, what it cares about, what it won't do. A SOUL.md works too.")
+            let soul = TextareaState::new(window, cx).auto_grow(2, 4);
+            soul.placeholder("How it talks and what it cares about. A SOUL.md works too.")
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);

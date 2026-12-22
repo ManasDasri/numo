@@ -99,7 +99,9 @@ impl Render for Chat {
             self.welcome(cx).into_any_element()
         } else {
             let main = match (&self.editing, self.current()) {
-                (Some(editing), _) => self.form(editing, cx).into_any_element(),
+                (Some(editing), _) => {
+                    self.form(editing, window.viewport_size(), cx).into_any_element()
+                }
                 (None, Some(open)) => self.conversation(open, cx).into_any_element(),
                 (None, None) => {
                     centered(v_flex().pt(HEADER).children(problem(self.problem.clone(), cx)))
@@ -110,7 +112,10 @@ impl Render for Chat {
             h_flex()
                 .size_full()
                 .items_stretch()
-                .child(self.sidebar(cx))
+                // A narrow window gives the whole width to the form.
+                .when(self.editing.is_none() || width >= px(960.), |row| {
+                    row.child(self.sidebar(cx))
+                })
                 .child(div().flex_1().min_w_0().child(main))
                 .children(details.map(|open| {
                     let over = width < px(980.);
@@ -402,7 +407,13 @@ impl Chat {
             .child(button)
     }
 
-    fn form(&self, editing: &Editing, cx: &mut Context<Self>) -> impl IntoElement {
+    fn form(
+        &self,
+        editing: &Editing,
+        room: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let short = room.height < px(660.);
         let (id, look, chosen) = (editing.id, editing.look, editing.skills.clone());
         let ring = cx.theme().ring;
         let option = |id: (&'static str, usize), name: &'static str, chosen: bool| {
@@ -439,25 +450,33 @@ impl Chat {
             let on = chosen.iter().any(|s| s == skill);
             Button::new(skill)
                 .map(|button| if on { button.primary() } else { button.outline() })
+                .small()
                 .rounded(PILL)
                 .label(if on { format!("✓ {name}") } else { name.into() })
                 .on_click(cx.listener(move |chat, _, _, cx| chat.toggle_skill(skill, cx)))
         });
+        let hover = cx.theme().muted;
         let starters = STARTERS.map(|(name, role, soul, skills, look)| {
-            Button::new(name)
-                .outline()
-                .rounded(PILL)
-                .accessibility_label(name)
-                .child(h_flex().gap_2().child(face(look, px(22.))).child(name))
+            v_flex()
+                .id(name)
+                .role(Role::Button)
+                .aria_label(name)
+                .tab_index(0)
+                .w(px(68.))
+                .py_1p5()
+                .gap_1()
+                .items_center()
+                .rounded(px(14.))
+                .border_2()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .hover(move |tile| tile.bg(hover))
+                .focus_visible(|tile| tile.border_color(ring))
+                .child(face(look, px(32.)))
+                .child(div().text_xs().child(name))
                 .on_click(cx.listener(move |chat, _, window, cx| {
-                    chat.edit(
-                        None,
-                        [name, role, soul],
-                        skills.iter().map(|s| s.to_string()).collect(),
-                        look,
-                        window,
-                        cx,
-                    )
+                    let skills = skills.iter().map(|s| s.to_string()).collect();
+                    chat.edit(None, [name, role, soul], skills, look, window, cx)
                 }))
         });
         let unnamed = self.name.read(cx).value().trim().is_empty();
@@ -465,64 +484,70 @@ impl Chat {
             Some(_) => ("Change this bot", "Save"),
             None => ("New bot", "Create"),
         };
-        let muted = cx.theme().muted_foreground;
-        let content = v_flex()
-            .w(px(480.))
-            .max_w_full()
-            .py_6()
+        // Numo's nine shapes sit three by three, everyone else's eight four by two.
+        let grid = px(if shapes.len() == 9 { 160. } else { 212. });
+        let look_column = v_flex()
+            .w(px(232.))
+            .flex_none()
             .gap_4()
             .items_center()
-            .child(face(look, px(124.)).follow_mouse())
-            .child(h_flex().flex_wrap().justify_center().gap(px(2.)).children(shapes))
-            .child(h_flex().gap(px(2.)).children(colors))
-            .child(div().pt_2().text_lg().font_semibold().child(title))
-            .child(div().w_full().child(Input::new(&self.name).aria_label("Name")))
-            .child(div().w_full().child(Textarea::new(&self.role).aria_label("What it does")))
-            .child(div().w_full().child(Textarea::new(&self.soul).aria_label("Soul")))
-            .child(div().text_sm().text_color(muted).child("Skills for developer bots"))
-            .child(h_flex().flex_wrap().justify_center().gap_2().children(skills))
-            .when(id.is_none(), |form| {
-                form.child(div().text_sm().text_color(muted).child("Or start from one of these"))
-                    .child(h_flex().flex_wrap().justify_center().gap_2().children(starters))
-            })
-            .children(problem(self.problem.clone(), cx))
+            .child(face(look, px(if short { 88. } else { 132. })).follow_mouse())
+            .child(h_flex().w(grid).flex_wrap().justify_center().gap(px(2.)).children(shapes))
+            .child(h_flex().w(px(200.)).flex_wrap().justify_center().gap(px(2.)).children(colors));
+        let buttons = h_flex()
+            .w_full()
+            .pt_1()
+            .gap_2()
             .child(
-                h_flex()
-                    .w_full()
-                    .pt_2()
-                    .gap_2()
-                    .child(
-                        Button::new("cancel-bot")
-                            .large()
-                            .flex_1()
-                            .rounded(PILL)
-                            .label("Cancel")
-                            .on_click(
-                                cx.listener(|chat, _, window, cx| chat.close_form(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("save-bot")
-                            .primary()
-                            .large()
-                            .flex_1()
-                            .rounded(PILL)
-                            .label(done)
-                            .disabled(unnamed)
-                            .on_click(cx.listener(|chat, _, window, cx| chat.save_bot(window, cx))),
-                    ),
+                Button::new("cancel-bot")
+                    .when(!short, |button| button.large())
+                    .flex_1()
+                    .rounded(PILL)
+                    .label("Cancel")
+                    .on_click(cx.listener(|chat, _, window, cx| chat.close_form(window, cx))),
+            )
+            .child(
+                Button::new("save-bot")
+                    .primary()
+                    .when(!short, |button| button.large())
+                    .flex_1()
+                    .rounded(PILL)
+                    .label(done)
+                    .disabled(unnamed)
+                    .on_click(cx.listener(|chat, _, window, cx| chat.save_bot(window, cx))),
             );
-        v_flex()
+        let details = v_flex()
+            .flex_1()
+            .min_w(px(300.))
+            .max_w(px(420.))
+            .map(|column| if short { column.gap_2p5() } else { column.gap_4() })
+            .child(div().text_xl().font_semibold().child(title))
+            .when(id.is_none(), |form| {
+                form.child(field("Start from one of these", h_flex().gap_1().children(starters)))
+            })
+            .child(field("Name", Input::new(&self.name).aria_label("Name")))
+            .child(field("What it does", Textarea::new(&self.role).aria_label("What it does")))
+            .child(field("Soul", Textarea::new(&self.soul).aria_label("Soul")))
+            .child(field("Skills for code", h_flex().flex_wrap().gap_2().children(skills)))
+            .children(problem(self.problem.clone(), cx))
+            .child(buttons);
+        h_flex()
             .id("form")
             .size_full()
             .overflow_y_scroll()
-            .px_5()
+            .px_6()
+            .map(|form| if short { form.py_4() } else { form.py_6() })
+            .justify_center()
             .items_center()
+            .gap_10()
             .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-            .child(div().flex_1())
-            .child(content)
-            .child(div().flex_1())
+            .child(look_column)
+            .child(details)
     }
+}
+
+fn field(label: &'static str, input: impl IntoElement) -> impl IntoElement {
+    v_flex().w_full().gap_1p5().child(div().text_sm().font_medium().child(label)).child(input)
 }
 
 fn header(open: &OpenBot, showing: bool, cx: &mut Context<Chat>) -> impl IntoElement {
