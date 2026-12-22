@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use numo_core::{Answer, Card, HelperState, Job, Line, Look, Places, Record, Update};
+use numo_core::{Answer, Bot, Card, HelperState, Job, Line, Places, Record, Update};
 use serde_json::{Value, json};
 
 struct Bench {
@@ -34,7 +34,10 @@ impl Bench {
     }
 
     fn add_bot(&self, folder: &str) -> i64 {
-        let mut bot = self.record.create(folder, "Sorts files", "", &[], Look::default()).unwrap();
+        let mut bot = self
+            .record
+            .create(&Bot { name: folder.into(), role: "Sorts files".into(), ..Bot::default() })
+            .unwrap();
         bot.folder = Some(self.base.join(folder));
         self.record.save(&mut bot).unwrap();
         bot.id
@@ -367,7 +370,7 @@ fn only_the_main_bot_can_bring_in_another() {
 #[test]
 fn a_bot_can_start_without_a_folder_and_move_to_one() {
     let mut bench = Bench::new("move");
-    bench.id = bench.record.create("New", "", "", &[], Look::default()).unwrap().id;
+    bench.id = bench.record.create(&Bot { name: "New".into(), ..Bot::default() }).unwrap().id;
     let (job, updates) = bench.open();
     let read = json!([["read_file", { "path": "acme.txt" }]]);
     assert!(run(&job, &updates, read.clone()).contains("ERROR"));
@@ -387,20 +390,37 @@ fn a_bot_can_start_without_a_folder_and_move_to_one() {
 fn a_bot_gets_its_soul_and_only_the_skills_it_was_given() {
     let bench = Bench::new("soul");
     let (job, updates) = bench.open();
-    job.edit("Receipts", "Sorts files", "Fussy about totals", &[], Look::default());
+    job.edit(&Bot {
+        name: "Receipts".into(),
+        role: "Sorts files".into(),
+        soul: "Fussy about totals".into(),
+        ..Bot::default()
+    });
     job.send("hi").unwrap();
     finish(&updates);
     let reply = last_reply(&job);
     assert!(reply.contains("Your soul:\nFussy about totals"), "{reply}");
     assert!(!reply.contains("# Ponytail"), "{reply}");
-    job.edit(
-        "Receipts",
-        "Sorts files",
-        "Fussy about totals",
-        &["ponytail".into()],
-        Look::default(),
-    );
+    let mut bot = job.bot();
+    bot.skills = vec!["ponytail".into()];
+    job.edit(&bot);
     job.send("hi").unwrap();
     finish(&updates);
     assert!(last_reply(&job).contains("# Ponytail"));
+}
+
+#[test]
+fn a_new_model_takes_over_from_the_next_message() {
+    let bench = Bench::new("model");
+    let (job, updates) = bench.open();
+    let reply = run(&job, &updates, json!("which model?"));
+    assert!(reply.contains("model None, effort None"), "Claude Code's own choice: {reply}");
+    let mut bot = job.bot();
+    (bot.model, bot.effort) = ("haiku".into(), "low".into());
+    job.edit(&bot);
+    let reply = run(&job, &updates, json!("which model now?"));
+    assert!(reply.contains("model haiku, effort low"), "{reply}");
+    assert!(reply.contains("<about_you>"), "a new session hears who it is again: {reply}");
+    let reply = run(&job, &updates, json!("and now?"));
+    assert!(!reply.contains("<about_you>"), "said once: {reply}");
 }

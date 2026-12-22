@@ -33,6 +33,8 @@ for line in sys.stdin:
     if not calls:
         key = os.environ.get("ANTHROPIC_API_KEY")
         text("heard: " + message)
+        if "which model" in message:
+            text(f" (model {option('--model')}, effort {option('--effort')})")
         if "pay" in message:
             text(f" ({key}, {option('--max-budget-usd')} dollars)" if key else " (plan)")
     say({"type": "result", "is_error": False})

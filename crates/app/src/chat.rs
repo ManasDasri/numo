@@ -11,10 +11,11 @@ use gpui_kit::component::{
     Theme,
     input::{InputEvent, InputState, TextareaState},
     message_scroller::MessageScrollerState,
+    select::{SearchableVec, SelectEvent, SelectState},
 };
 use gpui_kit::*;
 use numo_core::{
-    Answer, Bot, Job, Line, Look, Places, Record, Status, Update,
+    Answer, Bot, EFFORTS, Job, Line, Look, MODELS, Places, Record, Status, Update,
     claude_code::{self, Account, SignIn},
     is_plain, new_key,
 };
@@ -60,7 +61,12 @@ pub struct Editing {
     pub id: Option<i64>,
     pub look: Look,
     pub skills: Vec<String>,
+    pub model: &'static str,
+    pub effort: &'static str,
 }
+
+// A dropdown of names, from one of core's lists.
+pub type Pick = SelectState<SearchableVec<&'static str>>;
 
 pub struct Chat {
     pub stage: Stage,
@@ -80,11 +86,13 @@ pub struct Chat {
     pub name: Entity<InputState>,
     pub role: Entity<TextareaState>,
     pub soul: Entity<TextareaState>,
+    pub model: Entity<Pick>,
+    pub effort: Entity<Pick>,
     pub focus: FocusHandle,
     api_key: Option<String>,
     record: Option<Arc<Record>>,
     signing_in: Option<Task<()>>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 8],
 }
 
 impl OpenBot {
@@ -122,33 +130,53 @@ impl Chat {
             let soul = TextareaState::new(window, cx).auto_grow(2, 4);
             soul.placeholder("How it talks. A SOUL.md works too.")
         });
+        let pick = |list: &[(&'static str, &'static str)], window: &mut Window, cx: &mut App| {
+            let names = list.iter().map(|(_, name)| *name).collect::<Vec<_>>();
+            cx.new(|cx| SelectState::new(SearchableVec::new(names), None, window, cx))
+        };
+        let (model, effort) = (pick(&MODELS, window, cx), pick(&EFFORTS, window, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let subscriptions =
-            [
-                cx.observe(&scroller, |_, _, cx| cx.notify()),
-                cx.observe_window_appearance(window, |_, window, cx| {
-                    Theme::sync_system_appearance(Some(window), cx);
-                }),
-                cx.subscribe_in(&composer, window, |chat, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::PressEnter { shift: false, .. } => chat.send(window, cx),
-                        InputEvent::Change => cx.notify(),
-                        _ => {}
-                    }
-                }),
-                cx.observe(&name, |_, _, cx| cx.notify()),
-                // Back from installing Claude Code, so look for it again.
-                cx.observe_window_activation(window, |chat, window, cx| {
-                    if window.is_window_active() && chat.stage == Stage::NoClaudeCode {
-                        chat.check_account(window, cx);
-                    }
-                }),
-                cx.on_app_quit(|chat, _| {
-                    chat.open.clear();
-                    async {}
-                }),
-            ];
+        let subscriptions = [
+            cx.observe(&scroller, |_, _, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                Theme::sync_system_appearance(Some(window), cx);
+            }),
+            cx.subscribe_in(
+                &composer,
+                window,
+                |chat, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { shift: false, .. } => chat.send(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.observe(&name, |_, _, cx| cx.notify()),
+            cx.subscribe(&model, |chat, _, SelectEvent::Confirm(name), cx| {
+                let id = MODELS.iter().find(|(_, n)| Some(n) == name.as_ref()).map(|(id, _)| *id);
+                if let (Some(editing), Some(id)) = (&mut chat.editing, id) {
+                    editing.model = id;
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&effort, |chat, _, SelectEvent::Confirm(name), cx| {
+                let id = EFFORTS.iter().find(|(_, n)| Some(n) == name.as_ref()).map(|(id, _)| *id);
+                if let (Some(editing), Some(id)) = (&mut chat.editing, id) {
+                    editing.effort = id;
+                }
+                cx.notify();
+            }),
+            // Back from installing Claude Code, so look for it again.
+            cx.observe_window_activation(window, |chat, window, cx| {
+                if window.is_window_active() && chat.stage == Stage::NoClaudeCode {
+                    chat.check_account(window, cx);
+                }
+            }),
+            cx.on_app_quit(|chat, _| {
+                chat.open.clear();
+                async {}
+            }),
+        ];
         let mut chat = Self {
             stage: Stage::Checking,
             started: false,
@@ -165,6 +193,8 @@ impl Chat {
             name,
             role,
             soul,
+            model,
+            effort,
             focus,
             api_key: None,
             record: None,
@@ -337,7 +367,7 @@ impl Chat {
         }
         let made = self.bots.len() as u8;
         let look = Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % (COLORS - 1) };
-        self.edit(None, ["", "", ""], Vec::new(), look, window, cx);
+        self.edit(None, &Bot { look, ..Bot::default() }, window, cx);
     }
 
     // The settings panel beside the chat, which edits the bot on screen.
@@ -365,34 +395,32 @@ impl Chat {
 
     pub fn change_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.current().map(|open| open.bot.clone()) else { return };
-        self.edit(
-            Some(bot.id),
-            [&bot.name, &bot.role, &bot.soul],
-            bot.skills,
-            bot.look,
-            window,
-            cx,
-        );
+        self.edit(Some(bot.id), &bot, window, cx);
     }
 
+    // Fills the form from a bot: one of the user's, a starter, or a blank one.
     pub fn edit(
         &mut self,
         id: Option<i64>,
-        [name, role, soul]: [&str; 3],
-        skills: Vec<String>,
-        look: Look,
+        bot: &Bot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.started = true;
         self.problem = None;
-        self.editing = Some(Editing { id, look, skills });
+        // Something no longer offered falls back to the default.
+        let model = MODELS.iter().find(|(id, _)| *id == bot.model).unwrap_or(&MODELS[0]);
+        let effort = EFFORTS.iter().find(|(id, _)| *id == bot.effort).unwrap_or(&EFFORTS[0]);
+        let (look, skills) = (bot.look, bot.skills.clone());
+        self.editing = Some(Editing { id, look, skills, model: model.0, effort: effort.0 });
         self.name.update(cx, |input, cx| {
-            input.set_value(name.to_owned(), window, cx);
+            input.set_value(bot.name.clone(), window, cx);
             input.focus(window, cx);
         });
-        self.role.update(cx, |input, cx| input.set_value(role.to_owned(), window, cx));
-        self.soul.update(cx, |input, cx| input.set_value(soul.to_owned(), window, cx));
+        self.role.update(cx, |input, cx| input.set_value(bot.role.clone(), window, cx));
+        self.soul.update(cx, |input, cx| input.set_value(bot.soul.clone(), window, cx));
+        self.model.update(cx, |pick, cx| pick.set_selected_value(&model.1, window, cx));
+        self.effort.update(cx, |pick, cx| pick.set_selected_value(&effort.1, window, cx));
         cx.notify();
     }
 
@@ -414,13 +442,18 @@ impl Chat {
     }
 
     pub fn save_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Editing { id, look, skills }) = self.editing.clone() else { return };
+        let Some(Editing { id, look, skills, model, effort }) = self.editing.clone() else {
+            return;
+        };
         let name = self.name.read(cx).value().trim().to_owned();
         let role = self.role.read(cx).value().trim().to_owned();
         let soul = self.soul.read(cx).value().trim().to_owned();
         if name.is_empty() {
             return;
         }
+        let (model, effort) = (model.into(), effort.into());
+        let edited =
+            Bot { name: name.clone(), role, soul, skills, look, model, effort, ..Bot::default() };
         // The main bot calls others by name, so two can't share one.
         let same = |bot: &Bot| Some(bot.id) != id && bot.name.eq_ignore_ascii_case(&name);
         if self.bots.iter().any(same) {
@@ -431,11 +464,12 @@ impl Chat {
             Some(id) => {
                 let Some(open) = self.open.get_mut(&id) else { return };
                 match &open.job {
-                    Some(job) => job.edit(&name, &role, &soul, &skills, look),
+                    Some(job) => job.edit(&edited),
                     None => {
                         let bot = &mut open.bot;
-                        (bot.name, bot.role, bot.soul) = (name, role, soul);
-                        (bot.skills, bot.look) = (skills, look);
+                        (bot.name, bot.role, bot.soul) = (edited.name, edited.role, edited.soul);
+                        (bot.skills, bot.look) = (edited.skills, edited.look);
+                        (bot.model, bot.effort) = (edited.model, edited.effort);
                         if let Some(Err(error)) = self.record.as_ref().map(|r| r.save(bot)) {
                             self.problem = Some(format!("Couldn't save this bot: {error}").into());
                             return cx.notify();
@@ -451,7 +485,7 @@ impl Chat {
             }
             None => {
                 let Some(record) = &self.record else { return };
-                match record.create(&name, &role, &soul, &skills, look) {
+                match record.create(&edited) {
                     Ok(bot) => {
                         let id = bot.id;
                         self.bots.insert(1.min(self.bots.len()), bot);
