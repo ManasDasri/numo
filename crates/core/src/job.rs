@@ -183,9 +183,10 @@ impl Job {
         self.0.state().folder.root().into()
     }
 
-    pub fn edit(&self, name: &str, role: &str, look: Look) {
+    pub fn edit(&self, name: &str, role: &str, soul: &str, look: Look) {
         let mut state = self.0.state();
-        (state.bot.name, state.bot.role, state.bot.look) = (name.into(), role.into(), look);
+        let bot = &mut state.bot;
+        (bot.name, bot.role, bot.soul, bot.look) = (name.into(), role.into(), soul.into(), look);
         self.0.save_bot(&mut state);
     }
 
@@ -375,6 +376,9 @@ impl Inner {
         if !bot.role.is_empty() {
             about += &format!("Your job: {}\n", bot.role);
         }
+        if !bot.soul.is_empty() {
+            about += &format!("Your soul:\n{}\n", bot.soul);
+        }
         about += &match &bot.folder {
             Some(folder) => format!("Folder: {}\n", folder.display()),
             None => "Folder: only a private one for files you make. If you need the user's files, ask them to add a folder with the + button.\n".into(),
@@ -393,7 +397,8 @@ impl Inner {
             return String::new();
         }
         state.told = about.clone();
-        format!("<about_you>\n{about}</about_you>\n\n")
+        let skill = if state.folder.root().join(".git").exists() { prompts::PONYTAIL } else { "" };
+        format!("<about_you>\n{about}</about_you>\n\n{skill}")
     }
 
     fn disconnect(&self, state: &mut State) {
@@ -592,7 +597,10 @@ impl Inner {
             bots.into_iter().find(|bot| bot.id != from && bot.name.eq_ignore_ascii_case(&name));
         let bot = found.ok_or_else(|| format!("The user has no bot called {name}."))?;
         let folder = folder_of(&self.places, &bot).map_err(|e| format!("{}: {e}", bot.name))?;
-        let brief = format!("You are {}. Your usual job: {}\n\n{}", bot.name, bot.role, task.brief);
+        let soul =
+            if bot.soul.is_empty() { String::new() } else { format!("\nYour soul: {}", bot.soul) };
+        let brief =
+            format!("You are {}. Your usual job: {}{soul}\n\n{}", bot.name, bot.role, task.brief);
         let helper = Helper { name: bot.name, look: Some(bot.look), state: HelperState::Waiting };
         Ok(Worker { helper, folder, brief })
     }

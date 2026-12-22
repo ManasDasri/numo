@@ -77,6 +77,7 @@ pub struct Chat {
     pub key: Entity<InputState>,
     pub name: Entity<InputState>,
     pub role: Entity<TextareaState>,
+    pub soul: Entity<TextareaState>,
     pub focus: FocusHandle,
     api_key: Option<String>,
     record: Option<Arc<Record>>,
@@ -113,7 +114,11 @@ impl Chat {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let role = cx.new(|cx| {
             let role = TextareaState::new(window, cx).auto_grow(3, 6);
-            role.placeholder("What does it do, and how should it behave?")
+            role.placeholder("What does it do?")
+        });
+        let soul = cx.new(|cx| {
+            let soul = TextareaState::new(window, cx).auto_grow(3, 8);
+            soul.placeholder("Its soul: how it talks, what it cares about, what it won't do. A SOUL.md works too.")
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -157,6 +162,7 @@ impl Chat {
             key,
             name,
             role,
+            soul,
             focus,
             api_key: None,
             record: None,
@@ -329,19 +335,18 @@ impl Chat {
         }
         let made = self.bots.len() as u8;
         let look = Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % (COLORS - 1) };
-        self.edit(None, "", "", look, window, cx);
+        self.edit(None, ["", "", ""], look, window, cx);
     }
 
     pub fn change_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.current().map(|open| open.bot.clone()) else { return };
-        self.edit(Some(bot.id), &bot.name, &bot.role, bot.look, window, cx);
+        self.edit(Some(bot.id), [&bot.name, &bot.role, &bot.soul], bot.look, window, cx);
     }
 
     pub fn edit(
         &mut self,
         id: Option<i64>,
-        name: &str,
-        role: &str,
+        [name, role, soul]: [&str; 3],
         look: Look,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -354,6 +359,7 @@ impl Chat {
             input.focus(window, cx);
         });
         self.role.update(cx, |input, cx| input.set_value(role.to_owned(), window, cx));
+        self.soul.update(cx, |input, cx| input.set_value(soul.to_owned(), window, cx));
         cx.notify();
     }
 
@@ -368,6 +374,7 @@ impl Chat {
         let Some(Editing { id, look }) = self.editing else { return };
         let name = self.name.read(cx).value().trim().to_owned();
         let role = self.role.read(cx).value().trim().to_owned();
+        let soul = self.soul.read(cx).value().trim().to_owned();
         if name.is_empty() {
             return;
         }
@@ -380,13 +387,13 @@ impl Chat {
         match id {
             Some(id) => {
                 if let Some(job) = self.open.get(&id).and_then(|open| open.job.as_ref()) {
-                    job.edit(&name, &role, look);
+                    job.edit(&name, &role, &soul, look);
                 }
                 self.close_form(window, cx);
             }
             None => {
                 let Some(record) = &self.record else { return };
-                match record.create(&name, &role, look) {
+                match record.create(&name, &role, &soul, look) {
                     Ok(bot) => {
                         let id = bot.id;
                         self.bots.insert(1.min(self.bots.len()), bot);

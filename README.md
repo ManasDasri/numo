@@ -6,7 +6,7 @@
 
 A team of bots for your Mac. Open source, private and simple.
 
-Make a bot for each kind of work: a researcher, a code fixer, one for receipts. Pick its shape and colour, name it, and say how it should behave. Message a bot directly, or ask your main bot, which brings in the right one, checks its quotes against your files and gives you one answer. Numo is the main bot to begin with, and you can pick another.
+Make a bot for each kind of work: a researcher, a code fixer, one for receipts. Pick its shape and colour, name it, say what it does, and give it a soul: how it talks and what it cares about. A soul is plain Markdown, so an OpenClaw `SOUL.md` pastes straight in. Message a bot directly, or ask your main bot, which brings in the right one, checks its quotes against your files and gives you one answer. Numo is the main bot to begin with, and you can pick another.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/numo-dark.jpg">
@@ -31,6 +31,7 @@ Numo runs the Claude Code already on your computer. If you aren't signed in, it 
 - Bots search your code and skip hidden files, `node_modules` and whatever `.gitignore` names.
 - They make small edits instead of rewriting files, and show you the diff before they save it.
 - Code fixer, Reviewer and Docs writer are ready to pick when you make a bot.
+- In a folder with a `.git`, bots follow the [Ponytail](https://github.com/DietrichGebert/ponytail) skill: reuse what's there, write the least code that works.
 - They never run your code, so they tell you how to test a change.
 
 ## Private by default
@@ -73,4 +74,4 @@ cargo run -p numo-core --example run -- <folder> "<request>"
 
 Numo is an independent project, not affiliated with or endorsed by Anthropic.
 
-Licensed under [Apache-2.0](LICENSE).
+Licensed under [Apache-2.0](LICENSE). The bundled Ponytail skill is MIT, © DietrichGebert ([licence](crates/core/skills/ponytail/LICENSE)).

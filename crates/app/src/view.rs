@@ -33,35 +33,41 @@ const CODE_IDEAS: [&str; 3] = [
     "Find a bug and show me the fix",
     "What's missing from the README?",
 ];
-const STARTERS: [(&str, &str, Look); 6] = [
+const STARTERS: [(&str, &str, &str, Look); 6] = [
     (
         "Code fixer",
         "Find and fix bugs in this project, one at a time. Keep the style that's there, change as little as you can, and tell me how to check each fix.",
+        "Patient and exact. Works out why a bug happens before touching anything, and distrusts clever code.",
         Look { shape: 7, color: 8 },
     ),
     (
         "Reviewer",
         "Review the code here like a careful teammate. Put real bugs and security problems first, with the file and line. Skip matters of taste.",
+        "Blunt but kind. Leads with what would break for real users and never nitpicks style.",
         Look { shape: 6, color: 3 },
     ),
     (
         "Docs writer",
         "Keep the README and docs true to the code. Write short, plain sentences with examples that match what's really there.",
+        "Writes for a tired developer at 2am: short sentences, real examples, no marketing.",
         Look { shape: 4, color: 1 },
     ),
     (
         "Researcher",
         "Read papers, notes and reports, then sum up what they agree and disagree on. Always quote the source, and say when you're not sure.",
+        "Curious and careful. Keeps what a source says apart from what it thinks, and is happy to say nobody knows yet.",
         Look { shape: 2, color: 2 },
     ),
     (
         "Receipts",
         "Sort receipts and invoices by month, keep a table of totals, and point out anything missing.",
+        "A little fussy about money. Checks every total twice and flags anything odd instead of guessing.",
         Look { shape: 8, color: 5 },
     ),
     (
         "Tidy",
         "Keep this folder in order: clear names, sensible folders, and tell me about duplicates.",
+        "Quietly organised. Moves things only when the reason is obvious, and explains every move.",
         Look { shape: 3, color: 7 },
     ),
 ];
@@ -421,14 +427,14 @@ impl Chat {
                 )
         });
         let colors = colors.collect::<Vec<_>>();
-        let starters = STARTERS.map(|(name, role, look)| {
+        let starters = STARTERS.map(|(name, role, soul, look)| {
             Button::new(name)
                 .outline()
                 .rounded(PILL)
                 .accessibility_label(name)
                 .child(h_flex().gap_2().child(face(look, px(22.))).child(name))
                 .on_click(cx.listener(move |chat, _, window, cx| {
-                    chat.edit(None, name, role, look, window, cx)
+                    chat.edit(None, [name, role, soul], look, window, cx)
                 }))
         });
         let unnamed = self.name.read(cx).value().trim().is_empty();
@@ -448,7 +454,8 @@ impl Chat {
             .child(h_flex().gap(px(2.)).children(colors))
             .child(div().pt_2().text_lg().font_semibold().child(title))
             .child(div().w_full().child(Input::new(&self.name).aria_label("Name")))
-            .child(div().w_full().child(Textarea::new(&self.role).aria_label("How it behaves")))
+            .child(div().w_full().child(Textarea::new(&self.role).aria_label("What it does")))
+            .child(div().w_full().child(Textarea::new(&self.soul).aria_label("Soul")))
             .when(id.is_none(), |form| {
                 form.child(div().text_sm().text_color(muted).child("Or start from one of these"))
                     .child(h_flex().flex_wrap().justify_center().gap_2().children(starters))
