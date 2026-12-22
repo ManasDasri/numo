@@ -1,4 +1,8 @@
-use std::{sync::LazyLock, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
@@ -8,21 +12,23 @@ struct Shape {
     name: &'static str,
     // Halfway between the eyes, on a square from -100 to 100.
     eyes: (f32, f32),
+    // Where it touches the ground.
+    foot: f32,
     outline: &'static str,
 }
 
 // The first is Numo's own.
 #[rustfmt::skip]
 const ALL: [Shape; 9] = [
-    Shape { name: "Numo", eyes: (0., -10.), outline: "M0 -94C80 -94 94 -80 94 0 94 80 80 94 0 94 -80 94 -94 80 -94 0 -94 -80 -80 -94 0 -94Z" },
-    Shape { name: "Circle", eyes: (0., -12.), outline: "M0 -96C53 -96 96 -53 96 0 96 53 53 96 0 96 -53 96 -96 53 -96 0 -96 -53 -53 -96 0 -96Z" },
-    Shape { name: "Clover", eyes: (0., -8.), outline: "M0 -80C38 -130 130 -38 80 0 130 38 38 130 0 80 -38 130 -130 38 -80 0 -130 -38 -38 -130 0 -80Z" },
-    Shape { name: "Pebble", eyes: (2., 2.), outline: "M14 -90C58 -88 98 -24 97 24 96 72 52 92 0 92 -54 92 -96 74 -96 30 -96 -18 -34 -92 14 -90Z" },
-    Shape { name: "Drop", eyes: (0., 18.), outline: "M0 -97C12 -97 22 -88 32 -72 56 -36 84 -4 84 28 84 68 46 96 0 96 -46 96 -84 68 -84 28 -84 -4 -56 -36 -32 -72 -22 -88 -12 -97 0 -97Z" },
-    Shape { name: "Star", eyes: (0., -6.), outline: "M0 -96C10 -96 20 -89 26 -81 33 -73 37 -64 43 -60 50 -55 59 -54 69 -50 79 -46 88 -39 91 -30 94 -20 91 -9 85 0 79 9 73 15 70 23 68 30 69 39 69 50 68 61 65 72 56 78 48 84 37 84 26 81 16 78 8 74 0 74 -8 74 -16 78 -26 81 -37 84 -48 84 -56 78 -65 72 -68 61 -69 50 -69 39 -68 30 -70 23 -73 15 -79 9 -85 0 -91 -9 -94 -20 -91 -30 -88 -39 -79 -46 -69 -50 -59 -54 -50 -55 -43 -60 -37 -64 -33 -73 -26 -81 -20 -89 -10 -96 0 -96Z" },
-    Shape { name: "Tall", eyes: (0., -26.), outline: "M0 -97C56 -97 72 -76 72 0 72 76 56 97 0 97 -56 97 -72 76 -72 0 -72 -76 -56 -97 0 -97Z" },
-    Shape { name: "Dome", eyes: (0., 4.), outline: "M-96 38C-96 -36 -54 -80 0 -80 54 -80 96 -36 96 38 96 66 82 80 54 80 54 80 -54 80 -54 80 -82 80 -96 66 -96 38Z" },
-    Shape { name: "Wide", eyes: (0., -8.), outline: "M0 -74C70 -74 97 -62 97 0 97 62 70 74 0 74 -70 74 -97 62 -97 0 -97 -62 -70 -74 0 -74Z" },
+    Shape { name: "Numo", eyes: (0., -10.), foot: 94., outline: "M0 -94C80 -94 94 -80 94 0 94 80 80 94 0 94 -80 94 -94 80 -94 0 -94 -80 -80 -94 0 -94Z" },
+    Shape { name: "Circle", eyes: (0., -12.), foot: 96., outline: "M0 -96C53 -96 96 -53 96 0 96 53 53 96 0 96 -53 96 -96 53 -96 0 -96 -53 -53 -96 0 -96Z" },
+    Shape { name: "Clover", eyes: (0., -8.), foot: 95., outline: "M0 -80C38 -130 130 -38 80 0 130 38 38 130 0 80 -38 130 -130 38 -80 0 -130 -38 -38 -130 0 -80Z" },
+    Shape { name: "Pebble", eyes: (2., 2.), foot: 92., outline: "M14 -90C58 -88 98 -24 97 24 96 72 52 92 0 92 -54 92 -96 74 -96 30 -96 -18 -34 -92 14 -90Z" },
+    Shape { name: "Drop", eyes: (0., 18.), foot: 96., outline: "M0 -97C12 -97 22 -88 32 -72 56 -36 84 -4 84 28 84 68 46 96 0 96 -46 96 -84 68 -84 28 -84 -4 -56 -36 -32 -72 -22 -88 -12 -97 0 -97Z" },
+    Shape { name: "Star", eyes: (0., -6.), foot: 83., outline: "M0 -96C10 -96 20 -89 26 -81 33 -73 37 -64 43 -60 50 -55 59 -54 69 -50 79 -46 88 -39 91 -30 94 -20 91 -9 85 0 79 9 73 15 70 23 68 30 69 39 69 50 68 61 65 72 56 78 48 84 37 84 26 81 16 78 8 74 0 74 -8 74 -16 78 -26 81 -37 84 -48 84 -56 78 -65 72 -68 61 -69 50 -69 39 -68 30 -70 23 -73 15 -79 9 -85 0 -91 -9 -94 -20 -91 -30 -88 -39 -79 -46 -69 -50 -59 -54 -50 -55 -43 -60 -37 -64 -33 -73 -26 -81 -20 -89 -10 -96 0 -96Z" },
+    Shape { name: "Tall", eyes: (0., -26.), foot: 97., outline: "M0 -97C56 -97 72 -76 72 0 72 76 56 97 0 97 -56 97 -72 76 -72 0 -72 -76 -56 -97 0 -97Z" },
+    Shape { name: "Dome", eyes: (0., 4.), foot: 80., outline: "M-96 38C-96 -36 -54 -80 0 -80 54 -80 96 -36 96 38 96 66 82 80 54 80 54 80 -54 80 -54 80 -82 80 -96 66 -96 38Z" },
+    Shape { name: "Wide", eyes: (0., -8.), foot: 74., outline: "M0 -74C70 -74 97 -62 97 0 97 62 70 74 0 74 -70 74 -97 62 -97 0 -97 -62 -70 -74 0 -74Z" },
 ];
 pub const SHAPES: u8 = ALL.len() as u8;
 
@@ -41,10 +47,15 @@ const PAINTS: [(&str, u32); 10] = [
 ];
 pub const COLORS: u8 = PAINTS.len() as u8;
 
+// Shadow drawings by dots across and down.
+type Shadows = HashMap<(usize, usize), &'static [u8]>;
+
 // A name to keep it under, and its SVG.
 type Drawing = (SharedString, Vec<u8>);
 
 const HOP: Duration = Duration::from_millis(600);
+// Still bots this big stand on a shadow. Smaller ones only get one while they hop.
+const GROUNDED: f32 = 64.;
 
 // Each shape's body and eyes, as drawings GPUI can keep and tint. Free-form paths cost far more memory.
 static LAYERS: LazyLock<Vec<[Drawing; 2]>> = LazyLock::new(|| {
@@ -99,6 +110,32 @@ pub fn ink(look: Look, cx: &App) -> Hsla {
 }
 
 impl Face {
+    fn shadow(&self, shape: &Shape, color: Hsla) -> Svg {
+        static DRAWN: LazyLock<Mutex<Shadows>> = LazyLock::new(Default::default);
+        let side = f32::from(self.size);
+        // Finer dots on small bots, so a few still read as a shadow.
+        let dot = (side / 56.).clamp(1., 2.);
+        let across = ((side * 0.76 / dot).round() as usize).max(8);
+        let down = ((side * 0.14 / dot).round() as usize).max(4);
+        // ponytail: keeps one small drawing per size for good; the app uses a handful of sizes.
+        let drawing = *DRAWN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry((across, down))
+            .or_insert_with(|| dots(across, down).into_bytes().leak());
+        let (wide, tall) = (across as f32 * dot, down as f32 * dot);
+        let foot = side * (0.5 + shape.foot / 200.);
+        let shadow = svg()
+            .data(drawing)
+            .absolute()
+            .left(px((side - wide) / 2.))
+            .top(px(foot - tall / 2. + 1.))
+            .w(px(wide))
+            .h(px(tall))
+            .text_color(color);
+        if self.hops { shadow.with_timed_transformation(breathe()) } else { shadow }
+    }
+
     // The window has to redraw when the mouse moves for this to be seen.
     pub fn follow_mouse(mut self) -> Self {
         self.follows = true;
@@ -146,7 +183,13 @@ impl RenderOnce for Face {
         let plain = self.look.color.is_multiple_of(COLORS);
         let eyes = if plain { cx.theme().background } else { white() };
         let layers = &LAYERS[self.look.shape as usize % ALL.len()];
+        let shape = &ALL[self.look.shape as usize % ALL.len()];
         let spot = div().relative().flex_none().size(self.size);
+        let spot = if self.hops || f32::from(self.size) >= GROUNDED {
+            spot.child(self.shadow(shape, body.opacity(0.6)))
+        } else {
+            spot
+        };
         if self.hops {
             let hop = hop(self.size);
             let layer = |(_, drawing): &Drawing, color| {
@@ -194,6 +237,37 @@ fn hop(size_: Pixels) -> TimedTransformation {
         .with_max_fps(60.)
 }
 
+// Shrinks and fades while the bot is up, and spreads as it lands.
+fn breathe() -> TimedTransformation {
+    let pose = |wide: f32, alpha: f32| Transformation::scale(size(wide, 1.)).with_alpha(alpha);
+    TimedTransformation::new(HOP)
+        .from(pose(0.55, 0.45))
+        .to(pose(1., 1.))
+        .with_easing(Easing::Quadratic)
+        .alternate()
+        .with_max_fps(60.)
+}
+
+// An ellipse of 1-bit dots, thinned out towards its edge with a 4 by 4 Bayer matrix.
+fn dots(across: usize, down: usize) -> String {
+    const BAYER: [[f32; 4]; 4] =
+        [[0., 8., 2., 10.], [12., 4., 14., 6.], [3., 11., 1., 9.], [15., 7., 13., 5.]];
+    let mut rects = String::new();
+    for y in 0..down {
+        for x in 0..across {
+            let at = |i: usize, n: usize| (i as f32 + 0.5) / n as f32 * 2. - 1.;
+            let (dx, dy) = (at(x, across), at(y, down));
+            let density = (1. - dx * dx - dy * dy).max(0.).sqrt() * 0.9;
+            if density > (BAYER[y % 4][x % 4] + 0.5) / 16. {
+                rects += &format!(r#"<rect x="{x}" y="{y}" width="1" height="1"/>"#);
+            }
+        }
+    }
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {across} {down}">{rects}</svg>"#
+    )
+}
+
 fn toward(mouse: Point<Pixels>, size: Pixels) -> Point<f32> {
     let (x, y) = (f32::from(mouse.x), f32::from(mouse.y));
     let reach = x.hypot(y).max(f32::from(size) * 2.).max(1.);
@@ -203,7 +277,7 @@ fn toward(mouse: Point<Pixels>, size: Pixels) -> Point<f32> {
 #[cfg(test)]
 mod tests {
     // Not everything, because GPUI has a test macro of its own.
-    use super::{ALL, PAINTS, eyes};
+    use super::{ALL, PAINTS, dots, eyes};
 
     const NUMO: &str = "<style>.numo{fill:#0a0a0a}.numo+g{fill:#fff}@media(prefers-color-scheme:dark){.numo{fill:#f4f4f4}.numo+g{fill:#1b1b1b}}</style>";
 
@@ -217,6 +291,17 @@ mod tests {
             ALL[shape].outline,
             eyes(&ALL[shape])
         )
+    }
+
+    #[test]
+    fn a_shadow_is_dense_in_the_middle_and_empty_at_the_corners() {
+        let shadow = dots(24, 4);
+        let has = |x: usize, y: usize| shadow.contains(&format!(r#"x="{x}" y="{y}""#));
+        assert!(!has(0, 0) && !has(23, 3), "corners stay empty");
+        assert!(
+            (8..16).filter(|&x| has(x, 1) || has(x, 2)).count() >= 7,
+            "the middle is filled in"
+        );
     }
 
     // Keeps the website's bots the same as the app's.
