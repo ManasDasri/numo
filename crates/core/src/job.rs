@@ -691,8 +691,13 @@ impl Inner {
     // Who does a task, where, and what they're told. Only the main bot may send work to other folders.
     fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
         let Some(name) = task.bot else {
-            let helper =
-                Helper { name: task.name, bot_id: None, look: None, state: HelperState::Waiting };
+            let helper = Helper {
+                name: task.name,
+                task: String::new(),
+                bot_id: None,
+                look: None,
+                state: HelperState::Waiting,
+            };
             // Works on the same AI as the bot that asked.
             let provider = self.state().bot.provider.clone();
             let model = helper_model(&provider, String::new());
@@ -717,6 +722,7 @@ impl Inner {
         let helper = Helper {
             name: bot.name,
             bot_id: Some(bot.id),
+            task: task.name,
             look: Some(bot.look),
             state: HelperState::Waiting,
         };

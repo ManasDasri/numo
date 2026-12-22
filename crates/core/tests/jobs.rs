@@ -359,6 +359,7 @@ fn only_the_main_bot_can_bring_in_another() {
     let reply = run(&numo, &updates, calls.clone());
     let Line::Helpers(helpers) = &numo.lines()[1] else { panic!() };
     assert_eq!(helpers[0].bot_id, Some(receipts.id));
+    assert_eq!(helpers[0].task, "x");
     assert!(
         reply.contains("## Receipts\nACME is 120"),
         "a bot brings its soul and skills: {reply}"
