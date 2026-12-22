@@ -88,8 +88,11 @@ impl Chat {
         let Some(bot) = self.current else { return };
         self.end_call(cx);
         let hearing = cx.new(SpeechState::new);
-        let heard =
-            cx.subscribe(&hearing, |chat, _, event: &SpeechEvent, cx| chat.heard(event, cx));
+        // Leave the live captions in SpeechState exactly as heard.
+        let heard = cx.subscribe(&hearing, |chat, _, event: &SpeechEvent, cx| match event {
+            SpeechEvent::Final(text) => chat.heard(&SpeechEvent::Final(clean(text).into()), cx),
+            _ => chat.heard(event, cx),
+        });
         self.call = Some(Call {
             bot,
             hearing,
@@ -528,6 +531,35 @@ fn trouble(error: &SpeechError) -> String {
     }
 }
 
+// Leave ambiguous words like "like" and "well" for the bot to interpret.
+fn clean(text: &str) -> String {
+    let mut out = String::new();
+    let mut previous = "";
+    let mut quoted = false;
+    for word in text.split_whitespace() {
+        let quotes = word.matches(['"', '“', '”', '`']).count();
+        let literal = quoted || quotes > 0;
+        quoted ^= quotes % 2 == 1;
+        let key = word.trim_end_matches([',', '.', '?', '!', '…']).to_ascii_lowercase();
+        let filler =
+            matches!(key.as_str(), "um" | "umm" | "ummm" | "uh" | "uhh" | "uhhh" | "erm" | "hmm");
+        let stutter = previous.eq_ignore_ascii_case(word)
+            && matches!(key.as_str(), "i" | "we" | "the" | "can" | "could" | "what" | "please");
+        if !literal && (filler || stutter) {
+            if out.ends_with(',') {
+                out.pop();
+            }
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+        previous = word.trim_end_matches(',');
+    }
+    out
+}
+
 // A reply as it sounds: tables, code and markdown marks are for reading.
 fn spoken(reply: &str) -> String {
     let mut code = false;
@@ -573,5 +605,20 @@ mod tests {
         let reply =
             "## Found\n\n- **March** has `three`\n| File | Total |\n|---|---|\n```\nls\n```\nDone.";
         assert_eq!(spoken(reply), "Found March has three Done.");
+    }
+
+    #[test]
+    fn only_clear_hesitations_drop_out() {
+        use super::clean;
+        assert_eq!(
+            clean("Um, could could you, uh, check the the totals?"),
+            "could you check the totals?"
+        );
+        assert_eq!(clean("Hmm…  uh, um."), "");
+        assert_eq!(
+            clean("I, um, I like 4 4, no, 5. Don't change um.txt."),
+            "I like 4 4, no, 5. Don't change um.txt."
+        );
+        assert_eq!(clean("Find “well um I I” in `um`."), "Find “well um I I” in `um`.");
     }
 }
