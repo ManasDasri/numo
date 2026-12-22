@@ -29,8 +29,13 @@ impl Chat {
                 _ => Line::Reply(REPLY.into()),
             })
             .collect();
-        let helper =
-            |name: &str, state| Helper { name: name.into(), bot_id: None, look: None, state };
+        let helper = |name: &str, state| Helper {
+            name: name.into(),
+            bot_id: None,
+            task: String::new(),
+            look: None,
+            state,
+        };
         lines.extend([
             Line::Ask("Sort out this month's invoices".into()),
             Line::Note("Looked through the folder".into()),
@@ -42,6 +47,7 @@ impl Chat {
                 Helper {
                     name: "Bank".into(),
                     bot_id: Some(1),
+                    task: "Match invoice payments".into(),
                     look: Some(Look { shape: 3, color: 8 }),
                     state: HelperState::Working,
                 },
@@ -112,6 +118,17 @@ impl Chat {
         let open =
             OpenBot { job: None, bot, lines, working: true, problem: None, _updates: stream };
         self.open.insert(0, open);
+        self.open.insert(
+            1,
+            OpenBot {
+                job: None,
+                bot: self.bots[1].clone(),
+                lines: Vec::new(),
+                working: false,
+                problem: None,
+                _updates: gpui_kit::Task::ready(()),
+            },
+        );
         self.current = Some(0);
         self.scroller.update(cx, |scroller, cx| {
             scroller.reset(count, cx);

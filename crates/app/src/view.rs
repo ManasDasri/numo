@@ -12,7 +12,7 @@ use gpui_kit::component::{
     select::Select,
     speech::SpeechWaveform,
     switch::Switch,
-    text::TextView,
+    text::{TextView, TextViewStyle},
     tooltip::Tooltip,
     v_flex,
 };
@@ -114,12 +114,14 @@ impl Render for Chat {
         let body = if !self.started || !ready {
             self.welcome(cx).into_any_element()
         } else {
+            let jobs = self.open.values().filter(|open| open.working);
+            let helpers = active_helpers(jobs.map(|open| (&open.bot, open.lines.as_slice())));
             let making = self.editing.as_ref().filter(|editing| editing.id.is_none());
             let main = match (making, self.current()) {
                 (Some(editing), _) => {
                     self.form(editing, window.viewport_size(), cx).into_any_element()
                 }
-                (None, Some(open)) => self.conversation(open, cx).into_any_element(),
+                (None, Some(open)) => self.conversation(open, &helpers, cx).into_any_element(),
                 (None, None) => {
                     centered(v_flex().pt(HEADER).children(problem(self.problem.clone(), cx)))
                         .into_any_element()
@@ -137,7 +139,7 @@ impl Render for Chat {
                 .items_stretch()
                 // In a narrow window the list of bots steps aside for the form or a panel.
                 .when(width >= px(980.) || (making.is_none() && side.is_none()), |row| {
-                    row.child(self.sidebar(cx))
+                    row.child(self.sidebar(&helpers, cx))
                 })
                 .child(div().flex_1().min_w_0().child(main))
                 .children(side)
@@ -250,13 +252,14 @@ impl Chat {
             .child(v_flex().size_full().items_center().justify_center().child(card))
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let jobs = self.open.values().filter(|open| open.working);
-        let helpers = active_helpers(jobs.flat_map(|open| &open.lines));
+    fn sidebar(&self, helpers: &[Assignment], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let rows = self
             .bots
             .iter()
-            .map(|bot| self.bot_row(bot, helpers.get(&bot.id).copied(), cx))
+            .map(|bot| {
+                let active = helpers.iter().find(|a| a.helper.bot_id == Some(bot.id));
+                self.bot_row(bot, active.map(|a| &a.helper.state), cx)
+            })
             .collect::<Vec<_>>();
         let alone = self.bots.len() < 2 && self.editing.is_none();
         v_flex()
@@ -478,14 +481,25 @@ impl Chat {
             .when(asking, |row| row.child(div().size_2().rounded_full().bg(cx.theme().ring)))
     }
 
-    fn conversation(&self, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
+    fn conversation(
+        &self,
+        open: &OpenBot,
+        helpers: &[Assignment],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let chat = cx.entity();
         let messages = MessageScroller::new("messages", self.scroller.clone(), move |ix, _, cx| {
             line(&chat, ix, cx)
         })
         .with_row_style(StyleRefinement::default().p_0())
         .size_full();
-        let messages = if open.lines.is_empty() {
+        let tasks = helpers
+            .iter()
+            .filter(|a| a.helper.bot_id == Some(open.bot.id))
+            .enumerate()
+            .map(|(i, task)| task.row(i, cx))
+            .collect::<Vec<_>>();
+        let messages = if open.lines.is_empty() && tasks.is_empty() {
             greeting(open, open.bot.id == self.lead, cx).into_any_element()
         } else {
             messages.into_any_element()
@@ -504,6 +518,16 @@ impl Chat {
             .size_full()
             .child(header(open, self.details, self.settings().is_some(), cx))
             .child(div().flex_1().min_h_0().child(messages))
+            .when(!tasks.is_empty(), |pane| {
+                pane.child(centered(
+                    v_flex()
+                        .id("assignments")
+                        .gap_2()
+                        .max_h(px(148.))
+                        .overflow_y_scroll()
+                        .children(tasks),
+                ))
+            })
             .child(centered(if on_call {
                 div().h_2().into_any_element()
             } else {
@@ -1339,6 +1363,46 @@ fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Statefu
         })
 }
 
+fn reply(key: SharedString, text: String, cx: &App) -> Div {
+    let theme = cx.theme();
+    let mut table = StyleRefinement::default();
+    table.overflow.x = Some(Overflow::Scroll);
+    let style = TextViewStyle::default()
+        .paragraph_gap(rems(0.95))
+        .heading_font_size(|level, _| {
+            px(match level {
+                1 => 23.,
+                2 => 20.,
+                3 => 17.,
+                _ => 15.,
+            })
+        })
+        .table(table)
+        .code_block(
+            StyleRefinement::default()
+                .bg(theme.sidebar)
+                .rounded(px(12.))
+                .text_size(px(13.))
+                .line_height(px(21.)),
+        );
+    let reply = TextView::markdown(key, text)
+        .style(style)
+        .w_full()
+        .line_height(relative(1.6))
+        .list_style(StyleRefinement::default().text_color(theme.link).font_medium().pr_2())
+        .inline_code_style(
+            StyleRefinement::default()
+                .bg(theme.muted)
+                .text_color(theme.foreground)
+                .rounded(px(5.))
+                .px_1()
+                .text_size(px(13.)),
+        )
+        .selectable(true)
+        .on_link_click(|url, _, window, cx| open_link(url, window, cx));
+    div().w_full().min_w_0().py_3().child(reply)
+}
+
 fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
     let Some(open) = chat.read(cx).current() else { return Empty.into_any_element() };
     let Some(line) = open.lines.get(index).cloned() else { return Empty.into_any_element() };
@@ -1357,8 +1421,7 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
         Line::Note(text) => quiet(text),
         Line::Reply(text) => {
             let key = SharedString::from(format!("reply-{id}-{index}"));
-            let reply = TextView::markdown(key, text).selectable(true);
-            bubble(cx).child(reply.on_link_click(|url, _, window, cx| open_link(url, window, cx)))
+            reply(key, text, cx)
         }
         Line::Helpers(helpers) => team(&helpers, moving, cx),
         // The line after an approved card already says what was done.
@@ -1381,26 +1444,76 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
     centered(h_flex().w_full().py(px(2.)).child(content)).into_any_element()
 }
 
-// A bot can be reading one assignment while another waits.
-fn active_helpers<'a>(
-    lines: impl Iterator<Item = &'a Line>,
-) -> std::collections::HashMap<i64, &'a HelperState> {
-    let mut active = std::collections::HashMap::new();
-    for line in lines {
-        let Line::Helpers(helpers) = line else { continue };
-        for helper in helpers {
-            let Some(id) = helper.bot_id else { continue };
-            match helper.state {
-                HelperState::Working => {
-                    active.insert(id, &helper.state);
+struct Assignment<'a> {
+    from: &'a Bot,
+    line: usize,
+    helper: &'a Helper,
+}
+
+impl Assignment<'_> {
+    fn row(&self, index: usize, cx: &mut Context<Chat>) -> Div {
+        let (id, line) = (self.from.id, self.line);
+        let state = if self.helper.state == HelperState::Working {
+            "Reading for"
+        } else {
+            "Waiting to help"
+        };
+        let title = self.helper.task.trim();
+        let title = if title.is_empty() { "Assigned task" } else { title };
+        h_flex()
+            .w_full()
+            .flex_none()
+            .rounded(px(16.))
+            .bg(cx.theme().muted)
+            .gap_3()
+            .p_3()
+            .child(face(self.from.look, px(32.)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(div().font_medium().truncate().child(title.to_owned()))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(format!("{state} {}", self.from.name)),
+                    ),
+            )
+            .child(
+                Button::new(("assignment", index))
+                    .small()
+                    .outline()
+                    .rounded(PILL)
+                    .label("View chat")
+                    .on_click(cx.listener(move |chat, _, window, cx| {
+                        chat.open_bot(id, window, cx);
+                        chat.scroller.update(cx, |scroller, cx| {
+                            scroller.scroll_to_item(line, cx);
+                        });
+                    })),
+            )
+    }
+}
+
+fn active_helpers<'a>(jobs: impl Iterator<Item = (&'a Bot, &'a [Line])>) -> Vec<Assignment<'a>> {
+    let mut active = Vec::new();
+    for (from, lines) in jobs {
+        for (line, entry) in lines.iter().enumerate() {
+            let Line::Helpers(helpers) = entry else { continue };
+            for helper in helpers {
+                if helper.bot_id.is_some()
+                    && matches!(helper.state, HelperState::Working | HelperState::Waiting)
+                {
+                    active.push(Assignment { from, line, helper });
                 }
-                HelperState::Waiting => {
-                    active.entry(id).or_insert(&helper.state);
-                }
-                _ => {}
             }
         }
     }
+    // The sidebar shows active reading ahead of any queued tasks.
+    active.sort_by_key(|a| a.helper.state == HelperState::Waiting);
     active
 }
 
@@ -1618,12 +1731,18 @@ fn bubble(cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Helper, HelperState, Line, active_helpers};
+    use super::{Bot, Helper, HelperState, Line, active_helpers};
 
     #[test]
     fn only_live_assignments_mark_a_bot_busy() {
         use HelperState::*;
-        let task = |bot_id, state| Helper { name: "Code fixer".into(), bot_id, look: None, state };
+        let task = |bot_id, state| Helper {
+            name: "Code fixer".into(),
+            task: String::new(),
+            bot_id,
+            look: None,
+            state,
+        };
         let lines = [
             Line::Helpers(vec![
                 task(None, Working),
@@ -1636,9 +1755,11 @@ mod tests {
                 task(Some(4), Done { quotes: 0 }),
             ]),
         ];
-        let active = active_helpers(lines.iter());
-        assert_eq!(active.len(), 2);
-        assert_eq!(active[&1], &Working);
-        assert_eq!(active[&2], &Waiting);
+        let lead = Bot { id: 7, ..Bot::default() };
+        let active = active_helpers([(&lead, lines.as_slice())].into_iter());
+        assert_eq!(active.len(), 3);
+        assert_eq!(active[0].helper.state, Working);
+        assert_eq!(active[2].helper.state, Waiting);
+        assert_eq!((active[2].from.id, active[2].line), (7, 1));
     }
 }
