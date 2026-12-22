@@ -26,6 +26,7 @@ fn run(folder: &Path, request: &str) -> io::Result<()> {
         home: home.clone(),
         numo: env::current_exe()?,
         claude: claude_code::find()?,
+        codex: numo_core::codex::find(),
         api_key: None,
     };
     let (sender, updates) = mpsc::channel();

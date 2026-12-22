@@ -19,7 +19,11 @@ pub enum Event {
     Closed(String),
 }
 
-// What the app offers. The first of each, empty, leaves it to Claude Code.
+pub const CLAUDE: &str = "claude";
+pub const CHATGPT: &str = "chatgpt";
+pub const PROVIDERS: [(&str, &str); 2] = [(CLAUDE, "Claude"), (CHATGPT, "ChatGPT")];
+
+// What the app offers for Claude. The first of each, empty, leaves it to the provider.
 pub const MODELS: [(&str, &str); 4] =
     [("", "Default"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
 pub const EFFORTS: [(&str, &str); 6] = [
@@ -44,11 +48,14 @@ pub struct Places {
     pub home: PathBuf,
     pub numo: PathBuf,
     pub claude: PathBuf,
+    // Only ChatGPT bots need it.
+    pub codex: Option<PathBuf>,
     // Without one, Claude Code uses the plan it's signed in to.
     pub api_key: Option<String>,
 }
 
 pub struct Setup<'a> {
+    pub provider: &'a str,
     pub door: &'a Path,
     pub prompt: &'a str,
     pub model: Option<&'a str>,
@@ -57,14 +64,18 @@ pub struct Setup<'a> {
     pub dollars: u32,
 }
 
-// Apps opened from Finder don't get the shell's PATH, so check the usual folders too.
 pub fn find() -> io::Result<PathBuf> {
+    find_program("claude")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Claude Code isn't installed."))
+}
+
+// Apps opened from Finder don't get the shell's PATH, so check the usual folders too.
+pub fn find_program(name: &str) -> Option<PathBuf> {
     let mut folders: Vec<PathBuf> =
         env::var_os("PATH").map(|path| env::split_paths(&path).collect()).unwrap_or_default();
     folders.extend(env::home_dir().map(|home| home.join(".local/bin")));
     folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    let found = folders.into_iter().map(|folder| folder.join("claude")).find(|path| path.is_file());
-    found.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Claude Code isn't installed."))
+    folders.into_iter().map(|folder| folder.join(name)).find(|path| path.is_file())
 }
 
 // A key left over in the user's shell would quietly bill it instead of their plan.

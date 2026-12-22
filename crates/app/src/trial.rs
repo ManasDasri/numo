@@ -50,17 +50,12 @@ impl Chat {
         let other = |id, name: &str, latest: &str, look| Bot {
             id,
             name: name.into(),
-            role: String::new(),
-            soul: String::new(),
-            skills: Vec::new(),
             look,
-            model: String::new(),
-            effort: String::new(),
             folder: Some("/Invoices".into()),
             latest: latest.into(),
-            plan: Plan::default(),
             ask_first: true,
             updated: now() - id * 4000,
+            ..Bot::default()
         };
         let bot = Bot {
             plan: Plan {

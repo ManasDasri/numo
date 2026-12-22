@@ -15,9 +15,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use numo_core::{
-    Answer, Bot, EFFORTS, Job, Line, Look, MODELS, Places, Record, Status, Update,
+    Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, Line, Look, MODELS, Places, Record, Status, Update,
     claude_code::{self, Account, SignIn},
-    is_plain, new_key,
+    codex, is_plain, new_key,
 };
 
 use crate::{
@@ -61,12 +61,13 @@ pub struct Editing {
     pub id: Option<i64>,
     pub look: Look,
     pub skills: Vec<String>,
-    pub model: &'static str,
+    pub provider: &'static str,
+    pub model: SharedString,
     pub effort: &'static str,
 }
 
-// A dropdown of names, from one of core's lists.
-pub type Pick = SelectState<SearchableVec<&'static str>>;
+// A dropdown of names.
+pub type Pick = SelectState<SearchableVec<SharedString>>;
 
 pub struct Chat {
     pub stage: Stage,
@@ -92,7 +93,11 @@ pub struct Chat {
     api_key: Option<String>,
     record: Option<Arc<Record>>,
     signing_in: Option<Task<()>>,
-    _subscriptions: [Subscription; 8],
+    pub chatgpt: Account,
+    // The models the user's ChatGPT plan offers, as ids and names.
+    chatgpt_models: Vec<(SharedString, SharedString)>,
+    chatgpt_signing_in: Option<Task<()>>,
+    _subscriptions: [Subscription; 9],
 }
 
 impl OpenBot {
@@ -131,7 +136,7 @@ impl Chat {
             soul.placeholder("How it talks. A SOUL.md works too.")
         });
         let pick = |list: &[(&'static str, &'static str)], window: &mut Window, cx: &mut App| {
-            let names = list.iter().map(|(_, name)| *name).collect::<Vec<_>>();
+            let names = list.iter().map(|(_, name)| SharedString::from(*name)).collect::<Vec<_>>();
             cx.new(|cx| SelectState::new(SearchableVec::new(names), None, window, cx))
         };
         let (model, effort) = (pick(&MODELS, window, cx), pick(&EFFORTS, window, cx));
@@ -153,25 +158,33 @@ impl Chat {
             ),
             cx.observe(&name, |_, _, cx| cx.notify()),
             cx.subscribe(&model, |chat, _, SelectEvent::Confirm(name), cx| {
-                let id = MODELS.iter().find(|(_, n)| Some(n) == name.as_ref()).map(|(id, _)| *id);
+                let Some(editing) = &chat.editing else { return };
+                let models = chat.models(editing.provider, &editing.model);
+                let id =
+                    models.into_iter().find(|(_, n)| Some(n) == name.as_ref()).map(|(id, _)| id);
                 if let (Some(editing), Some(id)) = (&mut chat.editing, id) {
                     editing.model = id;
                 }
                 cx.notify();
             }),
             cx.subscribe(&effort, |chat, _, SelectEvent::Confirm(name), cx| {
-                let id = EFFORTS.iter().find(|(_, n)| Some(n) == name.as_ref()).map(|(id, _)| *id);
+                let id =
+                    EFFORTS.iter().find(|(_, n)| name.as_deref() == Some(*n)).map(|(id, _)| *id);
                 if let (Some(editing), Some(id)) = (&mut chat.editing, id) {
                     editing.effort = id;
                 }
                 cx.notify();
             }),
-            // Back from installing Claude Code, so look for it again.
+            // Back from installing Claude Code or Codex, so look for them again.
             cx.observe_window_activation(window, |chat, window, cx| {
                 if window.is_window_active() && chat.stage == Stage::NoClaudeCode {
                     chat.check_account(window, cx);
                 }
+                if window.is_window_active() && chat.chatgpt == Account::NotInstalled {
+                    chat.check_chatgpt(window, cx);
+                }
             }),
+            cx.observe_window_bounds(window, |chat, window, cx| chat.fit(window, cx)),
             cx.on_app_quit(|chat, _| {
                 chat.open.clear();
                 async {}
@@ -199,8 +212,12 @@ impl Chat {
             api_key: None,
             record: None,
             signing_in: None,
+            chatgpt: Account::SignedOut,
+            chatgpt_models: Vec::new(),
+            chatgpt_signing_in: None,
             _subscriptions: subscriptions,
         };
+        chat.fit(window, cx);
         if let Start::Trial = start {
             chat.start_trial(cx);
             return chat;
@@ -215,6 +232,7 @@ impl Chat {
                 Some(_) => chat.connect_with(key, window, cx),
                 None => chat.check_account(window, cx),
             });
+            _ = chat.update_in(cx, |chat, window, cx| chat.check_chatgpt(window, cx));
         })
         .detach();
         chat
@@ -244,6 +262,14 @@ impl Chat {
             self.open_bot(self.lead, window, cx);
         }
         cx.notify();
+    }
+
+    // A short window keeps the form on one page by scrolling long text inside its box.
+    fn fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = if window.viewport_size().height < px(660.) { 2 } else { 4 };
+        for text in [&self.role, &self.soul] {
+            text.update(cx, |text, cx| text.set_auto_grow(2, rows, cx));
+        }
     }
 
     pub fn current(&self) -> Option<&OpenBot> {
@@ -294,6 +320,111 @@ impl Chat {
                 chat.check_account(window, cx);
             });
         }));
+    }
+
+    // Whether Numo's own Codex is signed in to ChatGPT, and which models that plan offers.
+    pub fn check_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(numo_home) = home() else { return };
+        let found = cx.background_spawn(async move {
+            let Some(codex) = codex::find() else { return (Account::NotInstalled, Vec::new()) };
+            let codex_home = codex::home(&numo_home);
+            match codex::account(&codex, &codex_home) {
+                Account::SignedIn => {
+                    (Account::SignedIn, codex::models(&codex, &codex_home).unwrap_or_default())
+                }
+                account => (account, Vec::new()),
+            }
+        });
+        cx.spawn_in(window, async move |chat, cx| {
+            let (account, models) = found.await;
+            _ = chat.update_in(cx, |chat, window, cx| {
+                chat.chatgpt = account;
+                let models = models.into_iter().map(|(id, name)| (id.into(), name.into()));
+                chat.chatgpt_models = models.collect();
+                chat.fill_models(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn sign_in_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(codex), Ok(numo_home)) = (codex::find(), home()) else {
+            return self.check_chatgpt(window, cx);
+        };
+        self.problem = None;
+        // Replacing or dropping this task also ends the sign-in it was waiting for.
+        self.chatgpt_signing_in = Some(cx.spawn_in(window, async move |chat, cx| {
+            let result = async {
+                let home = codex::home(&numo_home);
+                let start = cx.background_spawn(async move { codex::SignIn::start(&codex, &home) });
+                let mut sign_in = start.await?;
+                while !sign_in.finished()? {
+                    cx.background_executor().timer(Duration::from_millis(300)).await;
+                }
+                io::Result::Ok(())
+            };
+            let result = result.await;
+            _ = chat.update_in(cx, |chat, window, cx| {
+                chat.chatgpt_signing_in = None;
+                let failed =
+                    result.err().map(|error| format!("Couldn't sign in to ChatGPT: {error}"));
+                chat.problem = failed.map(Into::into);
+                chat.check_chatgpt(window, cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    pub fn chatgpt_signing_in(&self) -> bool {
+        self.chatgpt_signing_in.is_some()
+    }
+
+    pub fn cancel_chatgpt_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.chatgpt_signing_in = None;
+        cx.notify();
+    }
+
+    // What a provider offers, Default first. A saved model it no longer lists still shows.
+    pub fn models(&self, provider: &str, saved: &str) -> Vec<(SharedString, SharedString)> {
+        let mut models: Vec<(SharedString, SharedString)> = match provider {
+            CHATGPT => [("".into(), "Default".into())]
+                .into_iter()
+                .chain(self.chatgpt_models.iter().cloned())
+                .collect(),
+            _ => MODELS.iter().map(|(id, name)| ((*id).into(), (*name).into())).collect(),
+        };
+        if !models.iter().any(|(id, _)| id == saved) {
+            models.push((saved.to_owned().into(), saved.to_owned().into()));
+        }
+        models
+    }
+
+    // Puts the form's provider's models in the dropdown, with the form's choice picked.
+    fn fill_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = &self.editing else { return };
+        let models = self.models(editing.provider, &editing.model);
+        let chosen =
+            models.iter().find(|(id, _)| *id == editing.model).map(|(_, name)| name.clone());
+        let names = models.into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+        self.model.update(cx, |pick, cx| {
+            pick.set_items(SearchableVec::new(names), window, cx);
+            pick.set_selected_value(&chosen.unwrap_or_default(), window, cx);
+        });
+    }
+
+    pub fn choose_provider(
+        &mut self,
+        provider: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editing) = &mut self.editing else { return };
+        if editing.provider != provider {
+            (editing.provider, editing.model) = (provider, SharedString::default());
+            self.fill_models(window, cx);
+        }
+        cx.notify();
     }
 
     pub fn cancel_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -408,19 +539,20 @@ impl Chat {
     ) {
         self.started = true;
         self.problem = None;
-        // Something no longer offered falls back to the default.
-        let model = MODELS.iter().find(|(id, _)| *id == bot.model).unwrap_or(&MODELS[0]);
+        // An effort no longer offered falls back to the default.
         let effort = EFFORTS.iter().find(|(id, _)| *id == bot.effort).unwrap_or(&EFFORTS[0]);
-        let (look, skills) = (bot.look, bot.skills.clone());
-        self.editing = Some(Editing { id, look, skills, model: model.0, effort: effort.0 });
+        let provider = if bot.provider == CHATGPT { CHATGPT } else { CLAUDE };
+        let (look, skills, model) = (bot.look, bot.skills.clone(), bot.model.clone().into());
+        self.editing = Some(Editing { id, look, skills, provider, model, effort: effort.0 });
+        self.fill_models(window, cx);
         self.name.update(cx, |input, cx| {
             input.set_value(bot.name.clone(), window, cx);
             input.focus(window, cx);
         });
         self.role.update(cx, |input, cx| input.set_value(bot.role.clone(), window, cx));
         self.soul.update(cx, |input, cx| input.set_value(bot.soul.clone(), window, cx));
-        self.model.update(cx, |pick, cx| pick.set_selected_value(&model.1, window, cx));
-        self.effort.update(cx, |pick, cx| pick.set_selected_value(&effort.1, window, cx));
+        let effort = SharedString::from(effort.1);
+        self.effort.update(cx, |pick, cx| pick.set_selected_value(&effort, window, cx));
         cx.notify();
     }
 
@@ -442,7 +574,8 @@ impl Chat {
     }
 
     pub fn save_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Editing { id, look, skills, model, effort }) = self.editing.clone() else {
+        let Some(Editing { id, look, skills, provider, model, effort }) = self.editing.clone()
+        else {
             return;
         };
         let name = self.name.read(cx).value().trim().to_owned();
@@ -451,9 +584,9 @@ impl Chat {
         if name.is_empty() {
             return;
         }
-        let (model, effort) = (model.into(), effort.into());
-        let edited =
-            Bot { name: name.clone(), role, soul, skills, look, model, effort, ..Bot::default() };
+        let (provider, model, effort) = (provider.into(), model.into(), effort.into());
+        let edited = Bot { name: name.clone(), role, soul, skills, look, ..Bot::default() };
+        let edited = Bot { provider, model, effort, ..edited };
         // The main bot calls others by name, so two can't share one.
         let same = |bot: &Bot| Some(bot.id) != id && bot.name.eq_ignore_ascii_case(&name);
         if self.bots.iter().any(same) {
@@ -470,6 +603,7 @@ impl Chat {
                         (bot.name, bot.role, bot.soul) = (edited.name, edited.role, edited.soul);
                         (bot.skills, bot.look) = (edited.skills, edited.look);
                         (bot.model, bot.effort) = (edited.model, edited.effort);
+                        bot.provider = edited.provider;
                         if let Some(Err(error)) = self.record.as_ref().map(|r| r.save(bot)) {
                             self.problem = Some(format!("Couldn't save this bot: {error}").into());
                             return cx.notify();
@@ -565,6 +699,7 @@ impl Chat {
             home: home()?,
             numo: env::current_exe()?,
             claude: claude_code::find()?,
+            codex: codex::find(),
             api_key: self.api_key.clone(),
         };
         let (sender, updates) = async_channel::unbounded();
@@ -608,11 +743,11 @@ impl Chat {
                 // The one that just moved on goes to the top, under the main bot.
                 self.bots.retain(|other| other.id != id);
                 let place = if id == self.lead { 0 } else { 1.min(self.bots.len()) };
-                self.bots.insert(place, bot.clone());
+                self.bots.insert(place, (*bot).clone());
                 // A new plan is worth showing once. After that it's up to the user.
                 self.details |=
                     showing && open.bot.plan.steps.is_empty() && !bot.plan.steps.is_empty();
-                open.bot = bot;
+                open.bot = *bot;
             }
             Update::Working(working) => open.working = working,
             Update::Problem(problem) => open.problem = Some(problem.into()),
