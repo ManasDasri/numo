@@ -254,8 +254,6 @@ fn breathe() -> TimedTransformation {
 
 // An ellipse of 1-bit dots, thinned out towards its edge with a 4 by 4 Bayer matrix.
 fn dots(across: usize, down: usize) -> String {
-    const BAYER: [[f32; 4]; 4] =
-        [[0., 8., 2., 10.], [12., 4., 14., 6.], [3., 11., 1., 9.], [15., 7., 13., 5.]];
     let mut rects = String::new();
     for y in 0..down {
         for x in 0..across {
