@@ -1,5 +1,7 @@
 use std::{
-    io::Write as _,
+    fs,
+    io::{self, Write as _},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
 };
@@ -8,10 +10,15 @@ use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
 use numo_core::{Line, Update};
 
-use crate::chat::{Chat, Stage};
+use crate::chat::{Chat, Stage, home};
 
 // How long the user can pause before what they said is sent.
 const PAUSE: Duration = Duration::from_millis(1300);
+// The keychain entry for the user's ElevenLabs key.
+pub const VOICE_KEY: &str = "numo-elevenlabs-key";
+// The voice in ElevenLabs' own examples, and its fastest model.
+const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
+const MODEL: &str = "eleven_flash_v2_5";
 
 pub struct Call {
     pub bot: i64,
@@ -20,6 +27,8 @@ pub struct Call {
     pub waiting: bool,
     pub trouble: Option<SharedString>,
     voice: Option<Child>,
+    // Fetching the reply's sound from ElevenLabs.
+    preparing: bool,
     _pause: Option<Task<()>>,
     _voice: Option<Task<()>>,
     _heard: Subscription,
@@ -33,10 +42,10 @@ pub enum Phase {
 
 impl Call {
     pub fn phase(&self) -> Phase {
-        match (&self.voice, self.waiting) {
-            (Some(_), _) => Phase::Speaking,
-            (None, true) => Phase::Thinking,
-            (None, false) => Phase::Listening,
+        match (self.voice.is_some() || self.preparing, self.waiting) {
+            (true, _) => Phase::Speaking,
+            (false, true) => Phase::Thinking,
+            (false, false) => Phase::Listening,
         }
     }
 }
@@ -46,6 +55,7 @@ impl Drop for Call {
         if let Some(voice) = &mut self.voice {
             _ = voice.kill();
         }
+        clear_voice();
     }
 }
 
@@ -62,6 +72,7 @@ impl Chat {
             waiting: false,
             trouble: None,
             voice: None,
+            preparing: false,
             _pause: None,
             _voice: None,
             _heard: heard,
@@ -86,7 +97,8 @@ impl Chat {
         if let Some(mut voice) = call.voice.take() {
             _ = voice.kill();
         }
-        call.trouble = None;
+        (call.preparing, call._voice, call.trouble) = (false, None, None);
+        clear_voice();
         if !call.waiting {
             self.listen(cx);
         }
@@ -168,24 +180,43 @@ impl Chat {
         }
     }
 
-    // Reads the text out with the Mac's own voice, then listens again unless a reply is still
-    // coming.
+    // Reads the text out with ElevenLabs if the user gave a key, else with the Mac's own voice,
+    // then listens again unless a reply is still coming.
     fn speak(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
         if let Some(mut voice) = call.voice.take() {
             _ = voice.kill();
         }
-        let voice = Command::new("/usr/bin/say")
-            .args(["-f", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        let Ok(mut voice) = voice else { return self.listen(cx) };
-        if let Some(mut stdin) = voice.stdin.take() {
-            _ = stdin.write_all(text.as_bytes());
-        }
+        let (Some(key), Ok(folder)) = (self.voice_key.clone(), voice_folder()) else {
+            return self.play(mac_voice(text), cx);
+        };
+        call.preparing = true;
+        let text = text.to_owned();
+        call._voice = Some(cx.spawn(async move |chat, cx| {
+            let said = text.clone();
+            let audio = cx.background_spawn(async move { eleven(&key, &said, &folder) }).await;
+            _ = chat.update(cx, |chat, cx| {
+                let Some(call) = &mut chat.call else { return };
+                call.preparing = false;
+                match audio {
+                    Ok(audio) => chat.play(Command::new("/usr/bin/afplay").arg(audio).spawn(), cx),
+                    Err(error) => {
+                        let bot = call.bot;
+                        if let Some(open) = chat.open.get_mut(&bot) {
+                            open.problem = Some(format!("ElevenLabs didn't answer ({error}), so the Mac's voice read that.").into());
+                        }
+                        chat.play(mac_voice(&text), cx);
+                    }
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    fn play(&mut self, voice: io::Result<Child>, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        let Ok(voice) = voice else { return self.listen(cx) };
         call.voice = Some(voice);
         call._voice = Some(cx.spawn(async move |chat, cx| {
             loop {
@@ -207,9 +238,119 @@ impl Chat {
                     break;
                 }
             }
+            clear_voice();
         }));
         cx.notify();
     }
+
+    pub fn save_voice_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.voice_input.read(cx).value().trim().to_owned();
+        if key.is_empty() {
+            return;
+        }
+        if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            self.voice_problem = Some("That doesn't look like an ElevenLabs key.".into());
+            return cx.notify();
+        }
+        let saved = cx.write_credentials(VOICE_KEY, "api-key", key.as_bytes());
+        cx.spawn_in(window, async move |chat, cx| {
+            let saved = saved.await;
+            _ = chat.update_in(cx, |chat, window, cx| {
+                match saved {
+                    Ok(()) => {
+                        chat.voice_key = Some(key);
+                        chat.voice_problem = None;
+                        chat.voice_input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                    Err(error) => {
+                        chat.voice_problem = Some(format!("Couldn't save the key: {error}").into())
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn forget_voice_key(&mut self, cx: &mut Context<Self>) {
+        let deleted = cx.delete_credentials(VOICE_KEY);
+        cx.spawn(async move |chat, cx| {
+            let deleted = deleted.await;
+            _ = chat.update(cx, |chat, cx| {
+                match deleted {
+                    Ok(()) => chat.voice_key = None,
+                    Err(error) => {
+                        chat.voice_problem =
+                            Some(format!("Couldn't remove the key: {error}").into())
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn mac_voice(text: &str) -> io::Result<Child> {
+    let mut voice = Command::new("/usr/bin/say")
+        .args(["-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(mut stdin) = voice.stdin.take() {
+        stdin.write_all(text.as_bytes())?;
+    }
+    Ok(voice)
+}
+
+// A reply is already in the encrypted record, so its text and sound aren't kept anywhere else.
+// ponytail: a request still running when this clears can leave its file until the next clear.
+pub fn clear_voice() {
+    _ = home().map(|home| fs::remove_dir_all(home.join("voice")));
+}
+
+fn voice_folder() -> io::Result<PathBuf> {
+    let folder = home()?.join("voice");
+    fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+// Turns a reply into speech with ElevenLabs and returns where the sound was saved.
+fn eleven(key: &str, text: &str, folder: &Path) -> io::Result<PathBuf> {
+    let (body, audio) = (folder.join("reply.json"), folder.join("reply.mp3"));
+    clear_voice();
+    fs::create_dir_all(folder)?;
+    fs::write(&body, serde_json::json!({ "text": text, "model_id": MODEL }).to_string())?;
+    let mut curl = Command::new("/usr/bin/curl")
+        .args(["-sS", "--fail", "--max-time", "30", "-K", "-"])
+        .args(["-H", "Content-Type: application/json", "--data-binary"])
+        .arg(format!("@{}", body.display()))
+        .arg("-o")
+        .arg(&audio)
+        .arg(format!(
+            "https://api.elevenlabs.io/v1/text-to-speech/{VOICE}?output_format=mp3_44100_128"
+        ))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // The key goes in on stdin, so it never shows in the list of running programs.
+    if let Some(mut stdin) = curl.stdin.take() {
+        stdin.write_all(format!("header = \"xi-api-key: {key}\"\n").as_bytes())?;
+    }
+    let done = curl.wait_with_output();
+    _ = fs::remove_file(&body);
+    let done = done?;
+    if done.status.success() {
+        return Ok(audio);
+    }
+    let said = String::from_utf8_lossy(&done.stderr);
+    Err(io::Error::other(match said.rsplit(' ').next().map(str::trim) {
+        Some("401") => "it turned the key down".into(),
+        Some("402" | "429") => "your ElevenLabs plan is used up for now".into(),
+        _ => said.trim().trim_start_matches("curl: ").to_owned(),
+    }))
 }
 
 fn trouble(error: &SpeechError) -> String {

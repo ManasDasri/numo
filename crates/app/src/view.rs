@@ -305,6 +305,61 @@ impl Chat {
             )
     }
 
+    // Where the user picks how calls sound.
+    fn voice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let chat = cx.entity();
+        Popover::new("voice")
+            .anchor(Anchor::BottomRight)
+            .trigger(Button::new("voice").ghost().rounded(PILL).label("Voice"))
+            .content(move |_, _, cx| {
+                let this = chat.read(cx);
+                let muted = cx.theme().muted_foreground;
+                let using = this.voice_key.is_some();
+                let (problem, input) = (this.voice_problem.clone(), this.voice_input.clone());
+                let (save, forget) = (chat.clone(), chat.clone());
+                let about = if using {
+                    "Replies are read by ElevenLabs. Each reply's text is sent to ElevenLabs to be spoken. What you say stays on this Mac."
+                } else {
+                    "Replies are read by your Mac. Add an ElevenLabs key for a more natural voice. Each reply's text is then sent to ElevenLabs. What you say stays on this Mac."
+                };
+                let choice = if using {
+                    Button::new("forget-voice")
+                        .outline()
+                        .label("Use the Mac's voice")
+                        .on_click(move |_, _, cx| forget.update(cx, |chat, cx| chat.forget_voice_key(cx)))
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .gap_2()
+                        .child(Input::new(&input).aria_label("ElevenLabs key"))
+                        .child(
+                            Button::new("save-voice")
+                                .primary()
+                                .label("Use ElevenLabs")
+                                .on_click(move |_, window, cx| {
+                                    save.update(cx, |chat, cx| chat.save_voice_key(window, cx))
+                                }),
+                        )
+                        .into_any_element()
+                };
+                v_flex()
+                    .w(px(280.))
+                    .p_1()
+                    .gap_3()
+                    .child(div().text_sm().font_medium().child("Voice"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(about),
+                    )
+                    .child(choice)
+                    .children(problem.map(|problem| {
+                        div().text_xs().text_color(cx.theme().danger).child(problem)
+                    }))
+            })
+    }
+
     // The most-used limit as a ring, which opens all of them.
     fn usage_meter(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let most = self.usage.iter().flat_map(|(_, limits)| limits).map(used);
@@ -531,6 +586,7 @@ impl Chat {
                     .child(div().text_xs().text_color(muted).child(status))
                     .child(line),
             )
+            .child(self.voice(cx))
             .child(
                 Button::new("end-call")
                     .danger()
