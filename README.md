@@ -6,7 +6,7 @@
 
 A team of bots for your Mac. Open source, private and simple.
 
-Make a bot for each kind of work: a researcher, a code fixer, one for receipts. Pick its shape and colour, name it, say what it does, and give it a soul: how it talks and what it cares about. A soul is plain Markdown, so an OpenClaw `SOUL.md` pastes straight in. Message a bot directly, or ask your main bot, which brings in the right one, checks its quotes against your files and gives you one answer. Numo is the main bot to begin with, and you can pick another.
+Make a bot for each kind of work: a researcher, a code fixer, one for receipts. Pick its shape and colour, name it, say what it does, and give it a soul: how it talks and what it cares about. A soul is plain Markdown, so an OpenClaw `SOUL.md` pastes straight in. The gear next to a bot's name opens its settings beside the chat. Message a bot directly, or ask your main bot, which brings in the right one, checks its quotes against your files and gives you one answer. Numo is the main bot to begin with, and you can pick another.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/numo-dark.jpg">

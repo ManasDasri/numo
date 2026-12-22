@@ -116,11 +116,11 @@ impl Chat {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let role = cx.new(|cx| {
             let role = TextareaState::new(window, cx).auto_grow(2, 4);
-            role.placeholder("Such as: sort receipts by month and keep a table of totals.")
+            role.placeholder("Such as: sort receipts by month")
         });
         let soul = cx.new(|cx| {
             let soul = TextareaState::new(window, cx).auto_grow(2, 4);
-            soul.placeholder("How it talks and what it cares about. A SOUL.md works too.")
+            soul.placeholder("How it talks. A SOUL.md works too.")
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -340,6 +340,29 @@ impl Chat {
         self.edit(None, ["", "", ""], Vec::new(), look, window, cx);
     }
 
+    // The settings panel beside the chat, which edits the bot on screen.
+    pub fn settings(&self) -> Option<&Editing> {
+        self.editing.as_ref().filter(|editing| editing.id.is_some())
+    }
+
+    pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings().is_some() {
+            return self.close_form(window, cx);
+        }
+        self.details = false;
+        self.change_bot(window, cx);
+    }
+
+    pub fn toggle_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings().is_some() {
+            self.close_form(window, cx);
+            self.details = true;
+        } else {
+            self.details = !self.details;
+        }
+        cx.notify();
+    }
+
     pub fn change_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.current().map(|open| open.bot.clone()) else { return };
         self.edit(
@@ -406,8 +429,23 @@ impl Chat {
         }
         match id {
             Some(id) => {
-                if let Some(job) = self.open.get(&id).and_then(|open| open.job.as_ref()) {
-                    job.edit(&name, &role, &soul, &skills, look);
+                let Some(open) = self.open.get_mut(&id) else { return };
+                match &open.job {
+                    Some(job) => job.edit(&name, &role, &soul, &skills, look),
+                    None => {
+                        let bot = &mut open.bot;
+                        (bot.name, bot.role, bot.soul) = (name, role, soul);
+                        (bot.skills, bot.look) = (skills, look);
+                        if let Some(Err(error)) = self.record.as_ref().map(|r| r.save(bot)) {
+                            self.problem = Some(format!("Couldn't save this bot: {error}").into());
+                            return cx.notify();
+                        }
+                        let saved = bot.clone();
+                        self.bots
+                            .iter_mut()
+                            .filter(|bot| bot.id == id)
+                            .for_each(|bot| *bot = saved.clone());
+                    }
                 }
                 self.close_form(window, cx);
             }
@@ -435,7 +473,8 @@ impl Chat {
     }
 
     pub fn add_folder(&mut self, _: &AddFolder, window: &mut Window, cx: &mut Context<Self>) {
-        if self.stage != Stage::Ready || self.editing.is_some() {
+        let making = self.editing.as_ref().is_some_and(|editing| editing.id.is_none());
+        if self.stage != Stage::Ready || making {
             return;
         }
         let picked = cx.prompt_for_paths(PathPromptOptions {

@@ -98,7 +98,8 @@ impl Render for Chat {
         let body = if !self.started || !ready {
             self.welcome(cx).into_any_element()
         } else {
-            let main = match (&self.editing, self.current()) {
+            let making = self.editing.as_ref().filter(|editing| editing.id.is_none());
+            let main = match (making, self.current()) {
                 (Some(editing), _) => {
                     self.form(editing, window.viewport_size(), cx).into_any_element()
                 }
@@ -108,21 +109,22 @@ impl Render for Chat {
                         .into_any_element()
                 }
             };
-            let details = self.current().filter(|_| self.details && self.editing.is_none());
+            let side = match (self.settings(), self.current()) {
+                (Some(editing), Some(open)) => Some(self.settings_panel(editing, open, cx)),
+                (None, Some(open)) if self.details => {
+                    Some(details_panel(open, open.bot.id == self.lead, cx))
+                }
+                _ => None,
+            };
             h_flex()
                 .size_full()
                 .items_stretch()
-                // A narrow window gives the whole width to the form.
-                .when(self.editing.is_none() || width >= px(960.), |row| {
+                // In a narrow window the list of bots steps aside for the form or a panel.
+                .when(width >= px(980.) || (making.is_none() && side.is_none()), |row| {
                     row.child(self.sidebar(cx))
                 })
                 .child(div().flex_1().min_w_0().child(main))
-                .children(details.map(|open| {
-                    let over = width < px(980.);
-                    details_panel(open, open.bot.id == self.lead, cx).when(over, |panel| {
-                        panel.absolute().top_0().bottom_0().right_0().shadow_lg()
-                    })
-                }))
+                .children(side)
                 .into_any_element()
         };
         div()
@@ -294,9 +296,11 @@ impl Chat {
             _ => avatar.into_any_element(),
         };
         let muted = cx.theme().muted_foreground;
-        let current = self.current == Some(id) && self.editing.is_none();
+        let current =
+            self.current == Some(id) && self.editing.as_ref().is_none_or(|e| e.id.is_some());
         h_flex()
             .id(("bot", id as usize))
+            .test_support()
             .role(Role::Button)
             .aria_label(bot.name.clone())
             .tab_index(0)
@@ -358,11 +362,14 @@ impl Chat {
         let footer = v_flex()
             .gap_2()
             .pb_4()
-            .children(problem(open.problem.clone().or(self.problem.clone()), cx))
+            .children(problem(
+                open.problem.clone().or(self.problem.clone().filter(|_| self.settings().is_none())),
+                cx,
+            ))
             .child(self.composer(open, cx));
         v_flex()
             .size_full()
-            .child(header(open, self.details, cx))
+            .child(header(open, self.details, self.settings().is_some(), cx))
             .child(div().flex_1().min_h_0().child(messages))
             .child(centered(status(open, cx)))
             .child(centered(footer))
@@ -407,18 +414,165 @@ impl Chat {
             .child(button)
     }
 
-    fn form(
+    fn settings_panel(
         &self,
         editing: &Editing,
-        room: Size<Pixels>,
+        open: &OpenBot,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let short = room.height < px(660.);
-        let (id, look, chosen) = (editing.id, editing.look, editing.skills.clone());
+    ) -> Stateful<Div> {
+        let bot = &open.bot;
+        let (id, leads) = (bot.id, bot.id == self.lead);
+        let (shapes, colors, skills) = self.pickers(editing, px(24.), px(16.), cx);
+        // Even rows: five or four shapes across, five colours across.
+        let across = px(if shapes.len() == 9 { 186. } else { 150. });
+        let unnamed = self.name.read(cx).value().trim().is_empty();
+        let muted = cx.theme().muted_foreground;
+        let title = h_flex()
+            .justify_between()
+            .child(div().text_lg().font_semibold().child("Settings"))
+            .child(
+                Button::new("close-settings")
+                    .ghost()
+                    .small()
+                    .rounded(PILL)
+                    .icon(IconName::Close)
+                    .accessibility_label("Close settings")
+                    .tooltip("Close")
+                    .on_click(cx.listener(|chat, _, window, cx| chat.close_form(window, cx))),
+            );
+        let look = h_flex().gap_4().child(face(editing.look, px(64.)).follow_mouse()).child(
+            v_flex()
+                .gap_1()
+                .child(h_flex().w(across).flex_wrap().gap(px(1.)).children(shapes))
+                .child(h_flex().w(px(146.)).flex_wrap().gap(px(1.)).children(colors)),
+        );
+        let save = h_flex()
+            .gap_2()
+            .child(
+                Button::new("cancel-settings")
+                    .flex_1()
+                    .rounded(PILL)
+                    .label("Cancel")
+                    .on_click(cx.listener(|chat, _, window, cx| chat.close_form(window, cx))),
+            )
+            .child(
+                Button::new("save-settings")
+                    .primary()
+                    .flex_1()
+                    .rounded(PILL)
+                    .label("Save")
+                    .disabled(unnamed)
+                    .on_click(cx.listener(|chat, _, window, cx| chat.save_bot(window, cx))),
+            );
+        let folder = open.job.as_ref().map(|job| job.folder());
+        let label = bot.folder.as_deref().map_or("Its own files".into(), name);
+        let small = |id: &'static str| Button::new(id).outline().small().rounded(PILL);
+        // These act at once, so they sit apart from what Save keeps.
+        let work = v_flex()
+            .gap_3()
+            .mt_2()
+            .pt_4()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                Switch::new("ask-first")
+                    .checked(bot.ask_first)
+                    .label("Ask before changing files")
+                    .on_click(cx.listener(|chat, ask, _, _| chat.set_ask_first(*ask))),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(folder.map(|folder| {
+                        small("show-folder")
+                            .icon(IconName::Folder)
+                            .label(label)
+                            .tooltip("Show in Finder")
+                            .on_click(move |_, _, cx| cx.reveal_path(&folder))
+                    }))
+                    .child(small("change-folder").label("Change folder").on_click(
+                        cx.listener(|chat, _, window, cx| chat.add_folder(&AddFolder, window, cx)),
+                    )),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .when(!leads, |row| {
+                        row.child(
+                            small("make-lead")
+                                .label("Make main bot")
+                                .tooltip("It brings in your other bots and checks their work")
+                                .on_click(
+                                    cx.listener(move |chat, _, _, cx| chat.make_lead(id, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("remove-bot")
+                                .ghost()
+                                .small()
+                                .rounded(PILL)
+                                .label("Remove")
+                                .on_click(cx.listener(move |chat, _, window, cx| {
+                                    chat.forget(id, window, cx)
+                                })),
+                        )
+                    })
+                    .when(leads, |row| {
+                        row.child(
+                            div().text_sm().text_color(muted).child("Main bot, runs your team"),
+                        )
+                    }),
+            );
+        let body = v_flex()
+            .id("settings-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_5()
+            .pb_5()
+            .gap_4()
+            .child(look)
+            .child(field("Name", Input::new(&self.name).aria_label("Name")))
+            .child(field("What it does", Textarea::new(&self.role).aria_label("What it does")))
+            .child(field("Soul", Textarea::new(&self.soul).aria_label("Soul")))
+            .child(field("Skills for code", h_flex().flex_wrap().gap_2().children(skills)))
+            .child(work);
+        // Save stays in view however short the window is.
+        let footer = v_flex()
+            .flex_none()
+            .gap_2()
+            .px_5()
+            .py_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .children(problem(self.problem.clone(), cx))
+            .child(save);
+        v_flex()
+            .id("settings")
+            .w(px(320.))
+            .flex_none()
+            .bg(cx.theme().sidebar)
+            .child(div().flex_none().px_5().pt_5().pb_4().child(title))
+            .child(body)
+            .child(footer)
+    }
+
+    // The shape, colour and skill choices, for the new-bot form and the settings panel.
+    fn pickers(
+        &self,
+        editing: &Editing,
+        shape_size: Pixels,
+        color_size: Pixels,
+        cx: &mut Context<Self>,
+    ) -> (Vec<impl IntoElement + use<>>, Vec<impl IntoElement + use<>>, [Button; 3]) {
+        let (id, look, chosen) = (editing.id, editing.look, &editing.skills);
         let ring = cx.theme().ring;
         let option = |id: (&'static str, usize), name: &'static str, chosen: bool| {
             div()
                 .id(id)
+                .test_support()
                 .role(Role::Button)
                 .aria_label(name)
                 .tab_index(0)
@@ -432,7 +586,7 @@ impl Chat {
         // Only Numo has the first shape.
         let shapes = (u8::from(id != Some(0))..SHAPES).map(|shape| {
             option(("shape", shape as usize), shape_name(shape), shape == look.shape)
-                .child(face(Look { shape, ..look }, px(38.)))
+                .child(face(Look { shape, ..look }, shape_size))
                 .on_click(
                     cx.listener(move |chat, _, _, cx| chat.choose_look(Look { shape, ..look }, cx)),
                 )
@@ -440,7 +594,7 @@ impl Chat {
         let shapes = shapes.collect::<Vec<_>>();
         let colors = (0..COLORS).map(|color| {
             option(("color", color as usize), color_name(color), color == look.color)
-                .child(div().size(px(24.)).rounded_full().bg(ink(Look { color, ..look }, cx)))
+                .child(div().size(color_size).rounded_full().bg(ink(Look { color, ..look }, cx)))
                 .on_click(
                     cx.listener(move |chat, _, _, cx| chat.choose_look(Look { color, ..look }, cx)),
                 )
@@ -453,12 +607,27 @@ impl Chat {
                 .small()
                 .rounded(PILL)
                 .label(if on { format!("✓ {name}") } else { name.into() })
+                .accessibility_label(name)
                 .on_click(cx.listener(move |chat, _, _, cx| chat.toggle_skill(skill, cx)))
         });
+        (shapes, colors, skills)
+    }
+
+    fn form(
+        &self,
+        editing: &Editing,
+        room: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let short = room.height < px(660.);
+        let (id, look) = (editing.id, editing.look);
+        let ring = cx.theme().ring;
+        let (shapes, colors, skills) = self.pickers(editing, px(38.), px(24.), cx);
         let hover = cx.theme().muted;
         let starters = STARTERS.map(|(name, role, soul, skills, look)| {
             v_flex()
                 .id(name)
+                .test_support()
                 .role(Role::Button)
                 .aria_label(name)
                 .tab_index(0)
@@ -550,9 +719,10 @@ fn field(label: &'static str, input: impl IntoElement) -> impl IntoElement {
     v_flex().w_full().gap_1p5().child(div().text_sm().font_medium().child(label)).child(input)
 }
 
-fn header(open: &OpenBot, showing: bool, cx: &mut Context<Chat>) -> impl IntoElement {
+fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> impl IntoElement {
     let pill = h_flex()
         .id("details")
+        .test_support()
         .role(Role::Button)
         .aria_label(format!("About {}", open.bot.name))
         .aria_expanded(showing)
@@ -565,16 +735,20 @@ fn header(open: &OpenBot, showing: bool, cx: &mut Context<Chat>) -> impl IntoEle
         .cursor_pointer()
         .hover(|pill| pill.bg(cx.theme().muted))
         .focus_visible(|pill| pill.border_2().border_color(cx.theme().ring))
-        .on_click(cx.listener(|chat, _, _, cx| {
-            chat.details = !chat.details;
-            cx.notify();
-        }))
+        .on_click(cx.listener(|chat, _, window, cx| chat.toggle_details(window, cx)))
         .child(face(open.bot.look, px(22.)))
         .child(div().font_medium().child(open.bot.name.clone()))
         .children(open.bot.folder.as_ref().map(|folder| {
             div().text_sm().text_color(cx.theme().muted_foreground).child(name(folder))
         }));
-    h_flex().h(HEADER).flex_none().justify_center().child(pill)
+    let gear = Button::new("settings")
+        .map(|gear| if set { gear.outline() } else { gear.ghost() })
+        .rounded(PILL)
+        .icon(IconName::Settings)
+        .accessibility_label("Settings")
+        .tooltip("Settings")
+        .on_click(cx.listener(|chat, _, window, cx| chat.toggle_settings(window, cx)));
+    h_flex().h(HEADER).flex_none().justify_center().gap_1().child(pill).child(gear)
 }
 
 fn ideas(folder: &Path) -> &'static [&'static str] {
@@ -652,7 +826,6 @@ fn status(open: &OpenBot, cx: &App) -> AnyElement {
 fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Stateful<Div> {
     let muted = cx.theme().muted_foreground;
     let bot = &open.bot;
-    let id = bot.id;
     let steps = bot.plan.steps.iter().map(|step| {
         let mark = div().size(px(9.)).mt(px(6.)).flex_none().rounded_full().border_2();
         let mark = match step.status {
@@ -670,8 +843,6 @@ fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Statefu
         h_flex().items_start().gap_3().text_sm().child(mark).child(title)
     });
     let facts = bot.plan.facts.iter().map(|fact| div().text_sm().child(fact.clone()));
-    let folder = open.job.as_ref().map(|job| job.folder());
-    let label = bot.folder.as_deref().map_or("Its own files".into(), name);
     let top = v_flex()
         .items_center()
         .text_center()
@@ -698,59 +869,16 @@ fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Statefu
             panel.child(div().pt_4().text_sm().text_color(muted).child("Keeping in mind"))
         })
         .children(facts)
-        .child(div().flex_1())
-        .child(
-            Switch::new("ask-first")
-                .checked(bot.ask_first)
-                .label("Ask before changing files")
-                .on_click(cx.listener(|chat, ask, _, _| chat.set_ask_first(*ask))),
-        )
-        .children(folder.map(|folder| {
-            h_flex().child(
-                Button::new("show-folder")
-                    .outline()
-                    .small()
-                    .rounded(PILL)
-                    .icon(IconName::Folder)
-                    .label(label)
-                    .tooltip("Show in Finder")
-                    .on_click(move |_, _, cx| cx.reveal_path(&folder)),
-            )
-        }))
-        .when(!leads, |panel| {
-            let lead = Button::new("make-lead").outline().small().rounded(PILL);
+        .when(bot.plan.steps.is_empty() && bot.plan.facts.is_empty(), |panel| {
             panel.child(
-                h_flex().child(
-                    lead.label("Make main bot")
-                        .tooltip("It brings in your other bots and checks their work")
-                        .on_click(cx.listener(move |chat, _, _, cx| chat.make_lead(id, cx))),
-                ),
+                div()
+                    .pt_4()
+                    .text_sm()
+                    .text_color(muted)
+                    .text_center()
+                    .child("Its plan shows here once it has a job with several steps."),
             )
         })
-        .child(
-            h_flex()
-                .gap_2()
-                .child(
-                    Button::new("change-bot")
-                        .outline()
-                        .small()
-                        .rounded(PILL)
-                        .label("Change")
-                        .on_click(cx.listener(|chat, _, window, cx| chat.change_bot(window, cx))),
-                )
-                .when(!leads, |row| {
-                    row.child(
-                        Button::new("remove-bot")
-                            .ghost()
-                            .small()
-                            .rounded(PILL)
-                            .label("Remove")
-                            .on_click(
-                                cx.listener(move |chat, _, window, cx| chat.forget(id, window, cx)),
-                            ),
-                    )
-                }),
-        )
 }
 
 fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
