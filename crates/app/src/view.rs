@@ -811,13 +811,13 @@ impl Chat {
             .child(div().text_sm().font_medium().child("Model and effort"))
             .child(h_flex().gap_1().children(providers));
         let note = |text: &'static str| {
-            div().flex_1().text_sm().text_color(cx.theme().muted_foreground).child(text)
+            div().flex_1().min_w_0().text_sm().text_color(cx.theme().muted_foreground).child(text)
         };
         let row = match (editing.provider, self.chatgpt) {
             (CHATGPT, Account::NotInstalled) => {
                 h_flex()
                     .gap_2()
-                    .child(note("ChatGPT bots run on Codex, OpenAI's free app."))
+                    .child(note("ChatGPT bots need Codex."))
                     .child(Button::new("get-codex").rounded(PILL).label("Get Codex").on_click(
                         |_, _, cx| cx.open_url("https://developers.openai.com/codex/cli"),
                     ))
@@ -825,9 +825,10 @@ impl Chat {
             }
             (CHATGPT, Account::SignedOut) if self.chatgpt_signing_in() => h_flex()
                 .gap_2()
-                .child(note("Finish signing in on the page that opened."))
+                .child(note("Finish sign-in in your browser."))
                 .child(
                     Button::new("cancel-chatgpt")
+                        .accessibility_label("Cancel ChatGPT sign-in")
                         .rounded(PILL)
                         .label("Cancel")
                         .on_click(cx.listener(|chat, _, _, cx| chat.cancel_chatgpt_sign_in(cx))),
