@@ -55,6 +55,7 @@ impl Drop for Call {
         if let Some(voice) = &mut self.voice {
             _ = voice.kill();
         }
+        clear_voice();
     }
 }
 
@@ -97,6 +98,7 @@ impl Chat {
             _ = voice.kill();
         }
         (call.preparing, call._voice, call.trouble) = (false, None, None);
+        clear_voice();
         if !call.waiting {
             self.listen(cx);
         }
@@ -236,8 +238,7 @@ impl Chat {
                     break;
                 }
             }
-            // The reply is already in the encrypted record, so its sound isn't kept.
-            _ = voice_folder().map(|folder| fs::remove_file(folder.join("reply.mp3")));
+            clear_voice();
         }));
         cx.notify();
     }
@@ -303,6 +304,12 @@ fn mac_voice(text: &str) -> io::Result<Child> {
     Ok(voice)
 }
 
+// A reply is already in the encrypted record, so its text and sound aren't kept anywhere else.
+// ponytail: a request still running when this clears can leave its file until the next clear.
+pub fn clear_voice() {
+    _ = home().map(|home| fs::remove_dir_all(home.join("voice")));
+}
+
 fn voice_folder() -> io::Result<PathBuf> {
     let folder = home()?.join("voice");
     fs::create_dir_all(&folder)?;
@@ -312,6 +319,8 @@ fn voice_folder() -> io::Result<PathBuf> {
 // Turns a reply into speech with ElevenLabs and returns where the sound was saved.
 fn eleven(key: &str, text: &str, folder: &Path) -> io::Result<PathBuf> {
     let (body, audio) = (folder.join("reply.json"), folder.join("reply.mp3"));
+    clear_voice();
+    fs::create_dir_all(folder)?;
     fs::write(&body, serde_json::json!({ "text": text, "model_id": MODEL }).to_string())?;
     let mut curl = Command::new("/usr/bin/curl")
         .args(["-sS", "--fail", "--max-time", "30", "-K", "-"])
@@ -330,8 +339,9 @@ fn eleven(key: &str, text: &str, folder: &Path) -> io::Result<PathBuf> {
     if let Some(mut stdin) = curl.stdin.take() {
         stdin.write_all(format!("header = \"xi-api-key: {key}\"\n").as_bytes())?;
     }
-    let done = curl.wait_with_output()?;
+    let done = curl.wait_with_output();
     _ = fs::remove_file(&body);
+    let done = done?;
     if done.status.success() {
         return Ok(audio);
     }

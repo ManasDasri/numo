@@ -239,6 +239,8 @@ impl Chat {
             return chat;
         }
         let (record, saved) = (open_record(cx), cx.read_credentials(KEY));
+        // Anything left from a call when Numo last quit or crashed.
+        crate::call::clear_voice();
         let voice = cx.read_credentials(VOICE_KEY);
         cx.spawn(async move |chat, cx| {
             let key = voice.await.ok().flatten().and_then(|(_, key)| String::from_utf8(key).ok());
