@@ -29,6 +29,8 @@ pub struct Call {
     pub waiting: bool,
     pub trouble: Option<SharedString>,
     voice: Option<Child>,
+    // What the bot is saying, so the mic can tell its echo from the user cutting in.
+    saying: String,
     // Fetching the reply's sound from ElevenLabs.
     preparing: bool,
     _pause: Option<Task<()>>,
@@ -45,6 +47,42 @@ pub enum Phase {
 impl Call {
     pub fn phase(&self) -> Phase {
         if self.voice.is_some() || self.preparing { Phase::Speaking } else { Phase::Listening }
+    }
+}
+
+impl Call {
+    fn hush(&mut self) {
+        if let Some(mut voice) = self.voice.take() {
+            _ = voice.kill();
+        }
+        (self.preparing, self._voice) = (false, None);
+        clear_voice();
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+// Speakers play into the mic, so words the bot is saying count as its echo, not the user.
+fn echo(heard: &str, saying: &str) -> bool {
+    let saying: Vec<_> = words(saying).collect();
+    words(heard).filter(|word| !saying.contains(word)).count() < 2
+}
+
+// Drops the bot's echo from the start of what the user said over it.
+fn after_echo(heard: &str, saying: &str) -> String {
+    let saying: Vec<_> = words(saying).collect();
+    let mut rest = heard;
+    loop {
+        rest = rest.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let end = rest.find(|c: char| !c.is_alphanumeric() && c != '\'').unwrap_or(rest.len());
+        if end == 0 || !saying.contains(&rest[..end].to_lowercase()) {
+            return rest.trim_end().to_owned();
+        }
+        rest = &rest[end..];
     }
 }
 
@@ -70,6 +108,7 @@ impl Chat {
             waiting: false,
             trouble: None,
             voice: None,
+            saying: String::new(),
             preparing: false,
             _pause: None,
             _ack: None,
@@ -93,11 +132,8 @@ impl Chat {
     // Tapping the bot while it talks cuts it off, and after a problem tries again.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
-        if let Some(mut voice) = call.voice.take() {
-            _ = voice.kill();
-        }
-        (call.preparing, call._voice, call.trouble) = (false, None, None);
-        clear_voice();
+        call.hush();
+        call.trouble = None;
         self.listen(cx);
         cx.notify();
     }
@@ -134,19 +170,29 @@ impl Chat {
         let Some(call) = &mut self.call else { return };
         match event {
             SpeechEvent::Partial(_) => {
+                // Talking over the bot cuts it off, but hearing its own voice doesn't.
+                if matches!(call.phase(), Phase::Speaking) {
+                    if echo(&call.hearing.read(cx).transcript(), &call.saying) {
+                        return;
+                    }
+                    call.hush();
+                }
                 let hearing = call.hearing.clone();
                 call._pause = Some(cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(PAUSE).await;
                     hearing.update(cx, |hearing, cx| hearing.stop(cx));
                 }));
             }
-            SpeechEvent::Final(text) if text.trim().is_empty() => self.listen(cx),
             SpeechEvent::Final(text) => {
+                let text = after_echo(text, &std::mem::take(&mut call.saying));
+                if text.is_empty() {
+                    return self.listen(cx);
+                }
                 let said = self
                     .open
                     .get(&call.bot)
                     .and_then(|open| open.job.as_ref())
-                    .map(|job| job.say(text.trim()));
+                    .map(|job| job.say(&text));
                 match said {
                     Some(Ok(())) => {
                         call.waiting = true;
@@ -192,13 +238,13 @@ impl Chat {
     }
 
     // Reads the text out with ElevenLabs if the user gave a key, else with the Mac's own voice,
-    // then listens again unless a reply is still coming.
+    // listening all the while so the user can talk over it.
     fn speak(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
-        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
-        if let Some(mut voice) = call.voice.take() {
-            _ = voice.kill();
-        }
+        call.hush();
+        call.saying = text.to_owned();
+        self.listen(cx);
+        let Some(call) = &mut self.call else { return };
         let voice = self.voice.clone();
         let (Some(key), Ok(folder)) = (self.voice_key.clone(), voice_folder()) else {
             return self.play(mac_voice(text), cx);
@@ -240,6 +286,9 @@ impl Chat {
                         return false;
                     }
                     call.voice = None;
+                    // What the mic heard while the bot talked was only its echo, so start afresh.
+                    call.saying.clear();
+                    call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
                     // It keeps listening while the bot works, so the user can add to the job.
                     chat.listen(cx);
                     cx.notify();
@@ -478,7 +527,7 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{refusal, spoken};
+    use super::{after_echo, echo, refusal, spoken};
 
     #[test]
     fn elevenlabs_says_why_it_refused() {
@@ -488,6 +537,21 @@ mod tests {
         assert_eq!(refusal(b"<html>", 502), "it answered 502");
         let wrong = br#"{"detail":{"message":"API key must be exactly 51 characters, got 49."}}"#;
         assert_eq!(refusal(wrong, 400), "API key must be exactly 51 characters, got 49");
+    }
+
+    #[test]
+    fn the_bots_own_voice_is_not_the_user_cutting_in() {
+        let saying = "I renamed twelve files in Receipts. Want me to sort them by month?";
+        assert!(echo("I renamed twelve files", saying));
+        assert!(echo("I renamed twelve fails", saying));
+        assert!(!echo("I renamed stop wait", saying));
+        assert!(!echo("Hold on, use the year", saying));
+        assert_eq!(
+            after_echo("I renamed twelve hold on use the year", saying),
+            "hold on use the year"
+        );
+        assert_eq!(after_echo("Twelve files", saying), "");
+        assert_eq!(after_echo("Sort them by year instead", ""), "Sort them by year instead");
     }
 
     #[test]

@@ -590,7 +590,7 @@ impl Chat {
             }
             (None, Phase::Speaking) => (
                 "Speaking".into(),
-                div().text_color(muted).child("Tap to cut in").into_any_element(),
+                div().text_color(muted).child("Talk or tap to cut in").into_any_element(),
             ),
         };
         let busy = call.waiting || matches!(call.phase(), Phase::Speaking);
