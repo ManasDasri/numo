@@ -101,6 +101,7 @@ pub struct Chat {
     // The models the user's ChatGPT plan offers, as ids and names.
     chatgpt_models: Vec<(SharedString, SharedString)>,
     chatgpt_signing_in: Option<Task<()>>,
+    chatgpt_check: Option<Task<()>>,
     pub call: Option<Call>,
     // The user's ElevenLabs key, which gives calls a natural voice.
     pub voice_key: Option<String>,
@@ -194,12 +195,15 @@ impl Chat {
                 }
                 cx.notify();
             }),
-            // Back from installing Claude Code or Codex, so look for them again.
+            // Returning from installation or browser sign-in.
             cx.observe_window_activation(window, |chat, window, cx| {
-                if window.is_window_active() && chat.stage == Stage::NoClaudeCode {
+                if !window.is_window_active() {
+                    return;
+                }
+                if chat.stage == Stage::NoClaudeCode {
                     chat.check_account(window, cx);
                 }
-                if window.is_window_active() && chat.chatgpt == Account::NotInstalled {
+                if chat.record.is_some() && chat.chatgpt != Account::SignedIn {
                     chat.check_chatgpt(window, cx);
                 }
             }),
@@ -235,6 +239,7 @@ impl Chat {
             usage: Vec::new(),
             chatgpt_models: Vec::new(),
             chatgpt_signing_in: None,
+            chatgpt_check: None,
             call: None,
             voice_key: None,
             voice_input,
@@ -392,37 +397,59 @@ impl Chat {
     // Whether Numo's own Codex is signed in to ChatGPT, and which models that plan offers.
     pub fn check_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(numo_home) = home() else { return };
-        let found = cx.background_spawn(async move {
+        // A late signed-out result must never undo a newer sign-in.
+        self.chatgpt_check = Some(cx.spawn_in(window, async move |chat, cx| {
+            let home = codex::home(&numo_home);
             let Some(codex) = codex::find() else {
-                return (Account::NotInstalled, Vec::new(), Vec::new());
+                _ = chat.update(cx, |chat, cx| {
+                    chat.chatgpt = Account::NotInstalled;
+                    cx.notify();
+                });
+                return;
             };
-            let codex_home = codex::home(&numo_home);
-            match codex::account(&codex, &codex_home) {
-                Account::SignedIn => {
-                    let models = codex::models(&codex, &codex_home).unwrap_or_default();
-                    let usage = codex::usage(&codex, &codex_home).unwrap_or_default();
-                    (Account::SignedIn, models, usage)
+            loop {
+                let (path, dir) = (codex.clone(), home.clone());
+                let account = cx.background_spawn(async move { codex::account(&path, &dir) }).await;
+                let waiting = chat.update(cx, |chat, cx| {
+                    chat.chatgpt = account;
+                    if account == Account::SignedIn {
+                        chat.chatgpt_signing_in = None;
+                    }
+                    cx.notify();
+                    chat.chatgpt_signing_in()
+                });
+                if account == Account::SignedIn {
+                    break;
                 }
-                account => (account, Vec::new(), Vec::new()),
+                if !matches!(waiting, Ok(true)) {
+                    return;
+                }
+                cx.background_executor().timer(Duration::from_secs(3)).await;
             }
-        });
-        cx.spawn_in(window, async move |chat, cx| {
-            let (account, models, usage) = found.await;
-            _ = chat.update_in(cx, |chat, window, cx| {
-                chat.chatgpt = account;
-                if !usage.is_empty() {
+            let models = {
+                let (path, dir) = (codex.clone(), home.clone());
+                cx.background_spawn(async move { codex::models(&path, &dir) }).await
+            };
+            if let Ok(models) = models {
+                _ = chat.update_in(cx, |chat, window, cx| {
+                    chat.chatgpt_models =
+                        models.into_iter().map(|(id, name)| (id.into(), name.into())).collect();
+                    chat.fill_models(window, cx);
+                    cx.notify();
+                });
+            }
+            let usage = cx.background_spawn(async move { codex::usage(&codex, &home) }).await;
+            if let Ok(usage) = usage
+                && !usage.is_empty()
+            {
+                _ = chat.update(cx, |chat, cx| {
                     if let Some(record) = &chat.record {
                         _ = record.save_usage(CHATGPT, &usage);
                     }
                     chat.set_usage(CHATGPT.into(), usage, cx);
-                }
-                let models = models.into_iter().map(|(id, name)| (id.into(), name.into()));
-                chat.chatgpt_models = models.collect();
-                chat.fill_models(window, cx);
-                cx.notify();
-            });
-        })
-        .detach();
+                });
+            }
+        }));
     }
 
     fn set_usage(&mut self, provider: String, limits: Vec<Limit>, cx: &mut Context<Self>) {
@@ -449,6 +476,11 @@ impl Chat {
                 io::Result::Ok(())
             };
             let result = result.await;
+            // Codex can report success just before a new session sees the account.
+            if result.is_ok() {
+                _ = chat.update_in(cx, |chat, window, cx| chat.check_chatgpt(window, cx));
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+            }
             _ = chat.update_in(cx, |chat, window, cx| {
                 chat.chatgpt_signing_in = None;
                 let failed =
@@ -457,6 +489,7 @@ impl Chat {
                 chat.check_chatgpt(window, cx);
             });
         }));
+        self.check_chatgpt(window, cx);
         cx.notify();
     }
 
@@ -466,6 +499,7 @@ impl Chat {
 
     pub fn cancel_chatgpt_sign_in(&mut self, cx: &mut Context<Self>) {
         self.chatgpt_signing_in = None;
+        self.chatgpt_check = None;
         cx.notify();
     }
 
