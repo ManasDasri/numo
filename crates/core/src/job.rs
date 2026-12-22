@@ -16,7 +16,8 @@ use serde_json::Value;
 
 use crate::{
     changes::{self, Batch, Change},
-    claude_code::{Event, Places, Session, Setup},
+    claude_code::{self, CHATGPT, Event, Places, Setup},
+    codex,
     door::Door,
     folder::Folder,
     mcp::{Outcome, Tools},
@@ -38,7 +39,7 @@ const HELPER_MODEL: &str = "sonnet";
 pub enum Update {
     Added(Line),
     Changed(usize, Line),
-    Bot(Bot),
+    Bot(Box<Bot>),
     Working(bool),
     Problem(String),
 }
@@ -113,8 +114,43 @@ struct Worker {
     helper: Helper,
     folder: Folder,
     brief: String,
+    provider: String,
     model: String,
     effort: String,
+}
+
+// A conversation with whichever AI the bot uses.
+enum Session {
+    Claude(claude_code::Session),
+    ChatGpt(codex::Session),
+}
+
+impl Session {
+    fn start(
+        places: &Places,
+        setup: &Setup,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> io::Result<Self> {
+        Ok(match setup.provider {
+            CHATGPT => Self::ChatGpt(codex::Session::start(places, setup, on_event)?),
+            _ => Self::Claude(claude_code::Session::start(places, setup, on_event)?),
+        })
+    }
+
+    fn send(&mut self, text: &str) -> io::Result<()> {
+        match self {
+            Self::Claude(session) => session.send(text),
+            Self::ChatGpt(session) => session.send(text),
+        }
+    }
+}
+
+// Claude helpers default to a quicker model, and ChatGPT ones to the plan's own choice.
+fn helper_model(provider: &str, model: String) -> String {
+    match (provider, model.is_empty()) {
+        (CHATGPT, _) | (_, false) => model,
+        _ => HELPER_MODEL.into(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -192,11 +228,13 @@ impl Job {
     pub fn edit(&self, edited: &Bot) {
         let mut state = self.0.state();
         let bot = &mut state.bot;
-        let new_brain = (&bot.model, &bot.effort) != (&edited.model, &edited.effort);
+        let new_brain = (&bot.provider, &bot.model, &bot.effort)
+            != (&edited.provider, &edited.model, &edited.effort);
         (bot.name, bot.role, bot.soul) =
             (edited.name.clone(), edited.role.clone(), edited.soul.clone());
         (bot.skills, bot.look) = (edited.skills.clone(), edited.look);
         (bot.model, bot.effort) = (edited.model.clone(), edited.effort.clone());
+        bot.provider = edited.provider.clone();
         self.0.save_bot(&mut state);
         if new_brain && state.session.is_some() {
             match state.working {
@@ -355,7 +393,7 @@ impl Inner {
         if let Err(error) = self.record.save(&mut state.bot) {
             (self.notify)(Update::Problem(format!("Couldn't save this job: {error}")));
         }
-        (self.notify)(Update::Bot(state.bot.clone()));
+        (self.notify)(Update::Bot(Box::new(state.bot.clone())));
     }
 
     fn set_working(&self, state: &mut State, working: bool) {
@@ -379,6 +417,7 @@ impl Inner {
         let session = Session::start(
             &self.places,
             &Setup {
+                provider: &state.bot.provider,
                 door: door.path(),
                 prompt: prompts::LEAD,
                 model: Some(state.bot.model.as_str()).filter(|m| !m.is_empty()),
@@ -611,8 +650,11 @@ impl Inner {
     fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
         let Some(name) = task.bot else {
             let helper = Helper { name: task.name, look: None, state: HelperState::Waiting };
-            let (model, effort) = (HELPER_MODEL.into(), String::new());
-            return Ok(Worker { helper, folder: folder.clone(), brief: task.brief, model, effort });
+            // Works on the same AI as the bot that asked.
+            let provider = self.state().bot.provider.clone();
+            let model = helper_model(&provider, String::new());
+            let (folder, brief, effort) = (folder.clone(), task.brief, String::new());
+            return Ok(Worker { helper, folder, brief, provider, model, effort });
         };
         if !self.leads(from) {
             return Err(
@@ -630,8 +672,8 @@ impl Inner {
         let brief =
             format!("You are {}. Your usual job: {job}{soul}\n\n{skills}{}", bot.name, task.brief);
         let helper = Helper { name: bot.name, look: Some(bot.look), state: HelperState::Waiting };
-        let model = Some(bot.model).filter(|m| !m.is_empty()).unwrap_or(HELPER_MODEL.into());
-        Ok(Worker { helper, folder, brief, model, effort: bot.effort })
+        let model = helper_model(&bot.provider, bot.model);
+        Ok(Worker { helper, folder, brief, provider: bot.provider, model, effort: bot.effort })
     }
 
     fn delegate(self: &Arc<Self>, run: usize, folder: &Folder, tasks: Vec<Task>) -> Outcome {
@@ -713,9 +755,10 @@ impl Inner {
         let tools = Tools { list: prompts::helper_tools(), call: Box::new(call) };
         let door = self.new_door(tools).map_err(|e| e.to_string())?;
         let setup = Setup {
+            provider: &task.provider,
             door: door.path(),
             prompt: prompts::HELPER,
-            model: Some(&task.model),
+            model: Some(task.model.as_str()).filter(|m| !m.is_empty()),
             effort: Some(task.effort.as_str()).filter(|e| !e.is_empty()),
             dollars: HELPER_DOLLARS,
         };

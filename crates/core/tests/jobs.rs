@@ -49,6 +49,7 @@ impl Bench {
             home: self.base.join("home"),
             numo: "unused".into(),
             claude: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py"),
+            codex: None,
             api_key: self.api_key.clone(),
         };
         let notify = move |update| _ = sender.send(update);

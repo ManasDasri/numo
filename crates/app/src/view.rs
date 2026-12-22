@@ -15,7 +15,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use numo_core::{
-    Answer, Batch, Bot, Card, Change, Helper, HelperState, Line, Look, SKILLS, Status, now,
+    Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, Line, Look, PROVIDERS, SKILLS,
+    Status, claude_code::Account, now,
 };
 
 use crate::{
@@ -548,7 +549,7 @@ impl Chat {
             .child(field("Name", Input::new(&self.name).aria_label("Name")))
             .child(field("What it does", Textarea::new(&self.role).aria_label("What it does")))
             .child(field("Soul", Textarea::new(&self.soul).aria_label("Soul")))
-            .child(field("Model and effort", self.brain()))
+            .child(self.brain(editing, cx))
             .child(field("Skills for code", h_flex().flex_wrap().gap_2().children(skills)))
             .child(work);
         // Save stays in view however short the window is.
@@ -572,11 +573,62 @@ impl Chat {
     }
 
     // Which Claude model the bot thinks with, and how hard.
-    fn brain(&self) -> impl IntoElement {
-        h_flex()
-            .gap_2()
-            .child(div().flex_1().child(Select::new(&self.model).accessibility_label("Model")))
-            .child(div().flex_1().child(Select::new(&self.effort).accessibility_label("Effort")))
+    // Which AI the bot thinks with, which of its models, and how hard. Codex runs ChatGPT.
+    fn brain(&self, editing: &Editing, cx: &mut Context<Self>) -> impl IntoElement {
+        let providers = PROVIDERS.map(|(id, name)| {
+            Button::new(id)
+                .xsmall()
+                .rounded(PILL)
+                .label(name)
+                .map(
+                    |button| if editing.provider == id { button.primary() } else { button.ghost() },
+                )
+                .on_click(
+                    cx.listener(move |chat, _, window, cx| chat.choose_provider(id, window, cx)),
+                )
+        });
+        let label = h_flex()
+            .justify_between()
+            .child(div().text_sm().font_medium().child("Model and effort"))
+            .child(h_flex().gap_1().children(providers));
+        let note = |text: &'static str| {
+            div().flex_1().text_sm().text_color(cx.theme().muted_foreground).child(text)
+        };
+        let row = match (editing.provider, self.chatgpt) {
+            (CHATGPT, Account::NotInstalled) => {
+                h_flex()
+                    .gap_2()
+                    .child(note("ChatGPT bots run on Codex, OpenAI's free app."))
+                    .child(Button::new("get-codex").rounded(PILL).label("Get Codex").on_click(
+                        |_, _, cx| cx.open_url("https://developers.openai.com/codex/cli"),
+                    ))
+                    .into_any_element()
+            }
+            (CHATGPT, Account::SignedOut) if self.chatgpt_signing_in() => h_flex()
+                .gap_2()
+                .child(note("Finish signing in on the page that opened."))
+                .child(
+                    Button::new("cancel-chatgpt")
+                        .rounded(PILL)
+                        .label("Cancel")
+                        .on_click(cx.listener(|chat, _, _, cx| chat.cancel_chatgpt_sign_in(cx))),
+                )
+                .into_any_element(),
+            (CHATGPT, Account::SignedOut) => Button::new("chatgpt-sign-in")
+                .w_full()
+                .rounded(PILL)
+                .label("Continue with ChatGPT")
+                .on_click(cx.listener(|chat, _, window, cx| chat.sign_in_chatgpt(window, cx)))
+                .into_any_element(),
+            _ => h_flex()
+                .gap_2()
+                .child(div().flex_1().child(Select::new(&self.model).accessibility_label("Model")))
+                .child(
+                    div().flex_1().child(Select::new(&self.effort).accessibility_label("Effort")),
+                )
+                .into_any_element(),
+        };
+        v_flex().w_full().gap_1p5().child(label).child(row)
     }
 
     // The shape, colour and skill choices, for the new-bot form and the settings panel.
@@ -729,7 +781,7 @@ impl Chat {
             .child(field("Name", Input::new(&self.name).aria_label("Name")))
             .child(field("What it does", Textarea::new(&self.role).aria_label("What it does")))
             .child(field("Soul", Textarea::new(&self.soul).aria_label("Soul")))
-            .child(field("Model and effort", self.brain()))
+            .child(self.brain(editing, cx))
             .child(field("Skills for code", h_flex().flex_wrap().gap_2().children(skills)))
             .children(problem(self.problem.clone(), cx))
             .child(buttons);

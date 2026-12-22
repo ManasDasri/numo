@@ -83,7 +83,8 @@ pub struct Bot {
     pub soul: String,
     pub skills: Vec<String>,
     pub look: Look,
-    // Empty means Claude Code's own choice.
+    // Claude unless it's ChatGPT. An empty model means the provider's own choice.
+    pub provider: String,
     pub model: String,
     pub effort: String,
     // Without one, the bot has only a private folder for files it makes.
@@ -95,7 +96,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 6] = [
+const HISTORY: [&str; 7] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -135,6 +136,7 @@ const HISTORY: [&str; 6] = [
      UPDATE bots SET soul = 'Calm and direct. Says what it found before what it did. Likes small changes and clear names, and says so when it isn''t sure.' WHERE id = 0;",
     "ALTER TABLE bots ADD COLUMN model TEXT NOT NULL DEFAULT '';
      ALTER TABLE bots ADD COLUMN effort TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE bots ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude';",
 ];
 // What an unencrypted database starts with.
 const PLAIN: &[u8] = b"SQLite format 3\0";
@@ -177,8 +179,9 @@ impl Record {
     pub fn create(&self, new: &Bot) -> Result<Bot> {
         let database = self.database.lock().unwrap();
         database.execute(
-            "INSERT INTO bots (name, role, soul, skills, shape, color, model, effort, folder, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9)",
+            "INSERT INTO bots (name, role, soul, skills, shape, color, model, effort, provider, folder,
+                 updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10)",
             params![
                 new.name,
                 new.role,
@@ -188,6 +191,7 @@ impl Record {
                 new.look.color,
                 new.model,
                 new.effort,
+                new.provider,
                 now()
             ],
         )?;
@@ -201,7 +205,7 @@ impl Record {
         let database = self.database.lock().unwrap();
         let mut query = database.prepare(
             "SELECT id, name, role, soul, shape, color, folder, latest, plan, ask_first, updated, skills,
-                 model, effort
+                 model, effort, provider
              FROM bots ORDER BY leads DESC, updated DESC, id DESC",
         )?;
         let bots = query.query_map([], |row| {
@@ -219,6 +223,7 @@ impl Record {
                 skills: from_json(&row.get::<_, String>(11)?)?,
                 model: row.get(12)?,
                 effort: row.get(13)?,
+                provider: row.get(14)?,
             })
         })?;
         bots.collect()
@@ -235,7 +240,7 @@ impl Record {
         self.database.lock().unwrap().execute(
             "UPDATE bots SET name = ?2, role = ?3, soul = ?4, shape = ?5, color = ?6, folder = ?7,
                  latest = ?8, plan = ?9, ask_first = ?10, updated = ?11, skills = ?12, model = ?13,
-                 effort = ?14
+                 effort = ?14, provider = ?15
              WHERE id = ?1",
             params![
                 bot.id,
@@ -252,6 +257,7 @@ impl Record {
                 json(&bot.skills),
                 bot.model,
                 bot.effort,
+                bot.provider,
             ],
         )?;
         Ok(())
