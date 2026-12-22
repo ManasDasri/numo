@@ -320,7 +320,7 @@ impl Chat {
                 let about = if using {
                     "Pick a voice to hear it. Each reply's text is sent to ElevenLabs to be spoken. What you say stays on this Mac."
                 } else {
-                    "Replies are read by your Mac. Add an ElevenLabs key for a more natural voice. Each reply's text is then sent to ElevenLabs. What you say stays on this Mac."
+                    "Replies are read by your Mac. For a more natural voice, make an ElevenLabs key with Text to Speech set to Access and Voices set to Read, and paste it here. Each reply's text is then sent to ElevenLabs. What you say stays on this Mac."
                 };
                 let choice = if using {
                     let picked = this.voice.clone();
@@ -507,11 +507,17 @@ impl Chat {
                 cx,
             ))
             .child(self.composer(open, cx));
+        // On a call the call bar shows what the bot is doing, so it isn't shown twice.
+        let on_call = self.call.as_ref().is_some_and(|call| call.bot == open.bot.id);
         v_flex()
             .size_full()
             .child(header(open, self.details, self.settings().is_some(), cx))
             .child(div().flex_1().min_h_0().child(messages))
-            .child(centered(status(open, cx)))
+            .child(centered(if on_call {
+                div().h_2().into_any_element()
+            } else {
+                status(open, cx)
+            }))
             .child(centered(footer))
     }
 
@@ -580,7 +586,7 @@ impl Chat {
                 (listening, dither_meter(call.hearing.clone(), ink).into_any_element())
             }
             (None, Phase::Listening) => {
-                (listening, div().truncate().child(heard).into_any_element())
+                (listening, div().line_clamp(2).child(latest(&heard)).into_any_element())
             }
             (None, Phase::Speaking) => (
                 "Speaking".into(),
@@ -1089,6 +1095,18 @@ fn dither_meter(hearing: Entity<SpeechState>, color: Hsla) -> impl IntoElement {
         window.request_animation_frame();
     };
     canvas(|_, _, _| (), paint).w_full().h(px(18.))
+}
+
+// The end of what the user is saying, which is the part they're watching for.
+fn latest(heard: &str) -> String {
+    const KEEP: usize = 90;
+    let count = heard.chars().count();
+    if count <= KEEP {
+        return heard.to_owned();
+    }
+    let tail: String = heard.chars().skip(count - KEEP).collect();
+    let tail = tail.split_once(' ').map_or(tail.as_str(), |(_, rest)| rest);
+    format!("…{tail}")
 }
 
 fn level(button: Button) -> impl IntoElement {
