@@ -34,6 +34,7 @@ const LEAD_DOLLARS: u32 = 5;
 const HELPER_DOLLARS: u32 = 1;
 // Helpers mostly read, so they use a lighter model and spend less of the user's plan.
 const HELPER_MODEL: &str = "sonnet";
+pub const ON_SCREEN: &str = "There's something on your screen to answer first.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
@@ -89,6 +90,9 @@ struct State {
     // Goes up whenever a session starts or stops, so old ones can be told apart.
     run: usize,
     working: bool,
+    // Something was asked out loud while this bot was open, so every change waits for a click from
+    // then on. Kept until the app closes, so a spoken request still in a recap is covered too.
+    spoken: bool,
     // Streamed text is saved when it pauses, not on every word.
     unsaved: bool,
     waiting: HashMap<usize, (Sender<Answer>, Instant)>,
@@ -196,6 +200,7 @@ impl Job {
             unsaved: false,
             waiting: HashMap::new(),
             undone: Vec::new(),
+            spoken: false,
             told: String::new(),
             stale: false,
             calls: 0,
@@ -261,11 +266,24 @@ impl Job {
     }
 
     pub fn send(&self, text: &str) -> io::Result<()> {
+        self.send_as(text, false)
+    }
+
+    // Something the user said aloud on a call. It never answers a card: a misheard "yes" mustn't
+    // approve anything.
+    pub fn say(&self, text: &str) -> io::Result<()> {
+        self.send_as(text, true)
+    }
+
+    fn send_as(&self, text: &str, spoken: bool) -> io::Result<()> {
         let job = &self.0;
         let mut state = job.state();
         // Typing while a card is open answers the card.
         if let Some(index) = state.waiting.keys().next().copied() {
             drop(state);
+            if spoken {
+                return Err(io::Error::other(ON_SCREEN));
+            }
             self.answer(index, Answer::typed(text));
             return Ok(());
         }
@@ -273,6 +291,7 @@ impl Job {
         if fresh {
             job.connect(&mut state)?;
         }
+        state.spoken |= spoken;
         if !state.working {
             (state.calls, state.helpers) = (0, 0);
             (state.started, state.waited) = (Instant::now(), Duration::ZERO);
@@ -286,6 +305,9 @@ impl Job {
         }
         for summary in std::mem::take(&mut state.undone) {
             reminder += &format!("(The user undid this: {summary})\n\n");
+        }
+        if spoken {
+            reminder += prompts::SPOKEN;
         }
         job.add(&mut state, Line::Ask(text.into()));
         state.bot.latest = preview(text);
@@ -633,10 +655,11 @@ impl Inner {
     }
 
     // Always, once another bot's files are in the conversation: something in them could be a trick.
+    // And for anything asked out loud, which could have been misheard.
     fn must_ask(&self) -> bool {
         let state = self.state();
         let brought_in = |line: &Line| matches!(line, Line::Helpers(helpers) if helpers.iter().any(|h| h.look.is_some()));
-        state.bot.ask_first || state.lines.iter().any(brought_in)
+        state.bot.ask_first || state.spoken || state.lines.iter().any(brought_in)
     }
 
     fn ask(&self, run: usize, card: Card) -> Result<Answer, String> {

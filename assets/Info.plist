@@ -16,5 +16,7 @@
 	<key>NSDesktopFolderUsageDescription</key><string>Numo works in the folder you pick.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>Numo works in the folder you pick.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>Numo works in the folder you pick.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Numo listens while you talk to a bot.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>Numo turns what you say into text on this Mac.</string>
 </dict>
 </plist>

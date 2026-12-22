@@ -23,6 +23,7 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey, UsePlan,
+    call::Call,
     face::{COLORS, SHAPES},
 };
 
@@ -100,6 +101,7 @@ pub struct Chat {
     // The models the user's ChatGPT plan offers, as ids and names.
     chatgpt_models: Vec<(SharedString, SharedString)>,
     chatgpt_signing_in: Option<Task<()>>,
+    pub call: Option<Call>,
     _subscriptions: [Subscription; 9],
 }
 
@@ -219,6 +221,7 @@ impl Chat {
             usage: Vec::new(),
             chatgpt_models: Vec::new(),
             chatgpt_signing_in: None,
+            call: None,
             _subscriptions: subscriptions,
         };
         chat.fit(window, cx);
@@ -297,6 +300,9 @@ impl Chat {
                     Account::SignedOut => Stage::SignedOut,
                     Account::SignedIn => Stage::Ready,
                 };
+                if chat.stage != Stage::Ready {
+                    chat.end_call(cx);
+                }
                 if chat.stage == Stage::Ready && chat.current.is_none() {
                     chat.open_bot(chat.lead, window, cx);
                 }
@@ -309,6 +315,7 @@ impl Chat {
     pub fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::SigningIn;
         self.problem = None;
+        self.end_call(cx);
         cx.notify();
         // Replacing or dropping this task also ends the sign-in it was waiting for.
         self.signing_in = Some(cx.spawn_in(window, async move |chat, cx| {
@@ -473,6 +480,7 @@ impl Chat {
     pub fn enter_key(&mut self, _: &UseKey, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::EnterKey;
         self.problem = None;
+        self.end_call(cx);
         self.key.update(cx, |key, cx| key.focus(window, cx));
         cx.notify();
     }
@@ -518,6 +526,8 @@ impl Chat {
         if self.stage != Stage::Ready {
             return;
         }
+        // The new bot form hides the call, so the call ends rather than listening unseen.
+        self.end_call(cx);
         let made = self.bots.len() as u8;
         let look = Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % (COLORS - 1) };
         self.edit(None, &Bot { look, ..Bot::default() }, window, cx);
@@ -696,6 +706,10 @@ impl Chat {
 
     pub fn open_bot(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         (self.problem, self.editing) = (None, None);
+        // A call only listens while its bot is on screen.
+        if self.call.as_ref().is_some_and(|call| call.bot != id) {
+            self.end_call(cx);
+        }
         if !self.open.contains_key(&id) {
             match self.load(id, cx) {
                 Ok(open) => _ = self.open.insert(id, open),
@@ -747,6 +761,7 @@ impl Chat {
         if let Update::Usage(provider, limits) = update {
             return self.set_usage(provider, limits, cx);
         }
+        self.call_heard(id, &update, cx);
         let Some(open) = self.open.get_mut(&id) else { return };
         let showing = self.current == Some(id);
         match update {
@@ -852,6 +867,9 @@ impl Chat {
             _ = chat.update_in(cx, |chat, window, cx| {
                 // Closing it first stops any work still going on.
                 chat.open.remove(&id);
+                if chat.call.as_ref().is_some_and(|call| call.bot == id) {
+                    chat.end_call(cx);
+                }
                 let forgotten = chat.record.as_ref().map(|record| record.forget(id));
                 if let Some(Err(error)) = forgotten {
                     chat.problem = Some(format!("Couldn't remove this bot: {error}").into());

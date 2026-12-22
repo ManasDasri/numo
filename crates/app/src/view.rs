@@ -10,6 +10,7 @@ use gpui_kit::component::{
     popover::Popover,
     progress::ProgressCircle,
     select::Select,
+    speech::SpeechWaveform,
     switch::Switch,
     text::TextView,
     tooltip::Tooltip,
@@ -23,6 +24,7 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey,
+    call::{Call, Phase},
     chat::{Chat, Editing, OpenBot, Stage},
     face::{COLORS, SHAPES, color_name, face, ink, shape_name},
 };
@@ -428,7 +430,10 @@ impl Chat {
             .child(centered(footer))
     }
 
-    fn composer(&self, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
+    fn composer(&self, open: &OpenBot, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(call) = self.call.as_ref().filter(|call| call.bot == open.bot.id) {
+            return self.call_bar(call, open, cx).into_any_element();
+        }
         let empty = self.composer.read(cx).value().trim().is_empty();
         let button = Button::new("send").primary().rounded(PILL);
         let button = if open.working && empty {
@@ -449,6 +454,12 @@ impl Chat {
             .icon(IconName::Plus)
             .tooltip(if open.bot.folder.is_some() { "Change folder" } else { "Add a folder" })
             .on_click(cx.listener(|chat, _, window, cx| chat.add_folder(&AddFolder, window, cx)));
+        let talk = Button::new("talk")
+            .ghost()
+            .rounded(PILL)
+            .icon(IconName::Mic)
+            .tooltip(format!("Talk to {}", open.bot.name))
+            .on_click(cx.listener(|chat, _, _, cx| chat.start_call(cx)));
         let label = format!("Message {}", open.bot.name);
         h_flex()
             .items_end()
@@ -464,7 +475,69 @@ impl Chat {
                     .min_w_0()
                     .child(Textarea::new(&self.composer).appearance(false).aria_label(label)),
             )
+            .when(empty, |bar| bar.child(level(talk)))
             .child(level(button))
+            .into_any_element()
+    }
+
+    // The message box while the user talks to the bot out loud.
+    fn call_bar(&self, call: &Call, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let heard = call.hearing.read(cx).transcript();
+        let (status, line): (SharedString, AnyElement) = match (&call.trouble, call.phase()) {
+            (Some(trouble), _) => {
+                ("Tap to try again".into(), div().child(trouble.clone()).into_any_element())
+            }
+            (None, Phase::Listening) if heard.is_empty() => (
+                "Listening".into(),
+                SpeechWaveform::new(&call.hearing).liquid().w_full().into_any_element(),
+            ),
+            (None, Phase::Listening) => {
+                ("Listening".into(), div().truncate().child(heard).into_any_element())
+            }
+            (None, Phase::Thinking) => {
+                (open.doing(), div().text_color(muted).truncate().child(heard).into_any_element())
+            }
+            (None, Phase::Speaking) => (
+                "Speaking".into(),
+                div().text_color(muted).child("Tap to cut in").into_any_element(),
+            ),
+        };
+        let speaking = matches!(call.phase(), Phase::Speaking);
+        let bot = face(open.bot.look, px(30.));
+        let bot = if speaking { bot.hopping().into_any_element() } else { bot.into_any_element() };
+        h_flex()
+            .id("call")
+            .gap_3()
+            .p(px(6.))
+            .pl_3()
+            .min_h(px(49.))
+            .rounded(px(24.))
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .id("call-bot")
+                    .flex_none()
+                    .cursor_pointer()
+                    .child(bot)
+                    .on_click(cx.listener(|chat, _, _, cx| chat.interrupt(cx))),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .child(div().text_xs().text_color(muted).child(status))
+                    .child(line),
+            )
+            .child(
+                Button::new("end-call")
+                    .danger()
+                    .rounded(PILL)
+                    .label("End")
+                    .on_click(cx.listener(|chat, _, _, cx| chat.end_call(cx))),
+            )
     }
 
     fn settings_panel(
