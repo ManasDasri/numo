@@ -10,7 +10,7 @@ use gpui_kit::component::{
     popover::Popover,
     progress::ProgressCircle,
     select::Select,
-    speech::SpeechWaveform,
+    speech::SpeechState,
     switch::Switch,
     text::TextView,
     tooltip::Tooltip,
@@ -26,7 +26,7 @@ use crate::{
     AddFolder, NewBot, Stop, UseKey,
     call::{Call, Phase},
     chat::{Chat, Editing, OpenBot, Stage},
-    face::{COLORS, SHAPES, color_name, face, ink, shape_name},
+    face::{BAYER, COLORS, SHAPES, color_name, face, ink, shape_name},
 };
 
 const COLUMN: Pixels = px(760.);
@@ -318,15 +318,45 @@ impl Chat {
                 let (problem, input) = (this.voice_problem.clone(), this.voice_input.clone());
                 let (save, forget) = (chat.clone(), chat.clone());
                 let about = if using {
-                    "Replies are read by ElevenLabs. Each reply's text is sent to ElevenLabs to be spoken. What you say stays on this Mac."
+                    "Pick a voice to hear it. Each reply's text is sent to ElevenLabs to be spoken. What you say stays on this Mac."
                 } else {
                     "Replies are read by your Mac. Add an ElevenLabs key for a more natural voice. Each reply's text is then sent to ElevenLabs. What you say stays on this Mac."
                 };
                 let choice = if using {
-                    Button::new("forget-voice")
-                        .outline()
-                        .label("Use the Mac's voice")
-                        .on_click(move |_, _, cx| forget.update(cx, |chat, cx| chat.forget_voice_key(cx)))
+                    let picked = this.voice.clone();
+                    let voices = this.voices.iter().enumerate().map(|(index, (id, name))| {
+                        let (chat, id, name) = (chat.clone(), id.clone(), name.clone());
+                        let button = Button::new(("voice-choice", index))
+                            .w_full()
+                            .small()
+                            .label(name.clone())
+                            .on_click(move |_, _, cx| {
+                                let (id, name) = (id.clone(), name.clone());
+                                chat.update(cx, |chat, cx| chat.choose_voice(id, &name, cx))
+                            });
+                        if *this.voices[index].0 == *picked { button.primary() } else { button.ghost() }
+                    });
+                    let loading = this.voices.is_empty() && problem.is_none();
+                    v_flex()
+                        .gap_2()
+                        .when(loading, |list| {
+                            list.child(div().text_xs().text_color(muted).child("Getting your voices…"))
+                        })
+                        .child(
+                            v_flex()
+                                .id("voices")
+                                .max_h(px(176.))
+                                .overflow_y_scroll()
+                                .children(voices),
+                        )
+                        .child(
+                            Button::new("forget-voice")
+                                .outline()
+                                .label("Use the Mac's voice")
+                                .on_click(move |_, _, cx| {
+                                    forget.update(cx, |chat, cx| chat.forget_voice_key(cx))
+                                }),
+                        )
                         .into_any_element()
                 } else {
                     v_flex()
@@ -539,28 +569,27 @@ impl Chat {
     fn call_bar(&self, call: &Call, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let heard = call.hearing.read(cx).transcript();
+        // While the bot works it still listens, so the user can add to the job.
+        let listening: SharedString = if call.waiting { open.doing() } else { "Listening".into() };
         let (status, line): (SharedString, AnyElement) = match (&call.trouble, call.phase()) {
             (Some(trouble), _) => {
                 ("Tap to try again".into(), div().child(trouble.clone()).into_any_element())
             }
-            (None, Phase::Listening) if heard.is_empty() => (
-                "Listening".into(),
-                SpeechWaveform::new(&call.hearing).liquid().w_full().into_any_element(),
-            ),
-            (None, Phase::Listening) => {
-                ("Listening".into(), div().truncate().child(heard).into_any_element())
+            (None, Phase::Listening) if heard.is_empty() => {
+                let ink = ink(open.bot.look, cx);
+                (listening, dither_meter(call.hearing.clone(), ink).into_any_element())
             }
-            (None, Phase::Thinking) => {
-                (open.doing(), div().text_color(muted).truncate().child(heard).into_any_element())
+            (None, Phase::Listening) => {
+                (listening, div().truncate().child(heard).into_any_element())
             }
             (None, Phase::Speaking) => (
                 "Speaking".into(),
                 div().text_color(muted).child("Tap to cut in").into_any_element(),
             ),
         };
-        let speaking = matches!(call.phase(), Phase::Speaking);
+        let busy = call.waiting || matches!(call.phase(), Phase::Speaking);
         let bot = face(open.bot.look, px(30.));
-        let bot = if speaking { bot.hopping().into_any_element() } else { bot.into_any_element() };
+        let bot = if busy { bot.hopping().into_any_element() } else { bot.into_any_element() };
         h_flex()
             .id("call")
             .gap_3()
@@ -1034,6 +1063,34 @@ fn until(seconds: i64) -> String {
 }
 
 // As tall as one line of the message box, so a button sits level with the text beside it.
+// What the microphone hears as columns of 1-bit dots, newest on the right and taller when louder.
+// In silence it settles to a dotted line.
+fn dither_meter(hearing: Entity<SpeechState>, color: Hsla) -> impl IntoElement {
+    const CELL: f32 = 3.;
+    let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
+        let levels: Vec<f32> = hearing.read(cx).levels().collect();
+        let across = (f32::from(bounds.size.width) / CELL) as usize;
+        let down = (f32::from(bounds.size.height) / CELL) as usize;
+        for x in 0..across {
+            let level = levels.get(x * levels.len() / across.max(1)).copied().unwrap_or(0.);
+            for y in 0..down {
+                let from_middle = ((y as f32 + 0.5) / down as f32 * 2. - 1.).abs();
+                let line = if from_middle < 1.01 / down as f32 { 0.4 } else { 0. };
+                let density = ((level * 1.3 - from_middle) * 3.).max(line);
+                if density > (BAYER[y % 4][x % 4] + 0.5) / 16. {
+                    let at = bounds.origin + point(px(x as f32 * CELL), px(y as f32 * CELL));
+                    window.paint_quad(fill(
+                        Bounds::new(at, size(px(CELL - 1.), px(CELL - 1.))),
+                        color,
+                    ));
+                }
+            }
+        }
+        window.request_animation_frame();
+    };
+    canvas(|_, _, _| (), paint).w_full().h(px(18.))
+}
+
 fn level(button: Button) -> impl IntoElement {
     div().h(px(35.)).flex().items_center().child(button)
 }

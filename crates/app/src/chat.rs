@@ -23,7 +23,7 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey, UsePlan,
-    call::{Call, VOICE_KEY},
+    call::{Call, VOICE, VOICE_KEY},
     face::{COLORS, SHAPES},
 };
 
@@ -106,6 +106,9 @@ pub struct Chat {
     pub voice_key: Option<String>,
     pub voice_input: Entity<InputState>,
     pub voice_problem: Option<SharedString>,
+    // The ElevenLabs voice calls use, and the ones the user's account offers as ids and names.
+    pub voice: String,
+    pub voices: Vec<(String, String)>,
     _subscriptions: [Subscription; 9],
 }
 
@@ -231,6 +234,8 @@ impl Chat {
             voice_key: None,
             voice_input,
             voice_problem: None,
+            voice: VOICE.into(),
+            voices: Vec::new(),
             _subscriptions: subscriptions,
         };
         chat.fit(window, cx);
@@ -243,8 +248,24 @@ impl Chat {
         crate::call::clear_voice();
         let voice = cx.read_credentials(VOICE_KEY);
         cx.spawn(async move |chat, cx| {
-            let key = voice.await.ok().flatten().and_then(|(_, key)| String::from_utf8(key).ok());
-            _ = chat.update(cx, |chat, _| chat.voice_key = key);
+            let saved = voice.await.ok().flatten();
+            let Some((voice, key)) =
+                saved.and_then(|(voice, key)| Some((voice, String::from_utf8(key).ok()?)))
+            else {
+                return;
+            };
+            _ = chat.update(cx, |chat, _| {
+                // Keys saved before voices could be picked were kept as "api-key".
+                if voice != "api-key" {
+                    chat.voice = voice;
+                }
+                chat.voice_key = Some(key.clone());
+            });
+            let listed = cx.background_spawn(async move { crate::call::voices(&key) }).await;
+            _ = chat.update(cx, |chat, cx| {
+                chat.voices = listed.unwrap_or_default();
+                cx.notify();
+            });
         })
         .detach();
         cx.spawn_in(window, async move |chat, cx| {
