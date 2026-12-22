@@ -251,7 +251,13 @@ impl Chat {
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.bots.iter().map(|bot| self.bot_row(bot, cx)).collect::<Vec<_>>();
+        let jobs = self.open.values().filter(|open| open.working);
+        let helpers = active_helpers(jobs.flat_map(|open| &open.lines));
+        let rows = self
+            .bots
+            .iter()
+            .map(|bot| self.bot_row(bot, helpers.get(&bot.id).copied(), cx))
+            .collect::<Vec<_>>();
         let alone = self.bots.len() < 2 && self.editing.is_none();
         v_flex()
             .w(px(272.))
@@ -389,22 +395,26 @@ impl Chat {
             .content(move |_, _, cx| div().w(px(248.)).p_1().child(usage(shown.clone(), cx)))
     }
 
-    fn bot_row(&self, bot: &Bot, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn bot_row(
+        &self,
+        bot: &Bot,
+        helper: Option<&HelperState>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let id = bot.id;
         let open = self.open.get(&id).filter(|open| open.working);
         let asking = open.is_some_and(|open| open.asking().is_some());
-        let latest: SharedString = match open {
-            Some(open) => open.doing(),
-            None if !bot.latest.is_empty() => bot.latest.clone().into(),
-            None if id == self.lead => "Runs your team".into(),
-            None => "Ready for a job".into(),
+        let (latest, hopping): (SharedString, bool) = match (open, helper) {
+            (Some(open), _) => (open.doing(), !asking),
+            (_, Some(HelperState::Working)) => ("Reading".into(), true),
+            (_, Some(HelperState::Waiting)) => ("Waiting for a turn".into(), false),
+            _ if !bot.latest.is_empty() => (bot.latest.clone().into(), false),
+            _ if id == self.lead => ("Runs your team".into(), false),
+            _ => ("Ready for a job".into(), false),
         };
         let when = if bot.latest.is_empty() { String::new() } else { ago(now() - bot.updated) };
         let avatar = face(bot.look, px(40.));
-        let avatar = match open {
-            Some(_) if !asking => avatar.hopping().into_any_element(),
-            _ => avatar.into_any_element(),
-        };
+        let avatar = if hopping { avatar.hopping() } else { avatar };
         let muted = cx.theme().muted_foreground;
         let current =
             self.current == Some(id) && self.editing.as_ref().is_none_or(|e| e.id.is_some());
@@ -1246,6 +1256,29 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
     centered(h_flex().w_full().py(px(2.)).child(content)).into_any_element()
 }
 
+// A bot can be reading one assignment while another waits.
+fn active_helpers<'a>(
+    lines: impl Iterator<Item = &'a Line>,
+) -> std::collections::HashMap<i64, &'a HelperState> {
+    let mut active = std::collections::HashMap::new();
+    for line in lines {
+        let Line::Helpers(helpers) = line else { continue };
+        for helper in helpers {
+            let Some(id) = helper.bot_id else { continue };
+            match helper.state {
+                HelperState::Working => {
+                    active.insert(id, &helper.state);
+                }
+                HelperState::Waiting => {
+                    active.entry(id).or_insert(&helper.state);
+                }
+                _ => {}
+            }
+        }
+    }
+    active
+}
+
 // The bots working on this, each with its own face.
 fn team(helpers: &[Helper], moving: bool, cx: &App) -> Div {
     let rows = helpers.iter().enumerate().map(|(number, helper)| {
@@ -1456,4 +1489,31 @@ fn centered(content: impl IntoElement) -> Div {
 fn bubble(cx: &App) -> Div {
     let radius = cx.theme().radius_lg;
     div().max_w(px(580.)).min_w_0().px_4().py_2().rounded(radius).bg(cx.theme().muted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Helper, HelperState, Line, active_helpers};
+
+    #[test]
+    fn only_live_assignments_mark_a_bot_busy() {
+        use HelperState::*;
+        let task = |bot_id, state| Helper { name: "Code fixer".into(), bot_id, look: None, state };
+        let lines = [
+            Line::Helpers(vec![
+                task(None, Working),
+                task(Some(1), Working),
+                task(Some(2), Waiting),
+            ]),
+            Line::Helpers(vec![
+                task(Some(1), Waiting),
+                task(Some(3), Failed("Stopped".into())),
+                task(Some(4), Done { quotes: 0 }),
+            ]),
+        ];
+        let active = active_helpers(lines.iter());
+        assert_eq!(active.len(), 2);
+        assert_eq!(active[&1], &Working);
+        assert_eq!(active[&2], &Waiting);
+    }
 }

@@ -691,7 +691,8 @@ impl Inner {
     // Who does a task, where, and what they're told. Only the main bot may send work to other folders.
     fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
         let Some(name) = task.bot else {
-            let helper = Helper { name: task.name, look: None, state: HelperState::Waiting };
+            let helper =
+                Helper { name: task.name, bot_id: None, look: None, state: HelperState::Waiting };
             // Works on the same AI as the bot that asked.
             let provider = self.state().bot.provider.clone();
             let model = helper_model(&provider, String::new());
@@ -713,7 +714,12 @@ impl Inner {
         let (job, skills) = (&bot.role, texts(&skills(&bot)));
         let brief =
             format!("You are {}. Your usual job: {job}{soul}\n\n{skills}{}", bot.name, task.brief);
-        let helper = Helper { name: bot.name, look: Some(bot.look), state: HelperState::Waiting };
+        let helper = Helper {
+            name: bot.name,
+            bot_id: Some(bot.id),
+            look: Some(bot.look),
+            state: HelperState::Waiting,
+        };
         let model = helper_model(&bot.provider, bot.model);
         Ok(Worker { helper, folder, brief, provider: bot.provider, model, effort: bot.effort })
     }
@@ -723,6 +729,7 @@ impl Inner {
         let tasks = tasks.into_iter().map(|task| self.assign(from, folder, task));
         let tasks = tasks.collect::<Result<Vec<Worker>, String>>()?;
         let mut state = self.state();
+        self.check_limits(&mut state, run)?;
         if tasks.is_empty() || state.helpers + tasks.len() > MAX_HELPERS {
             let left = MAX_HELPERS - state.helpers;
             return Err(format!(

@@ -29,16 +29,22 @@ impl Chat {
                 _ => Line::Reply(REPLY.into()),
             })
             .collect();
-        let helper = |name: &str, look, state| Helper { name: name.into(), look, state };
+        let helper =
+            |name: &str, state| Helper { name: name.into(), bot_id: None, look: None, state };
         lines.extend([
             Line::Ask("Sort out this month's invoices".into()),
             Line::Note("Looked through the folder".into()),
         ]);
         let late = [
             Line::Helpers(vec![
-                helper("March invoices", None, HelperState::Done { quotes: 6 }),
-                helper("April invoices", None, HelperState::Working),
-                helper("Bank", Some(Look { shape: 3, color: 8 }), HelperState::Waiting),
+                helper("March invoices", HelperState::Done { quotes: 6 }),
+                helper("April invoices", HelperState::Waiting),
+                Helper {
+                    name: "Bank".into(),
+                    bot_id: Some(1),
+                    look: Some(Look { shape: 3, color: 8 }),
+                    state: HelperState::Working,
+                },
             ]),
             Line::Card {
                 card: Card::Changes {

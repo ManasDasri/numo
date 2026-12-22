@@ -181,6 +181,7 @@ fn helpers_must_quote_what_is_really_there() {
     assert!(reply.contains("Found USD 120\n") && !reply.contains("Found USD 999"), "{reply}");
 
     let Some(Line::Helpers(helpers)) = job.lines().into_iter().nth(1) else { panic!() };
+    assert!(helpers.iter().all(|helper| helper.bot_id.is_none()));
     assert_eq!(helpers[0].state, HelperState::Done { quotes: 1 });
     assert_eq!(helpers[1].state, HelperState::Done { quotes: 1 });
     assert!(matches!(&helpers[2].state, HelperState::Failed(_)));
@@ -356,6 +357,8 @@ fn only_the_main_bot_can_bring_in_another() {
     bench.id = 0;
     let (numo, updates) = bench.open();
     let reply = run(&numo, &updates, calls.clone());
+    let Line::Helpers(helpers) = &numo.lines()[1] else { panic!() };
+    assert_eq!(helpers[0].bot_id, Some(receipts.id));
     assert!(
         reply.contains("## Receipts\nACME is 120"),
         "a bot brings its soul and skills: {reply}"
