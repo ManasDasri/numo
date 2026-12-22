@@ -109,6 +109,11 @@ pub struct Chat {
     // The ElevenLabs voice calls use, and the ones the user's account offers as ids and names.
     pub voice: String,
     pub voices: Vec<(String, String)>,
+    // The voice drum: scrolling not yet turned into a step, which way it last turned, and
+    // the pause before the voice it stopped on says hello.
+    pub turning: f32,
+    pub turned: f32,
+    pub _settle: Option<Task<()>>,
     _subscriptions: [Subscription; 9],
 }
 
@@ -236,6 +241,9 @@ impl Chat {
             voice_problem: None,
             voice: VOICE.into(),
             voices: Vec::new(),
+            turning: 0.,
+            turned: 0.,
+            _settle: None,
             _subscriptions: subscriptions,
         };
         chat.fit(window, cx);
@@ -248,7 +256,16 @@ impl Chat {
         crate::call::clear_voice();
         let voice = cx.read_credentials(VOICE_KEY);
         cx.spawn(async move |chat, cx| {
-            let saved = voice.await.ok().flatten();
+            let saved = match voice.await {
+                Ok(saved) => saved,
+                Err(error) => {
+                    _ = chat.update(cx, |chat, cx| {
+                        chat.voice_problem = Some(format!("Numo couldn't read your ElevenLabs key from the keychain ({error}). Allow Numo when your Mac asks, or add the key again.").into());
+                        cx.notify();
+                    });
+                    None
+                }
+            };
             let Some((voice, key)) =
                 saved.and_then(|(voice, key)| Some((voice, String::from_utf8(key).ok()?)))
             else {

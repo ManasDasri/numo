@@ -21,6 +21,8 @@ pub const VOICE_KEY: &str = "numo-elevenlabs-key";
 // The voice in ElevenLabs' own examples, until the user picks one, and its fastest model.
 pub const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
 const MODEL: &str = "eleven_flash_v2_5";
+// One row of the voice drum.
+pub const ROW: f32 = 34.;
 
 pub struct Call {
     pub bot: i64,
@@ -72,20 +74,6 @@ fn echo(heard: &str, saying: &str) -> bool {
     words(heard).filter(|word| !saying.contains(word)).count() < 2
 }
 
-// Drops the bot's echo from the start of what the user said over it.
-fn after_echo(heard: &str, saying: &str) -> String {
-    let saying: Vec<_> = words(saying).collect();
-    let mut rest = heard;
-    loop {
-        rest = rest.trim_start_matches(|c: char| !c.is_alphanumeric());
-        let end = rest.find(|c: char| !c.is_alphanumeric() && c != '\'').unwrap_or(rest.len());
-        if end == 0 || !saying.contains(&rest[..end].to_lowercase()) {
-            return rest.trim_end().to_owned();
-        }
-        rest = &rest[end..];
-    }
-}
-
 impl Drop for Call {
     fn drop(&mut self) {
         if let Some(voice) = &mut self.voice {
@@ -133,6 +121,8 @@ impl Chat {
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         call.hush();
+        call.saying.clear();
+        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
         call.trouble = None;
         self.listen(cx);
         cx.notify();
@@ -170,12 +160,17 @@ impl Chat {
         let Some(call) = &mut self.call else { return };
         match event {
             SpeechEvent::Partial(_) => {
-                // Talking over the bot cuts it off, but hearing its own voice doesn't.
+                // Talking over the bot cuts it off, but hearing its own voice doesn't. What was
+                // heard over the bot is never sent: listening starts afresh for the user's words.
                 if matches!(call.phase(), Phase::Speaking) {
-                    if echo(&call.hearing.read(cx).transcript(), &call.saying) {
-                        return;
+                    if !echo(&call.hearing.read(cx).transcript(), &call.saying) {
+                        call.hush();
+                        call.saying.clear();
+                        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+                        self.listen(cx);
+                        cx.notify();
                     }
-                    call.hush();
+                    return;
                 }
                 let hearing = call.hearing.clone();
                 call._pause = Some(cx.spawn(async move |_, cx| {
@@ -183,11 +178,10 @@ impl Chat {
                     hearing.update(cx, |hearing, cx| hearing.stop(cx));
                 }));
             }
+            SpeechEvent::Final(_) if matches!(call.phase(), Phase::Speaking) => self.listen(cx),
+            SpeechEvent::Final(text) if text.trim().is_empty() => self.listen(cx),
             SpeechEvent::Final(text) => {
-                let text = after_echo(text, &std::mem::take(&mut call.saying));
-                if text.is_empty() {
-                    return self.listen(cx);
-                }
+                let text = text.trim().to_owned();
                 let said = self
                     .open
                     .get(&call.bot)
@@ -352,6 +346,32 @@ impl Chat {
         if self.call.is_some() {
             self.speak(&format!("Hi, I'm {name}."), cx);
         }
+        cx.notify();
+    }
+
+    // Scrolling turns the voice drum a row at a time.
+    pub fn scroll_voices(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.turning += by;
+        while self.turning.abs() >= ROW {
+            let step = -self.turning.signum();
+            self.turning += step * ROW;
+            self.turn_voice(step as i32, cx);
+        }
+    }
+
+    // Shows the next voice at once, and plays it once the drum stops.
+    pub fn turn_voice(&mut self, by: i32, cx: &mut Context<Self>) {
+        let at = self.voices.iter().position(|(id, _)| *id == self.voice).unwrap_or(0) as i32;
+        let to = (at + by).clamp(0, self.voices.len() as i32 - 1);
+        let Some((id, name)) = self.voices.get(to as usize).cloned() else { return };
+        if to == at && id == self.voice {
+            return;
+        }
+        (self.voice, self.turned) = (id.clone(), (to - at).signum() as f32);
+        self._settle = Some(cx.spawn(async move |chat, cx| {
+            cx.background_executor().timer(Duration::from_millis(550)).await;
+            _ = chat.update(cx, |chat, cx| chat.choose_voice(id, &name, cx));
+        }));
         cx.notify();
     }
 
@@ -527,7 +547,7 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{after_echo, echo, refusal, spoken};
+    use super::{echo, refusal, spoken};
 
     #[test]
     fn elevenlabs_says_why_it_refused() {
@@ -546,12 +566,6 @@ mod tests {
         assert!(echo("I renamed twelve fails", saying));
         assert!(!echo("I renamed stop wait", saying));
         assert!(!echo("Hold on, use the year", saying));
-        assert_eq!(
-            after_echo("I renamed twelve hold on use the year", saying),
-            "hold on use the year"
-        );
-        assert_eq!(after_echo("Twelve files", saying), "");
-        assert_eq!(after_echo("Sort them by year instead", ""), "Sort them by year instead");
     }
 
     #[test]
