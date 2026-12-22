@@ -56,7 +56,9 @@ pub enum Card {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Helper {
     pub name: String,
-    // Set when it's one of the user's own bots.
+    // Only live assignments point to a sidebar row.
+    #[serde(skip)]
+    pub bot_id: Option<i64>,
     #[serde(default)]
     pub look: Option<Look>,
     pub state: HelperState,
