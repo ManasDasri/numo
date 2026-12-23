@@ -64,6 +64,9 @@ pub struct Helper {
     #[serde(default)]
     pub look: Option<Look>,
     pub state: HelperState,
+    // What it thinks with, and why, such as "Haiku, for a quick task".
+    #[serde(default)]
+    pub ran_on: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -103,7 +106,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 9] = [
+const HISTORY: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -150,7 +153,20 @@ const HISTORY: [&str; 9] = [
          line INTEGER NOT NULL,
          body TEXT NOT NULL
      );",
+    "CREATE TABLE routes (kind TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL);",
 ];
+
+// Kinds of task the main bot hands out, each of which the user can send to its own AI.
+pub const KINDS: [(&str, &str); 3] =
+    [("quick", "Quick tasks"), ("research", "Research"), ("code", "Code")];
+
+// The AI a kind of task goes to. Without one, a helper thinks with the AI of the bot that asked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Route {
+    pub provider: String,
+    pub model: String,
+    pub effort: String,
+}
 // What an unencrypted database starts with.
 const PLAIN: &[u8] = b"SQLite format 3\0";
 
@@ -294,6 +310,32 @@ impl Record {
         let rows =
             query.query_map([], |row| Ok((row.get(0)?, from_json(&row.get::<_, String>(1)?)?)))?;
         rows.collect()
+    }
+
+    pub fn route(&self, kind: &str) -> Result<Option<Route>> {
+        let database = self.database.lock().unwrap();
+        let found = database.query_row(
+            "SELECT provider, model, effort FROM routes WHERE kind = ?1",
+            [kind],
+            |row| Ok(Route { provider: row.get(0)?, model: row.get(1)?, effort: row.get(2)? }),
+        );
+        match found {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            found => found.map(Some),
+        }
+    }
+
+    // None puts the kind back to the AI of whichever bot asks.
+    pub fn set_route(&self, kind: &str, route: Option<&Route>) -> Result<()> {
+        let database = self.database.lock().unwrap();
+        match route {
+            None => database.execute("DELETE FROM routes WHERE kind = ?1", [kind])?,
+            Some(route) => database.execute(
+                "INSERT OR REPLACE INTO routes (kind, provider, model, effort) VALUES (?1, ?2, ?3, ?4)",
+                params![kind, route.provider, route.model, route.effort],
+            )?,
+        };
+        Ok(())
     }
 
     pub fn lead(&self) -> Result<i64> {

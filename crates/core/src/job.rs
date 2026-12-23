@@ -16,14 +16,14 @@ use serde_json::Value;
 
 use crate::{
     changes::{self, Batch, Change},
-    claude_code::{self, CHATGPT, CLAUDE, Event, Limit, Places, Setup},
+    claude_code::{self, CHATGPT, CLAUDE, Event, Limit, MODELS, PROVIDERS, Places, Setup},
     codex,
     door::Door,
     folder::Folder,
     mcp::{Outcome, Tools},
     prompts,
     read::{self, Content},
-    record::{Backups, Bot, Card, Helper, HelperState, Line, Plan, Record, Step},
+    record::{Backups, Bot, Card, Helper, HelperState, KINDS, Line, Plan, Record, Step},
 };
 
 const MAX_CALLS: usize = 200;
@@ -128,6 +128,20 @@ struct Task {
     name: String,
     brief: String,
     bot: Option<String>,
+    // Quick, research or code: picks the AI the user chose for that kind of work.
+    kind: Option<String>,
+}
+
+// A limit this full is worth asking about before more work goes to that AI.
+const NEAR_LIMIT: f32 = 0.9;
+
+fn model_name(provider: &str, model: &str) -> String {
+    match MODELS.iter().find(|(id, _)| *id == model) {
+        _ if provider == CHATGPT && model.is_empty() => "ChatGPT".into(),
+        Some((_, name)) if provider != CHATGPT && !model.is_empty() => (*name).into(),
+        _ if model.is_empty() => "Claude".into(),
+        _ => model.into(),
+    }
 }
 
 struct Worker {
@@ -779,17 +793,31 @@ impl Inner {
     // Who does a task, where, and what they're told. Only the main bot may send work to other folders.
     fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
         let Some(name) = task.bot else {
+            // The AI the user chose for this kind of work, else the same AI as the bot that asked.
+            // The choices are the main bot's, so other bots' helpers keep to their own AI.
+            let kind = KINDS.iter().find(|(kind, _)| task.kind.as_deref() == Some(*kind));
+            let kind = kind.filter(|_| self.leads(from));
+            let route = kind.and_then(|(kind, _)| self.record.route(kind).ok().flatten());
+            let asking = self.state().bot.provider.clone();
+            let routed = route.is_some();
+            let (provider, model, effort) = match route {
+                Some(route) => (route.provider, route.model, route.effort),
+                None => (asking, String::new(), String::new()),
+            };
+            let model = helper_model(&provider, model);
+            let why = match kind.filter(|_| routed) {
+                Some((_, label)) => format!(", for {}", label.to_lowercase()),
+                None => String::new(),
+            };
             let helper = Helper {
                 name: task.name,
                 task: String::new(),
                 bot_id: None,
                 look: None,
                 state: HelperState::Waiting,
+                ran_on: format!("{}{why}", model_name(&provider, &model)),
             };
-            // Works on the same AI as the bot that asked.
-            let provider = self.state().bot.provider.clone();
-            let model = helper_model(&provider, String::new());
-            let (folder, brief, effort) = (folder.clone(), task.brief, String::new());
+            let (folder, brief) = (folder.clone(), task.brief);
             return Ok(Worker { helper, folder, brief, provider, model, effort });
         };
         if !self.leads(from) {
@@ -807,21 +835,23 @@ impl Inner {
         let (job, skills) = (&bot.role, texts(&skills(&bot)));
         let brief =
             format!("You are {}. Your usual job: {job}{soul}\n\n{skills}{}", bot.name, task.brief);
+        let model = helper_model(&bot.provider, bot.model);
         let helper = Helper {
             name: bot.name,
             bot_id: Some(bot.id),
             task: task.name,
             look: Some(bot.look),
             state: HelperState::Waiting,
+            ran_on: model_name(&bot.provider, &model),
         };
-        let model = helper_model(&bot.provider, bot.model);
         Ok(Worker { helper, folder, brief, provider: bot.provider, model, effort: bot.effort })
     }
 
     fn delegate(self: &Arc<Self>, run: usize, folder: &Folder, tasks: Vec<Task>) -> Outcome {
         let from = self.state().bot.id;
         let tasks = tasks.into_iter().map(|task| self.assign(from, folder, task));
-        let tasks = tasks.collect::<Result<Vec<Worker>, String>>()?;
+        let mut tasks = tasks.collect::<Result<Vec<Worker>, String>>()?;
+        self.offer_switch(run, &mut tasks)?;
         let mut state = self.state();
         self.check_limits(&mut state, run)?;
         if tasks.is_empty() || state.helpers + tasks.len() > MAX_HELPERS {
@@ -858,6 +888,47 @@ impl Inner {
         });
         self.check_limits(&mut self.state(), run)?;
         Ok(Content::Text(reports.into_inner().unwrap().join("\n\n")))
+    }
+
+    // An AI near its plan's limit: the user may send these helpers to the other one instead. Never
+    // done without asking, because that company would then get what the helpers read.
+    fn offer_switch(&self, run: usize, tasks: &mut [Worker]) -> Result<(), String> {
+        let usage = self.record.usage().unwrap_or_default();
+        for (provider, name) in PROVIDERS {
+            let limits = usage.iter().filter(|(used_by, _)| used_by == provider);
+            let fullest = limits.flat_map(|(_, limits)| limits).map(|limit| limit.used);
+            let Some(used) = fullest.reduce(f32::max).filter(|used| *used >= NEAR_LIMIT) else {
+                continue;
+            };
+            let (other, other_name) = PROVIDERS.iter().find(|(id, _)| *id != provider).unwrap();
+            // Anything but ChatGPT runs on Claude.
+            let on = |task: &Worker| if task.provider == CHATGPT { CHATGPT } else { CLAUDE };
+            let usable = *other != CHATGPT || self.places.codex.is_some();
+            if !usable || !tasks.iter().any(|task| on(task) == provider) {
+                continue;
+            }
+            let company = if *other == CHATGPT { "OpenAI" } else { "Anthropic" };
+            let switch = format!("Use {other_name}");
+            let text = format!(
+                "{name} has used {:.0}% of one of its limits. Use {other_name} for these helpers instead? What they read would go to {company}.",
+                used * 100.
+            );
+            let card =
+                Card::Question { text, choices: vec![switch.clone(), format!("Keep {name}")] };
+            let answer = self.ask(run, card)?;
+            let chosen =
+                matches!(&answer, Answer::Text(text) if text.eq_ignore_ascii_case(&switch));
+            if answer != Answer::Yes && !chosen {
+                continue;
+            }
+            for task in tasks.iter_mut().filter(|task| on(task) == provider) {
+                (task.provider, task.effort) = ((*other).into(), String::new());
+                task.model = helper_model(other, String::new());
+                let model = model_name(other, &task.model);
+                task.helper.ran_on = format!("{model}, as {name} is near its limit");
+            }
+        }
+        Ok(())
     }
 
     fn show_helper(&self, run: usize, index: usize, number: usize, shown: HelperState) {

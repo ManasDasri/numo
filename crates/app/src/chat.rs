@@ -15,8 +15,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use numo_core::{
-    Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, Limit, Line, Look, MODELS, Places, Record, Status,
-    Update,
+    Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, KINDS, Limit, Line, Look, MODELS, Places, Record,
+    Route, Status, Update,
     claude_code::{self, Account, SignIn},
     codex, is_plain, new_key,
 };
@@ -91,6 +91,8 @@ pub struct Chat {
     pub soul: Entity<TextareaState>,
     pub model: Entity<Pick>,
     pub effort: Entity<Pick>,
+    // The AI each kind of helper task goes to, in the order of KINDS.
+    pub routes: Vec<Entity<Pick>>,
     pub focus: FocusHandle,
     api_key: Option<String>,
     record: Option<Arc<Record>>,
@@ -116,6 +118,7 @@ pub struct Chat {
     pub turned: f32,
     pub _settle: Option<Task<()>>,
     _subscriptions: [Subscription; 9],
+    _routes: Vec<Subscription>,
 }
 
 impl OpenBot {
@@ -160,6 +163,24 @@ impl Chat {
             cx.new(|cx| SelectState::new(SearchableVec::new(names), None, window, cx))
         };
         let (model, effort) = (pick(&MODELS, window, cx), pick(&EFFORTS, window, cx));
+        let routes: Vec<_> = KINDS.iter().map(|_| pick(&[], window, cx)).collect();
+        let picked = routes.iter().enumerate().map(|(at, route)| {
+            cx.subscribe(route, move |chat, _, SelectEvent::Confirm(name), cx| {
+                let choices = chat.route_choices();
+                let Some((route, _)) = choices.iter().find(|(_, n)| Some(n) == name.as_ref())
+                else {
+                    return;
+                };
+                if let Some(record) = &chat.record {
+                    chat.problem = record
+                        .set_route(KINDS[at].0, route.as_ref())
+                        .err()
+                        .map(|error| format!("Couldn't save that: {error}").into());
+                }
+                cx.notify();
+            })
+        });
+        let picked: Vec<_> = picked.collect();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let subscriptions = [
@@ -234,6 +255,7 @@ impl Chat {
             soul,
             model,
             effort,
+            routes,
             focus,
             api_key: None,
             record: None,
@@ -253,6 +275,7 @@ impl Chat {
             turned: 0.,
             _settle: None,
             _subscriptions: subscriptions,
+            _routes: picked,
         };
         chat.fit(window, cx);
         if let Start::Trial = start {
@@ -438,6 +461,7 @@ impl Chat {
                     chat.chatgpt_models =
                         models.into_iter().map(|(id, name)| (id.into(), name.into())).collect();
                     chat.fill_models(window, cx);
+                    chat.fill_routes(window, cx);
                     cx.notify();
                 });
             }
@@ -519,6 +543,55 @@ impl Chat {
             models.push((saved.to_owned().into(), saved.to_owned().into()));
         }
         models
+    }
+
+    // What a kind of helper task can go to: the asking bot's own AI, or a model of either AI.
+    pub fn route_choices(&self) -> Vec<(Option<Route>, SharedString)> {
+        let route = |provider: &str, model: &str| Route {
+            provider: provider.into(),
+            model: model.into(),
+            effort: String::new(),
+        };
+        let claude = MODELS.iter().filter(|(id, _)| !id.is_empty());
+        let claude =
+            claude.map(|(id, name)| (Some(route(CLAUDE, id)), format!("Claude {name}").into()));
+        let chatgpt =
+            [("".into(), "".into())].into_iter().chain(self.chatgpt_models.iter().cloned());
+        let chatgpt = chatgpt.filter(|_| self.chatgpt != Account::NotInstalled).map(
+            |(id, name): (SharedString, SharedString)| {
+                let label =
+                    if id.is_empty() { "ChatGPT".into() } else { format!("ChatGPT {name}") };
+                (Some(route(CHATGPT, &id)), label.into())
+            },
+        );
+        [(None, "Same as the asking bot".into())].into_iter().chain(claude).chain(chatgpt).collect()
+    }
+
+    // Shows each kind's saved choice. One that's no longer offered still shows, as it is.
+    fn fill_routes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut choices = self.route_choices();
+        let saved =
+            |kind| self.record.as_ref().and_then(|record| record.route(kind).ok().flatten());
+        let saved: Vec<_> = KINDS.iter().map(|(kind, _)| saved(kind)).collect();
+        for route in saved.iter().flatten() {
+            if !choices.iter().any(|(offered, _)| offered.as_ref() == Some(route)) {
+                let label = format!(
+                    "{} {}",
+                    if route.provider == CHATGPT { "ChatGPT" } else { "Claude" },
+                    route.model
+                );
+                choices.push((Some(route.clone()), label.into()));
+            }
+        }
+        let names: Vec<_> = choices.iter().map(|(_, name)| name.clone()).collect();
+        for (pick, saved) in self.routes.clone().iter().zip(saved) {
+            let chosen =
+                choices.iter().find(|(route, _)| *route == saved).map(|(_, name)| name.clone());
+            pick.update(cx, |pick, cx| {
+                pick.set_items(SearchableVec::new(names.clone()), window, cx);
+                pick.set_selected_value(&chosen.unwrap_or_default(), window, cx);
+            });
+        }
     }
 
     // Puts the form's provider's models in the dropdown, with the form's choice picked.
@@ -669,6 +742,7 @@ impl Chat {
         let (look, skills, model) = (bot.look, bot.skills.clone(), bot.model.clone().into());
         self.editing = Some(Editing { id, look, skills, provider, model, effort: effort.0 });
         self.fill_models(window, cx);
+        self.fill_routes(window, cx);
         self.name.update(cx, |input, cx| {
             input.set_value(bot.name.clone(), window, cx);
             input.focus(window, cx);

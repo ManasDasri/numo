@@ -72,6 +72,10 @@ pub fn lead_tools() -> Value {
                     "name": text("Two or three words the user will see, such as \"March invoices\"."),
                     "brief": text("Everything the helper needs: which files, what to find and how to lay it out."),
                     "bot": text("The exact name of one of the user's bots. Leave out for a helper in your own folder."),
+                    "kind": {
+                        "enum": ["quick", "research", "code"],
+                        "description": "What sort of task this is, for a helper in your own folder: quick for a simple lookup or extraction, research for reading and weighing many files, code for reviewing or reasoning about code. The user may have picked an AI for each.",
+                    },
                 }),
                 &["name", "brief"],
             ))}),
