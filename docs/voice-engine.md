@@ -47,21 +47,41 @@ These numbers are starting points, not measurements of real speech. See "What's 
 
 ### The end-of-turn model
 
-The plan is [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) (BSD-2-Clause, code and weights). It's a Whisper Tiny encoder with a classifier, 8.7 MB quantized for CPU. It hears the last 8 s of the turn at 16 kHz, padded with silence at the start, and gives the probability that the turn is complete. Because it hears intonation, it can tell a finished "review the code." from a "review the code…" that's still going.
+It's [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) by Daily (BSD-2-Clause, code and weights), a Whisper Tiny encoder with a classifier. It hears the last 8 s of the turn at 16 kHz, padded with silence at the start, and gives the probability that the turn is complete. Because it hears intonation, it can tell a finished "review the code." from a "review the code…" that's still going.
 
-What's here already:
+- **The file** is `crates/core/models/smart-turn-v3.2-cpu.onnx`, the 8-bit CPU build, built into the app. It was downloaded from the pinned upstream revision `f766f81d3cfdf7737ac64aad813d91bbfd56bf93`, and `crates/core/models/README.md` has where from. Its SHA-256 (`2bb02631…967e4f`) matches Hugging Face's metadata, and it's checked before every load, and by a test. Nothing is downloaded when the app runs.
+- **It runs** in [tract](https://github.com/sonos/tract) 0.23.12, pinned. That's pure Rust on the CPU, in Numo's own process, with no Python, no service and no network. The model's saved intermediate shapes fix the batch at 1 in places and leave it open in others, so tract is told to ignore them and work the shapes out from the input, which is `[1, 80, 800]`.
+- **Its input** (`features.rs`) is Whisper's log-mel spectrogram, in Rust with `rustfft`. It's pinned to a numpy version of the Hugging Face extractor (`scripts/turn-features.py`) to within 2e-4.
+- **When** it scores: 150 ms into a pause, on a background thread, tagged with the turn's generation. A score that comes back after the user has gone on is dropped.
+- **Its memory**: it's loaded when a call starts and freed when the call ends, because it takes about 87 MB (`footprint`), more than the rest of Numo at rest.
+- **If it can't load or run**, the call goes by words alone, waits longer, and says so on the call screen.
 
-- The policy that uses its score. Scores come back tagged with a generation, and a score for an older generation is dropped.
-- The audio it needs: the turn's last 8 s, kept in memory from just before the voice starts, and cleared when the turn ends, on mute and on hang-up.
-- Its input features (`features.rs`). These are Whisper's log-mel spectrogram, written in Rust and pinned to a numpy version of the Hugging Face extractor (`scripts/turn-features.py`) to within 2e-4.
+Measured on an Apple silicon Mac, release build, 23 December 2026 (`cargo run --release -p numo-core --example turn_probe`):
 
-What's not here yet: the model file and something to run it. Neither is in the repo, and both need a download. Until then the call says nothing about meaning. It uses the word-based waits above, which are slower on purpose.
+| | |
+|---|---|
+| Loading (checksum, parse, optimize) | 110 to 130 ms, once per call, in the background |
+| One score (features 13 ms, model about 45 ms) | 58 to 59 ms median |
+| Memory while loaded | 87 MB footprint, 109 MB resident |
+| The app, with the model and tract | download 9.5 → 23.3 MB, on disk 22 → 48 MB. The model is 8.7 MB of that, and most of the rest is tract's code |
+
+The same probe scores ten phrases read by the Mac's own voice (`say`), each followed by 200 ms of silence. Complete ones scored 0.88 to 0.95 ("What changed?" 0.923, "Make a report." 0.950). Unfinished ones scored 0.006 to 0.089 ("Can you check the" 0.089, "I was thinking, uh" 0.006). That's a synthetic voice, not people. It shows the pipeline works end to end, not how accurate the model is on real speech.
+
+Compared with ONNX Runtime 1.19.2, run with Pipecat's settings on the same ten clips (`scripts/turn-reference.py`, then the `turn_compare` example):
+
+- **The features are identical**: on every clip, all 64,000 values match the numpy reference exactly.
+- **The scores differ a little.** tract against ONNX Runtime differs by 0.03 on average and 0.13 at most. The worst is "Can you check the": 0.089 here, 0.221 in ONNX Runtime. All ten fall on the same side of 0.5.
+- **Why:** the model is quantized as quantize-dequantize pairs around float operations, 78 and 114 of them, and its output is sensitive to how that 8-bit maths is done. ONNX Runtime disagrees with itself by up to 0.08 between all optimizations and none ("Can you check the": 0.221 against 0.140). tract is a third way, within about 0.05 of ONNX Runtime with none.
+
+So a score near a threshold can land on either side, depending on the runtime. The unquantized 32 MB build of the model would likely be steadier, but it hasn't been tried.
 
 ### What's measured
 
 `cargo test -p numo-core baseline_against -- --nocapture` runs five scripted turns from the spec through the #39 timer and through `Floor`. Words arrive every 280 ms, the pauses are as written, and a stand-in plays the model. #39 sent part of a thought early 6 times; `Floor` did once. That one is "Make a report." [1.5 s] "Actually, do not send it anywhere.", which is sent as two turns, leaving the second as a correction for the bot.
 
 These are scripts, not people. There are no recordings of real speech yet. So there are no real numbers for early sends, missed turn ends, or the delay from the end of speech to the bot answering.
+
+The thresholds in `floor.rs` (finished at 0.85 or more, unfinished below 0.5) haven't been tuned on real speech either. Tuning them needs recordings of real turns, with consent, marked where each turn truly ended.
 
 ## Privacy
 
