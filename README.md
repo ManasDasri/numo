@@ -51,7 +51,7 @@ It's written in Rust with [GPUI](https://github.com/zed-industries/gpui), with n
 
 ## Sponsors
 
-Numo is free, with no paid version. Sponsors pay for the work, from $7 a month, and get their logo here and on the website. They don't get your data, ads in the app or a say in what the bots do.
+Sponsors help keep Numo free and open source. If it helps you or your team, you can sponsor it from $7 a month, and as a thank you your logo goes here and on the website.
 
 <p align="center">
   <a href="https://github.com/sponsors/ManasDasri"><img src="site/signs/7.svg" width="160" alt="Your logo here"></a>
