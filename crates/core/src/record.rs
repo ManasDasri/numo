@@ -45,6 +45,8 @@ pub enum Line {
     Helpers(Vec<Helper>),
     Card { card: Card, answer: Option<String> },
     Changed(Batch),
+    // A bot kept something for later chats. The user can see it, change it or forget it.
+    Remembered { id: i64, text: String },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -106,7 +108,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 10] = [
+const HISTORY: [&str; 11] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -154,6 +156,15 @@ const HISTORY: [&str; 10] = [
          body TEXT NOT NULL
      );",
     "CREATE TABLE routes (kind TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL);",
+    "CREATE TABLE memories (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         text TEXT NOT NULL,
+         bot INTEGER REFERENCES bots ON DELETE CASCADE,
+         folder TEXT,
+         saved_by TEXT NOT NULL,
+         by_bot INTEGER,
+         made INTEGER NOT NULL
+     );",
 ];
 
 // Kinds of task the main bot hands out, each of which the user can send to its own AI.
@@ -166,6 +177,36 @@ pub struct Route {
     pub provider: String,
     pub model: String,
     pub effort: String,
+}
+
+// Something a bot keeps from one chat to the next, who it's for, and who kept it when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Memory {
+    pub id: i64,
+    pub text: String,
+    pub about: About,
+    pub saved_by: String,
+    // The bot that kept it, or None once the user has written it.
+    pub by: Option<i64>,
+    pub made: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Everyone,
+    Bot(i64),
+    Folder(PathBuf),
+}
+
+impl Memory {
+    // Whether this bot is told it.
+    pub fn for_bot(&self, bot: &Bot) -> bool {
+        match &self.about {
+            About::Everyone => true,
+            About::Bot(id) => *id == bot.id,
+            About::Folder(folder) => bot.folder.as_ref() == Some(folder),
+        }
+    }
 }
 // What an unencrypted database starts with.
 const PLAIN: &[u8] = b"SQLite format 3\0";
@@ -310,6 +351,56 @@ impl Record {
         let rows =
             query.query_map([], |row| Ok((row.get(0)?, from_json(&row.get::<_, String>(1)?)?)))?;
         rows.collect()
+    }
+
+    pub fn remember(&self, text: &str, about: &About, by: &Bot) -> Result<i64> {
+        let (bot, folder) = place(about);
+        let database = self.database.lock().unwrap();
+        database.execute(
+            "INSERT INTO memories (text, bot, folder, saved_by, by_bot, made) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![text, bot, folder, by.name, by.id, now()],
+        )?;
+        Ok(database.last_insert_rowid())
+    }
+
+    // Every memory, newest first.
+    pub fn memories(&self) -> Result<Vec<Memory>> {
+        let database = self.database.lock().unwrap();
+        let mut query = database.prepare(
+            "SELECT id, text, bot, folder, saved_by, by_bot, made FROM memories ORDER BY made DESC, id DESC",
+        )?;
+        let rows = query.query_map([], |row| {
+            let (bot, folder): (Option<i64>, Option<String>) = (row.get(2)?, row.get(3)?);
+            let about = match (bot, folder) {
+                (Some(bot), _) => About::Bot(bot),
+                (_, Some(folder)) => About::Folder(folder.into()),
+                _ => About::Everyone,
+            };
+            Ok(Memory {
+                id: row.get(0)?,
+                text: row.get(1)?,
+                about,
+                saved_by: row.get(4)?,
+                by: row.get(5)?,
+                made: row.get(6)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    // The user's own wording, so it's theirs from now on.
+    pub fn change_memory(&self, id: i64, text: &str, about: &About) -> Result<()> {
+        let (bot, folder) = place(about);
+        self.database.lock().unwrap().execute(
+            "UPDATE memories SET text = ?2, bot = ?3, folder = ?4, saved_by = 'You', by_bot = NULL WHERE id = ?1",
+            params![id, text, bot, folder],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_memory(&self, id: i64) -> Result<()> {
+        self.database.lock().unwrap().execute("DELETE FROM memories WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn route(&self, kind: &str) -> Result<Option<Route>> {
@@ -484,6 +575,14 @@ fn from_json<T: DeserializeOwned>(text: &str) -> Result<T> {
     serde_json::from_str(text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, error.into())
     })
+}
+
+fn place(about: &About) -> (Option<i64>, Option<String>) {
+    match about {
+        About::Everyone => (None, None),
+        About::Bot(bot) => (Some(*bot), None),
+        About::Folder(folder) => (None, Some(folder.display().to_string())),
+    }
 }
 
 pub fn now() -> i64 {

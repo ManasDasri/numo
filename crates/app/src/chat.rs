@@ -15,8 +15,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use numo_core::{
-    Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, KINDS, Limit, Line, Look, MODELS, Places, Record,
-    Route, Status, Update,
+    About, Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, KINDS, Limit, Line, Look, MODELS, Memory,
+    Places, Record, Route, Status, Update,
     claude_code::{self, Account, SignIn},
     codex, is_plain, new_key,
 };
@@ -96,6 +96,10 @@ pub struct Chat {
     pub focus: FocusHandle,
     api_key: Option<String>,
     record: Option<Arc<Record>>,
+    // Everything the bots keep between chats, newest first.
+    pub memories: Vec<Memory>,
+    // The memory being reworded, if any: which, the words, and who it's for.
+    pub memory_edit: Option<(i64, Entity<InputState>, About)>,
     signing_in: Option<Task<()>>,
     pub chatgpt: Account,
     // Each provider's limits as last heard, Claude first.
@@ -259,6 +263,8 @@ impl Chat {
             focus,
             api_key: None,
             record: None,
+            memories: Vec::new(),
+            memory_edit: None,
             signing_in: None,
             chatgpt: Account::SignedOut,
             usage: Vec::new(),
@@ -344,6 +350,7 @@ impl Chat {
                 self.lead = bots.first().map_or(0, |bot| bot.id);
                 self.usage = record.usage().unwrap_or_default();
                 (self.bots, self.record) = (bots, Some(Arc::new(record)));
+                self.load_memories();
             }
             Err(error) => self.problem = Some(format!("Can't open your bots: {error}").into()),
         }
@@ -927,6 +934,9 @@ impl Chat {
         if let Update::Usage(provider, limits) = update {
             return self.set_usage(provider, limits, cx);
         }
+        if let Update::Added(Line::Remembered { .. }) = update {
+            self.load_memories();
+        }
         self.call_heard(id, &update, cx);
         let Some(open) = self.open.get_mut(&id) else { return };
         let showing = self.current == Some(id);
@@ -960,6 +970,63 @@ impl Chat {
             Update::Problem(problem) => open.problem = Some(problem.into()),
             Update::Usage(..) => {}
         }
+        cx.notify();
+    }
+
+    pub fn load_memories(&mut self) {
+        self.memories =
+            self.record.as_ref().and_then(|record| record.memories().ok()).unwrap_or_default();
+    }
+
+    pub fn forget_memory(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some(record) = &self.record {
+            self.problem =
+                record.forget_memory(id).err().map(|e| format!("Couldn't forget that: {e}").into());
+        }
+        self.memory_edit = self.memory_edit.take().filter(|(editing, ..)| *editing != id);
+        self.load_memories();
+        cx.notify();
+    }
+
+    pub fn edit_memory(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(memory) = self.memories.iter().find(|memory| memory.id == id).cloned() else {
+            return;
+        };
+        let input = cx.new(|cx| InputState::new(window, cx));
+        input.update(cx, |input, cx| {
+            input.set_value(memory.text.clone(), window, cx);
+            input.focus(window, cx);
+        });
+        self.memory_edit = Some((id, input, memory.about));
+        cx.notify();
+    }
+
+    pub fn memory_for(&mut self, about: About, cx: &mut Context<Self>) {
+        if let Some((_, _, editing)) = &mut self.memory_edit {
+            *editing = about;
+        }
+        cx.notify();
+    }
+
+    // Saved in the user's words. Emptied, it's forgotten.
+    pub fn save_memory(&mut self, cx: &mut Context<Self>) {
+        let Some((id, input, about)) = self.memory_edit.take() else { return };
+        let text = input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return self.forget_memory(id, cx);
+        }
+        if let Some(record) = &self.record {
+            self.problem = record
+                .change_memory(id, &text, &about)
+                .err()
+                .map(|e| format!("Couldn't save that: {e}").into());
+        }
+        self.load_memories();
+        cx.notify();
+    }
+
+    pub fn cancel_memory(&mut self, cx: &mut Context<Self>) {
+        self.memory_edit = None;
         cx.notify();
     }
 

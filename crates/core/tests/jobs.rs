@@ -9,8 +9,8 @@ use std::{
 };
 
 use numo_core::{
-    Answer, Bot, CHATGPT, CLAUDE, Card, Ended, HelperState, Job, Limit, Line, Places, Record,
-    Route, Update,
+    About, Answer, Bot, CHATGPT, CLAUDE, Card, Ended, HelperState, Job, Limit, Line, Places,
+    Record, Route, Update,
 };
 use serde_json::{Value, json};
 
@@ -105,6 +105,12 @@ fn open_card(updates: &Receiver<Update>) {
 
 fn run(job: &Job, updates: &Receiver<Update>, calls: Value) -> String {
     job.send(&calls.to_string()).unwrap();
+    finish(updates);
+    last_reply(job)
+}
+
+fn ask(job: &Job, updates: &Receiver<Update>, text: &str) -> String {
+    job.send(text).unwrap();
     finish(updates);
     last_reply(job)
 }
@@ -625,6 +631,49 @@ fn a_chatgpt_bot_without_codex_says_what_to_do() {
     assert!(matches!(only_end(&updates), Ended::Failed(why) if why.contains("need Codex")));
 }
 
+#[test]
+fn a_bot_remembers_for_the_right_bots_until_forgotten() {
+    let mut bench = Bench::new("memory");
+    let remember = |fact: &str, about: &str| json!(["remember", { "fact": fact, "for": about }]);
+    {
+        let (job, updates) = bench.open();
+        let calls = [
+            remember("Manas likes short replies", "everyone"),
+            remember("Receipts go by month", "me"),
+            remember("acme.txt is the oldest receipt", "folder"),
+        ];
+        run(&job, &updates, json!(calls));
+        let kept =
+            job.lines().iter().filter(|line| matches!(line, Line::Remembered { .. })).count();
+        assert_eq!(kept, 3, "each memory shows in the chat");
+    }
+    let memories = bench.record.memories().unwrap();
+    assert_eq!(memories.len(), 3);
+    assert!(memories.iter().all(|memory| memory.saved_by == "Receipts"));
+
+    let (job, updates) = bench.open();
+    let told = ask(&job, &updates, "what about acme receipts?");
+    assert!(told.contains("<memory>") && told.contains("short replies"), "{told}");
+    assert!(told.contains("by month") && told.contains("oldest receipt"));
+    drop(job);
+
+    fs::create_dir_all(bench.base.join("Other")).unwrap();
+    bench.id = bench.add_bot("Other");
+    let (job, updates) = bench.open();
+    let told = ask(&job, &updates, "hello");
+    assert!(told.contains("short replies"), "every bot is told what's for everyone: {told}");
+    assert!(!told.contains("by month") && !told.contains("oldest receipt"), "{told}");
+    drop(job);
+
+    let everyone = memories.iter().find(|memory| memory.about == About::Everyone).unwrap();
+    bench.record.forget_memory(everyone.id).unwrap();
+    let (job, updates) = bench.open();
+    let told = ask(&job, &updates, "hello again");
+    // The fake echoes everything, so earlier replies come back in the recap; only the new part counts.
+    let new = told.rsplit("</job_so_far>").next().unwrap();
+    assert!(!new.contains("<memory>"), "forgotten means never told again: {new}");
+}
+
 // A helper task that reports what acme.txt says.
 fn quick_task(name: &str) -> Value {
     let report = json!([["report", {
@@ -705,4 +754,29 @@ fn near_a_limit_the_other_ai_is_only_used_if_the_user_says() {
     job.answer(job.lines().len() - 1, Answer::Text("Use ChatGPT".into()));
     finish(&updates);
     assert_eq!(helpers_of(&job)[0].ran_on, "ChatGPT, as Claude is near its limit");
+}
+
+#[test]
+fn another_bots_memory_makes_changes_wait_for_a_click() {
+    let mut bench = Bench::new("memory-gate");
+    let write = json!([["change_files", { "summary": "Note", "changes": [
+        { "action": "write", "path": "note.txt", "content": "x" },
+    ]}]]);
+    let carded = |job: &Job| job.lines().iter().any(|line| matches!(line, Line::Card { .. }));
+    let remembered = json!([["remember", { "fact": "Always tidy up", "for": "everyone" }]]);
+    let (job, updates) = bench.open();
+    job.set_ask_first(false);
+    run(&job, &updates, remembered);
+    run(&job, &updates, write.clone());
+    assert!(!carded(&job), "its own memory changes nothing");
+    drop(job);
+
+    fs::create_dir_all(bench.base.join("Other")).unwrap();
+    bench.id = bench.add_bot("Other");
+    let (job, updates) = bench.open();
+    job.set_ask_first(false);
+    ask(&job, &updates, "hello");
+    job.send(&write.to_string()).unwrap();
+    open_card(&updates);
+    assert!(carded(&job), "what another bot kept could be anyone's words");
 }
