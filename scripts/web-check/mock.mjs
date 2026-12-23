@@ -31,6 +31,7 @@ http.createServer((req, res) => {
     const last = json.messages.at(-1);
     const results = Array.isArray(last.content) ? last.content.filter((b) => b.type === "tool_result") : [];
     const lead = json.system.startsWith("You are Numo");
+    if (lead && last.content === "Also add April") return sse(res, [{ type: "text", text: "April is next." }], "end_turn");
     if (lead && !results.length) return sse(res, [{ type: "text", text: "Let me get Receipts on it." }, tool("t1", "delegate", { bot: "Receipts", task: "List the files, read march.csv, and save a summary." })], "tool_use");
     if (lead) return sse(res, [{ type: "text", text: "Receipts found two receipts in March, **300** in total, and saved a summary." }], "end_turn");
     const step = json.messages.filter((m) => m.role === "assistant").length;

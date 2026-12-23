@@ -21,6 +21,14 @@ let open = "numo";
 let folder = null;
 let client = null;
 const busy = new Set();
+// Typed while a bot works, by bot. Each goes in once that bot is done and open.
+const typed = new Map();
+const sendTyped = () => {
+  if (busy.has(open) || !typed.has(open)) return;
+  const next = typed.get(open);
+  typed.delete(open);
+  send(next);
+};
 // Each bot's chat: lines to show, and the conversation as the API sees it.
 const chats = store.get("chats", {});
 const chat = (id) => (chats[id] ??= { lines: [], messages: [] });
@@ -298,7 +306,7 @@ async function send(text, spoken = false) {
       const next = call.queued;
       call.queued = "";
       send(next, true);
-    }
+    } else sendTyped();
   }
 }
 
@@ -330,7 +338,7 @@ function render() {
     text.firstChild.textContent = bot.name;
     text.lastChild.textContent = bot.id === "numo" ? "Main bot" : bot.blurb || bot.role;
     button.append(newFace(bot), text);
-    button.onclick = () => { if (call) return; open = bot.id; render(); };
+    button.onclick = () => { if (call) return; open = bot.id; render(); sendTyped(); };
     return button;
   }));
   const bot = byId(open);
@@ -525,10 +533,13 @@ async function boot() {
   $("#composer").addEventListener("submit", (event) => {
     event.preventDefault();
     if (!client) return $("#setup").showModal();
-    const text = $("#message").value;
+    const text = $("#message").value.trim();
+    if (!text) return;
     $("#message").value = "";
     $("#message").style.height = "";
-    send(text);
+    if (!busy.has(open)) return send(text);
+    typed.set(open, `${typed.get(open) ?? ""}\n\n${text}`.trim());
+    noteLine(byId(open), `Got it: "${text.length > 60 ? `${text.slice(0, 60)}…` : text}" goes in when this is done.`, false);
   });
   $("#message").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); $("#composer").requestSubmit(); }
