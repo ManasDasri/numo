@@ -347,6 +347,8 @@ impl Chat {
                     chat.start_bot(Some(&LIBRARY[at]), window, cx)
                 }))
         });
+        let cards = cards.collect::<Vec<_>>();
+        let none = cards.is_empty();
         let kinds = KINDS.iter().enumerate().map(|(at, name)| {
             Button::new(("kind", at))
                 .small()
@@ -408,11 +410,14 @@ impl Chat {
                         .child(div().w(px(240.)).child(Input::new(&self.find).cleanable(true)))
                         .child(h_flex().flex_wrap().gap_1().children(kinds)),
                 )
+                .when(none, |page| {
+                    page.child(div().text_color(muted).child("No bot in the library matches that."))
+                })
                 .child(
                     h_flex()
                         .flex_wrap()
                         .gap_3()
-                        .when(words.is_empty(), |grid| grid.child(scratch))
+                        .when(words.is_empty() || none, |grid| grid.child(scratch))
                         .children(cards),
                 ),
         )
