@@ -937,7 +937,7 @@ impl Inner {
 
     fn transition(&self, id: i64, from: AssignmentState, to: AssignmentState, note: Option<&str>) {
         if let Err(error) = self.record.transition_assignment(id, from, to, note) {
-            (self.notify)(Update::Problem(format!("Couldn't update assignment {id}: {error}")));
+            eprintln!("Couldn't update assignment {id}: {error}");
         }
     }
 
@@ -973,7 +973,7 @@ impl Inner {
                     self.transition(saved.id, Proposed, Queued, None);
                 }
                 Err(error) => {
-                    (self.notify)(Update::Problem(format!("Couldn't save assignment: {error}")))
+                    eprintln!("Couldn't save assignment: {error}")
                 }
             }
         }

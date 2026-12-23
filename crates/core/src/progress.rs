@@ -86,6 +86,7 @@ mod tests {
     fn helper(name: &str, state: HelperState) -> Helper {
         Helper {
             name: name.into(),
+            assignment_id: None,
             bot_id: None,
             task: String::new(),
             look: None,

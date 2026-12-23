@@ -256,10 +256,6 @@ fn a_failed_assignment_write_does_not_stop_a_helper() {
     .unwrap();
     let calls = json!([["delegate", { "tasks": [quick_task("Totals")] }]]);
     job.send(&calls.to_string()).unwrap();
-    wait_for(
-        &updates,
-        |update| matches!(update, Update::Problem(why) if why.contains("write rejected")),
-    );
     finish(&updates);
     assert!(last_reply(&job).contains("ACME is 120"));
     assert_eq!(helpers_of(&job)[0].assignment_id, None);

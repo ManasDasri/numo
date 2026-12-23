@@ -155,3 +155,26 @@ fn recovery_fails_only_interrupted_work() {
     drop(record);
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn forgetting_a_bot_forgets_its_assignments() {
+    let base = folder();
+    let record = open(&base);
+    let lead = record.lead().unwrap();
+    let helper = record.create(&numo_core::Bot { name: "Receipts".into(), ..Default::default() });
+    let helper = helper.unwrap().id;
+    let mut ids = Vec::new();
+    for (from_bot, to_bot) in [(lead, Some(helper)), (helper, None), (lead, None)] {
+        let new =
+            NewAssignment { from_bot, to_bot, brief: "Total them".into(), ..Default::default() };
+        ids.push(record.create_assignment(&new).unwrap().id);
+    }
+    record.forget(helper).unwrap();
+    assert_eq!(record.assignment(ids[0]).unwrap(), None);
+    assert_eq!(record.assignment(ids[1]).unwrap(), None);
+    assert!(record.assignment(ids[2]).unwrap().is_some());
+    assert!(record.forget(lead).is_err());
+    assert!(record.assignment(ids[2]).unwrap().is_some());
+    drop(record);
+    fs::remove_dir_all(base).unwrap();
+}
