@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
@@ -32,14 +32,19 @@ pub struct Call {
     // Said and not answered yet.
     pub waiting: bool,
     pub trouble: Option<SharedString>,
+    // Filling the window, rather than tucked into the message box.
+    pub full: bool,
+    pub muted: bool,
+    pub started: Instant,
     voice: Option<Child>,
     // What the bot is saying, so the mic can tell its echo from the user cutting in.
-    saying: String,
+    pub saying: String,
     // Fetching the reply's sound from ElevenLabs.
     preparing: bool,
     _pause: Option<Task<()>>,
     _ack: Option<Task<()>>,
     _voice: Option<Task<()>>,
+    _tick: Option<Task<()>>,
     _heard: Subscription,
 }
 
@@ -88,6 +93,10 @@ impl Drop for Call {
 impl Chat {
     pub fn start_call(&mut self, cx: &mut Context<Self>) {
         let Some(bot) = self.current else { return };
+        // A call already on with this bot comes back to the front instead of starting over.
+        if self.call.as_ref().is_some_and(|call| call.bot == bot) {
+            return self.show_call(true, cx);
+        }
         self.end_call(cx);
         let hearing = cx.new(SpeechState::new);
         // Leave the live captions in SpeechState exactly as heard.
@@ -100,14 +109,34 @@ impl Chat {
             hearing,
             waiting: false,
             trouble: None,
+            full: true,
+            muted: false,
+            started: Instant::now(),
             voice: None,
             saying: String::new(),
             preparing: false,
             _pause: None,
             _ack: None,
             _voice: None,
+            _tick: None,
             _heard: heard,
         });
+        // The call's clock moves on each second.
+        let tick = cx.spawn(async move |chat, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let on = chat.update(cx, |chat, cx| {
+                    cx.notify();
+                    chat.call.is_some()
+                });
+                if !on.unwrap_or(false) {
+                    break;
+                }
+            }
+        });
+        if let Some(call) = &mut self.call {
+            call._tick = Some(tick);
+        }
         // A demo bot can't answer, so there's nothing to listen for.
         if self.open.get(&bot).is_some_and(|open| open.job.is_some()) {
             self.listen(cx);
@@ -118,6 +147,26 @@ impl Chat {
     pub fn end_call(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = self.call.take() {
             call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+        }
+        cx.notify();
+    }
+
+    pub fn show_call(&mut self, full: bool, cx: &mut Context<Self>) {
+        if let Some(call) = &mut self.call {
+            call.full = full;
+        }
+        cx.notify();
+    }
+
+    // Muted, the mic is off: nothing is heard, sent or taken as cutting in.
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        call.muted = !call.muted;
+        if call.muted {
+            call._pause = None;
+            call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+        } else {
+            self.listen(cx);
         }
         cx.notify();
     }
@@ -143,6 +192,7 @@ impl Chat {
 
     fn listen(&mut self, cx: &mut Context<Self>) {
         match &self.call {
+            Some(call) if call.muted => {}
             Some(call) if self.on_screen(call.bot) => {
                 call.hearing.update(cx, |hearing, cx| hearing.start(cx));
             }
