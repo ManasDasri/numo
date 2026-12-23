@@ -1,3 +1,4 @@
+mod audio;
 mod call;
 mod chat;
 mod face;

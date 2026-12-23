@@ -2,9 +2,9 @@ use std::{
     collections::VecDeque,
     fs,
     io::{self, Write as _},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
@@ -14,6 +14,7 @@ use gpui_kit::*;
 use numo_core::turn::{self, Act, Ear, Speech};
 use numo_core::{Bot, Ended, Line, Status, Update};
 
+use crate::audio::{Audio, RATE};
 use crate::chat::{Chat, Stage, home};
 
 // A job still going after this long gets an "On it", so the user knows it's in hand.
@@ -36,7 +37,10 @@ pub struct Call {
     pub full: bool,
     pub muted: bool,
     pub started: Instant,
-    voice: Option<Child>,
+    // The mic and the voice, on one engine so the mic doesn't hear the bot.
+    pub audio: Audio,
+    // A sentence is playing.
+    playing: bool,
     // Everything said in this go, so the mic can tell its echo from the user cutting in.
     saying: String,
     // The sentence being said, for the caption.
@@ -65,7 +69,13 @@ pub struct Call {
 
 struct Said {
     text: String,
-    sound: Option<Task<io::Result<PathBuf>>>,
+    sound: Option<Task<io::Result<Sound>>>,
+}
+
+// A sentence's voice, and why ElevenLabs didn't make it if the Mac's voice stood in.
+struct Sound {
+    samples: Vec<f32>,
+    trouble: Option<String>,
 }
 
 pub enum Phase {
@@ -75,16 +85,15 @@ pub enum Phase {
 
 impl Call {
     pub fn phase(&self) -> Phase {
-        if self.voice.is_some() || self.preparing { Phase::Speaking } else { Phase::Listening }
+        if self.playing || self.preparing { Phase::Speaking } else { Phase::Listening }
     }
 }
 
 impl Call {
     fn hush(&mut self) {
-        if let Some(mut voice) = self.voice.take() {
-            _ = voice.kill();
-        }
-        (self.preparing, self.paused, self._voice, self._hold) = (false, false, None, None);
+        self.audio.hush();
+        (self.playing, self.preparing, self.paused, self._voice, self._hold) =
+            (false, false, false, None, None);
         self.queue.clear();
         self.now.clear();
         clear_voice();
@@ -92,13 +101,10 @@ impl Call {
 
     // Pauses or carries on the voice where it is, rather than stopping it.
     fn pause(&mut self, on: bool) {
-        if let Some(voice) = &self.voice
-            && self.paused != on
-        {
-            let signal = if on { "-STOP" } else { "-CONT" };
-            _ = Command::new("/bin/kill").args([signal, &voice.id().to_string()]).status();
+        if self.playing && self.paused != on {
+            self.audio.pause(on);
         }
-        self.paused = on && self.voice.is_some();
+        self.paused = on && self.playing;
     }
 }
 
@@ -135,9 +141,7 @@ fn ready(reply: &str, from: usize, done: bool) -> Option<(usize, String)> {
 
 impl Drop for Call {
     fn drop(&mut self) {
-        if let Some(voice) = &mut self.voice {
-            _ = voice.kill();
-        }
+        self.audio.close();
         clear_voice();
     }
 }
@@ -150,7 +154,8 @@ impl Chat {
             return self.show_call(true, cx);
         }
         self.end_call(cx);
-        let hearing = cx.new(SpeechState::new);
+        let (audio, trouble) = Audio::new(cx);
+        let hearing = cx.new(|cx| SpeechState::new(cx).input(audio.clone()));
         // Leave the live captions in SpeechState exactly as heard.
         let heard = cx.subscribe(&hearing, |chat, _, event: &SpeechEvent, cx| match event {
             SpeechEvent::Started => {
@@ -166,11 +171,12 @@ impl Chat {
             bot,
             hearing,
             waiting: false,
-            trouble: None,
+            trouble: trouble.map(Into::into),
             full: true,
             muted: false,
             started: Instant::now(),
-            voice: None,
+            audio,
+            playing: false,
             saying: String::new(),
             now: String::new(),
             queue: VecDeque::new(),
@@ -193,6 +199,13 @@ impl Chat {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let on = chat.update(cx, |chat, cx| {
                     cx.notify();
+                    // Plugging in headphones or waking the Mac stops the engine, so it's rebuilt.
+                    if let Some(call) = &mut chat.call
+                        && !call.audio.running()
+                    {
+                        call.hush();
+                        call.trouble = call.audio.restart(cx).err().map(Into::into);
+                    }
                     chat.call.is_some()
                 });
                 if !on.unwrap_or(false) {
@@ -228,6 +241,7 @@ impl Chat {
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         call.muted = !call.muted;
+        call.audio.listen(!call.muted);
         if call.muted {
             (call._pause, call._hold) = (None, None);
             call.pause(false);
@@ -490,25 +504,33 @@ impl Chat {
         cx.notify();
     }
 
-    // ElevenLabs' sound for the text, if the user gave a key.
-    fn fetch(&self, text: &str, cx: &mut Context<Self>) -> Option<Task<io::Result<PathBuf>>> {
-        let (key, voice, text) = (self.voice_key.clone()?, self.voice.clone(), text.to_owned());
-        let folder = voice_folder().ok()?;
-        Some(cx.background_spawn(async move { eleven(&key, &voice, &text, &folder) }))
+    // The sentence's voice: ElevenLabs if the user gave a key, else the Mac's own, which also
+    // stands in when ElevenLabs fails.
+    fn fetch(&self, text: &str, cx: &mut Context<Self>) -> Task<io::Result<Sound>> {
+        let (key, voice, text) = (self.voice_key.clone(), self.voice.clone(), text.to_owned());
+        cx.background_spawn(async move {
+            let mut trouble = None;
+            if let Some(key) = key {
+                match eleven(&key, &voice, &text) {
+                    Ok(samples) => return Ok(Sound { samples, trouble }),
+                    Err(error) => trouble = Some(error.to_string()),
+                }
+            }
+            Ok(Sound { samples: mac_voice(&text)?, trouble })
+        })
     }
 
-    // Asks for the next sentence's sound while this one plays, so there's no gap between them.
+    // Makes the next sentence's voice while this one plays, so there's no gap between them.
     fn fetch_next(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &self.call else { return };
         let Some(next) = call.queue.front().filter(|said| said.sound.is_none()) else { return };
         let sound = self.fetch(&next.text.clone(), cx);
         if let Some(next) = self.call.as_mut().and_then(|call| call.queue.front_mut()) {
-            next.sound = sound;
+            next.sound = Some(sound);
         }
     }
 
-    // Says the first sentence in the queue, with ElevenLabs if the user gave a key, else with the
-    // Mac's own voice. With nothing left, goes back to just listening.
+    // Says the first sentence in the queue. With nothing left, goes back to just listening.
     fn say_first(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         let Some(said) = call.queue.pop_front() else {
@@ -529,71 +551,61 @@ impl Chat {
             return;
         };
         call.now = said.text.clone();
-        let text = said.text;
-        let Some(sound) = said.sound.or_else(|| self.fetch(&text, cx)) else {
-            return self.play(mac_voice(&text), None, cx);
+        let sound = match said.sound {
+            Some(sound) => sound,
+            None => self.fetch(&said.text, cx),
         };
         let Some(call) = &mut self.call else { return };
         call.preparing = true;
+        // Cutting in drops this task, so a late sound is never played.
         call._voice = Some(cx.spawn(async move |chat, cx| {
-            let audio = sound.await;
+            let sound = sound.await;
+            let heard = chat.update(cx, |chat, cx| chat.play(sound, cx)).ok().flatten();
+            if let Some(heard) = heard {
+                _ = heard.recv().await;
+            }
             _ = chat.update(cx, |chat, cx| {
-                let Some(call) = &mut chat.call else { return };
-                call.preparing = false;
-                match audio {
-                    Ok(audio) => {
-                        let playing = Command::new("/usr/bin/afplay").arg(&audio).spawn();
-                        chat.play(playing, Some(audio), cx)
-                    }
-                    Err(error) => {
-                        let bot = call.bot;
-                        if let Some(open) = chat.open.get_mut(&bot) {
-                            open.problem = Some(format!("ElevenLabs didn't answer ({error}), so the Mac's voice read that.").into());
-                        }
-                        chat.play(mac_voice(&text), None, cx);
-                    }
+                if let Some(call) = &mut chat.call {
+                    call.playing = false;
                 }
+                chat.say_first(cx);
+                cx.notify();
             });
         }));
         cx.notify();
     }
 
-    // Plays the voice, then deletes its own sound file, and only that one.
-    fn play(&mut self, voice: io::Result<Child>, sound: Option<PathBuf>, cx: &mut Context<Self>) {
-        let Some(call) = &mut self.call else { return };
-        let gone = move || _ = sound.as_ref().map(fs::remove_file);
-        let Ok(voice) = voice else {
-            gone();
-            return self.say_first(cx);
+    // Plays a sentence's voice, and resolves once it has been heard.
+    fn play(
+        &mut self,
+        sound: io::Result<Sound>,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<()>> {
+        let call = self.call.as_mut()?;
+        call.preparing = false;
+        let bot = call.bot;
+        let problem = match &sound {
+            Ok(Sound { trouble: Some(trouble), .. }) => {
+                Some(format!("ElevenLabs didn't answer ({trouble}), so the Mac's voice read that."))
+            }
+            Err(error) => Some(format!("The bot's voice didn't work ({error}).")),
+            Ok(_) => None,
         };
-        call.voice = Some(voice);
-        // A sound that arrives while the user may be cutting in waits paused.
+        if let Some(problem) = problem
+            && let Some(open) = self.open.get_mut(&bot)
+        {
+            open.problem = Some(problem.into());
+        }
+        let call = self.call.as_mut()?;
+        let heard = call.audio.play(&sound.ok()?.samples)?;
+        call.playing = true;
+        // A voice that's ready while the user may be cutting in waits paused.
         if call.ear.held() {
             call.pause(true);
         }
         self.fetch_next(cx);
-        let Some(call) = &mut self.call else { return };
-        call._voice = Some(cx.spawn(async move |chat, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(120)).await;
-                let done = chat.update(cx, |chat, cx| {
-                    let Some(call) = &mut chat.call else { return true };
-                    let Some(voice) = &mut call.voice else { return true };
-                    if matches!(voice.try_wait(), Ok(None)) {
-                        return false;
-                    }
-                    call.voice = None;
-                    chat.say_first(cx);
-                    cx.notify();
-                    true
-                });
-                if done.unwrap_or(true) {
-                    break;
-                }
-            }
-            gone();
-        }));
         cx.notify();
+        Some(heard)
     }
 
     pub fn save_voice_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -708,21 +720,54 @@ impl Chat {
     }
 }
 
-fn mac_voice(text: &str) -> io::Result<Child> {
-    let mut voice = Command::new("/usr/bin/say")
-        .args(["-f", "-"])
+// The Mac's own voice for the text, made into a private file, read back and deleted at once.
+fn mac_voice(text: &str) -> io::Result<Vec<f32>> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let file = voice_folder()?.join(format!("mac-{}.wav", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let mut say = Command::new("/usr/bin/say")
+        .args(["-f", "-", "--file-format=WAVE", &format!("--data-format=LEI16@{RATE}"), "-o"])
+        .arg(&file)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    if let Some(mut stdin) = voice.stdin.take() {
+    if let Some(mut stdin) = say.stdin.take() {
         stdin.write_all(text.as_bytes())?;
     }
-    Ok(voice)
+    let said = say.wait()?;
+    let sound = fs::read(&file);
+    _ = fs::remove_file(&file);
+    if !said.success() {
+        return Err(io::Error::other("the Mac's voice didn't work"));
+    }
+    Ok(samples(wave(&sound?)))
 }
 
-// A reply is already in the encrypted record, so its sound isn't kept anywhere else. A request
-// still running when this clears leaves its file until the next clear, the call's end or a restart.
+// The sound inside a WAVE file, past its header and any other chunks.
+fn wave(file: &[u8]) -> &[u8] {
+    let mut at = 12;
+    while let Some(head) = file.get(at..at + 8) {
+        let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        let body = at + 8;
+        if &head[..4] == b"data" {
+            return &file[body..(body + size).min(file.len())];
+        }
+        at = body + size + size % 2;
+    }
+    &[]
+}
+
+// 16-bit little-endian sound as the engine's samples.
+fn samples(pcm: &[u8]) -> Vec<f32> {
+    pcm.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32_768.)
+        .collect()
+}
+
+// The Mac's voice is read back from its file at once. Anything a crash left is cleared here, at
+// the call's end and at the next start.
 pub fn clear_voice() {
     _ = home().map(|home| fs::remove_dir_all(home.join("voice")));
 }
@@ -734,19 +779,11 @@ fn voice_folder() -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-// Turns a reply into speech with ElevenLabs and returns where the sound was saved: a file of
-// its own, readable only by the user, so two replies can't trip over each other.
-fn eleven(key: &str, voice: &str, text: &str, folder: &Path) -> io::Result<PathBuf> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+// Turns a reply into speech with ElevenLabs, as raw sound that never touches the disk.
+fn eleven(key: &str, voice: &str, text: &str) -> io::Result<Vec<f32>> {
     let body = serde_json::json!({ "text": text, "model_id": MODEL }).to_string();
-    let path = format!("text-to-speech/{voice}?output_format=mp3_44100_128");
-    let sound = ask_eleven(key, &path, Some(&body))?;
-    // Cutting in may have cleared the folder meanwhile, so it's made private again.
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-    let audio = folder.join(format!("reply-{}.mp3", NEXT.fetch_add(1, Ordering::Relaxed)));
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&audio)?;
-    file.write_all(&sound)?;
-    Ok(audio)
+    let path = format!("text-to-speech/{voice}?output_format=pcm_{RATE}");
+    Ok(samples(&ask_eleven(key, &path, Some(&body))?))
 }
 
 // The voices on the user's ElevenLabs account, as ids and names. Also tells whether a key works.
@@ -885,7 +922,7 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ready, refusal, spoken};
+    use super::{ready, refusal, samples, spoken, wave};
 
     // Cuts a streaming reply into pieces the way a call reads it out.
     fn pieces(reply: &str) -> Vec<String> {
@@ -937,6 +974,15 @@ mod tests {
         let lines: Vec<&str> = settings.lines().collect();
         assert_eq!(unquote(lines[0]), "xi-api-key: k_1");
         assert_eq!(unquote(lines[2]), body);
+    }
+
+    #[test]
+    fn the_macs_voice_is_read_past_its_header() {
+        let mut file = b"RIFF\0\0\0\0WAVEfmt \x02\0\0\0ab".to_vec();
+        // An odd-sized chunk is padded, as `say` writes them.
+        file.extend(b"FLLR\x01\0\0\0x\0data\x04\0\0\0\x00\x40\x00\xc0");
+        assert_eq!(samples(wave(&file)), [0.5, -0.5]);
+        assert!(wave(b"RIFF\0\0\0\0WAVE").is_empty());
     }
 
     #[test]

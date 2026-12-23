@@ -13,6 +13,11 @@ driver = ["gpui-kit/driver"]
 [dependencies]
 numo-core = { path = "../core" }
 async-channel = "2"
+# The Mac's own audio engine, for echo cancellation on calls. Already built for gpui-kit's speech.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes"] }
 serde_json = "1"
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "speech"] }
 # Compiles Metal shaders at startup, so full Xcode isn't needed.
