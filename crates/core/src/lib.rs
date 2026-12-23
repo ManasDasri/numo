@@ -2,13 +2,16 @@ mod changes;
 pub mod claude_code;
 pub mod codex;
 mod door;
+pub mod features;
+pub mod floor;
 mod folder;
 mod job;
 mod mcp;
-mod prompts;
+pub mod prompts;
 mod read;
 mod record;
 pub mod turn;
+pub mod vad;
 
 pub use changes::{Batch, Change, Swap};
 pub use claude_code::{CHATGPT, CLAUDE, EFFORTS, Limit, MODELS, PROVIDERS, Places};

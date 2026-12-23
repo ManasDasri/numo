@@ -11,8 +11,9 @@ use std::{
 
 use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
+use numo_core::floor::{Decision, Floor, State, Turn};
 use numo_core::turn::{self, Act, Ear, Speech};
-use numo_core::{Bot, Ended, Line, Status, Update};
+use numo_core::{Bot, Ended, Line, Status, Update, prompts};
 
 use crate::audio::{Audio, RATE};
 use crate::chat::{Chat, Stage, home};
@@ -57,8 +58,15 @@ pub struct Call {
     spoke: bool,
     // Fetching the reply's sound from ElevenLabs.
     preparing: bool,
-    // When the user has finished, and what words heard over the bot mean.
+    // What words heard over the bot mean.
     ear: Ear,
+    // Whether the user is still holding the floor, or has finished their turn.
+    floor: Floor,
+    // The recognizer's current session, as a segment of the turn.
+    segment: u64,
+    // A quiet "mm-hm", made once per call, and whether it's playing.
+    cue: Option<Vec<f32>>,
+    cueing: bool,
     // Sentences of this answer heard in full, and how far into the playing one the user is.
     told: String,
     clock: Clock,
@@ -69,7 +77,9 @@ pub struct Call {
     acked: Option<Instant>,
     // The voice is paused while it's unclear whether the user is cutting in.
     paused: bool,
-    _pause: Option<Task<()>>,
+    _finish: Option<Task<()>>,
+    _floor: Option<Task<()>>,
+    _cue: Option<Task<()>>,
     _hold: Option<Task<()>>,
     _ack: Option<Task<()>>,
     _voice: Option<Task<()>>,
@@ -206,7 +216,11 @@ impl Chat {
         let heard = cx.subscribe(&hearing, |chat, _, event: &SpeechEvent, cx| match event {
             SpeechEvent::Started => {
                 if let Some(call) = &mut chat.call {
-                    call.ear.started();
+                    call.segment += 1;
+                    // A new segment of a turn still going keeps what was known of it.
+                    if !call.floor.holding() {
+                        call.ear.started();
+                    }
                     call.pause(false);
                 }
             }
@@ -231,13 +245,19 @@ impl Chat {
             spoke: false,
             preparing: false,
             ear: Ear::default(),
+            floor: Floor::default(),
+            segment: 0,
+            cue: None,
+            cueing: false,
             told: String::new(),
             clock: Clock::default(),
             cut_off: None,
             cancelling: false,
             acked: None,
             paused: false,
-            _pause: None,
+            _finish: None,
+            _floor: None,
+            _cue: None,
             _hold: None,
             _ack: None,
             _voice: None,
@@ -264,8 +284,26 @@ impl Chat {
                 }
             }
         });
+        // The floor is checked often, so a finished turn is answered promptly.
+        let floor = cx.spawn(async move |chat, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                if chat.update(cx, |chat, cx| chat.drive_floor(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let cue = self.fetch("Mm-hm.", cx);
+        let cue = cx.spawn(async move |chat, cx| {
+            let Ok(sound) = cue.await else { return };
+            _ = chat.update(cx, |chat, _| {
+                if let Some(call) = &mut chat.call {
+                    call.cue = Some(sound.samples.iter().map(|s| s * 0.6).collect());
+                }
+            });
+        });
         if let Some(call) = &mut self.call {
-            call._tick = Some(tick);
+            (call._tick, call._floor, call._cue) = (Some(tick), Some(floor), Some(cue));
         }
         // A demo bot can't answer, so there's nothing to listen for.
         if self.open.get(&bot).is_some_and(|open| open.job.is_some()) {
@@ -294,7 +332,8 @@ impl Chat {
         call.muted = !call.muted;
         call.audio.listen(!call.muted);
         if call.muted {
-            (call._pause, call._hold) = (None, None);
+            (call._finish, call._hold) = (None, None);
+            call.floor.reset();
             call.pause(false);
             call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
         } else {
@@ -377,15 +416,20 @@ impl Chat {
                 let speech = speaking.then_some(Speech { said: &call.saying, now: &call.now });
                 let mut act = call.ear.partial(heard, speech);
                 // A cut-in stops the voice at once, and the user's words so far are kept.
+                let now = call.started.elapsed();
                 if act == Act::Cut {
                     call.cut = true;
                     call.note_cut_off();
                     call.hush();
                     call.saying.clear();
-                    act = call.ear.partial(heard, None);
+                    // The user has the floor now, with their first words kept.
+                    call.floor.voice_on(now);
+                    act = Act::Nothing;
+                }
+                if !matches!(call.phase(), Phase::Speaking) {
+                    call.floor.partial(heard, now);
                 }
                 match act {
-                    Act::Wait(wait) => self.end_after(wait, cx),
                     Act::Hold => {
                         call.pause(true);
                         let session = call.ear.session();
@@ -398,43 +442,17 @@ impl Chat {
                         call.pause(false);
                         call._hold = None;
                     }
-                    Act::Nothing | Act::Cut => {}
+                    Act::Nothing | Act::Cut | Act::Wait(_) => {}
                 }
             }
             SpeechEvent::Final(_) if matches!(call.phase(), Phase::Speaking) => self.listen(cx),
             SpeechEvent::Final(text) => {
-                call._pause = None;
-                let Some(text) = call.ear.take(text) else { return self.listen(cx) };
-                let open = self.open.get(&call.bot);
-                // "Cancel the job" stops the work. "Stop" alone only stopped the talking.
-                if turn::cancels_work(&text)
-                    && let Some(job) =
-                        open.filter(|open| open.working).and_then(|open| open.job.as_ref())
-                {
-                    call.cancelling = true;
-                    job.stop();
-                    return self.listen(cx);
+                call._finish = None;
+                // A final segment isn't the end of the turn, unless the floor says it is.
+                match call.floor.segment(call.segment, text) {
+                    Some(turn) => self.send_turn(turn, cx),
+                    None => self.listen(cx),
                 }
-                let cut_off = call.cut_off.take();
-                let said = open.and_then(|open| open.job.as_ref()).map(|job| match &cut_off {
-                    Some(heard) => job.say_after_cut(&text, heard),
-                    None => job.say(&text),
-                });
-                match said {
-                    Some(Ok(())) => {
-                        (call.waiting, call.cut, call.spoke) = (true, false, false);
-                        call.told.clear();
-                        call._ack = Some(cx.spawn(async move |chat, cx| {
-                            cx.background_executor().timer(ACK).await;
-                            _ = chat.update(cx, |chat, cx| chat.acknowledge(cx));
-                        }));
-                        // Listening goes on while the bot works, so the user can add to the job.
-                        self.listen(cx);
-                    }
-                    Some(Err(error)) => self.speak(&error.to_string(), cx),
-                    None => self.speak("This bot is only a demo, so it can't answer.", cx),
-                }
-                self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
             }
             SpeechEvent::Error(error) => call.trouble = Some(trouble(error).into()),
             _ => {}
@@ -442,16 +460,103 @@ impl Chat {
         cx.notify();
     }
 
-    // Sends what was heard once the user has paused this long, unless they go on or it's already
-    // been sent. A timer from an earlier session never ends this one.
-    fn end_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
+    // The user's finished turn goes to the bot.
+    fn send_turn(&mut self, turn: Turn, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
-        let (hearing, session) = (call.hearing.clone(), call.ear.session());
-        call._pause = Some(cx.spawn(async move |chat, cx| {
-            cx.background_executor().timer(wait).await;
+        call.audio.clear_turn();
+        {
+            let Some(text) = call.ear.take(&turn.text) else { return self.listen(cx) };
+            let open = self.open.get(&call.bot);
+            // "Cancel the job" stops the work. "Stop" alone only stopped the talking.
+            if turn::cancels_work(&text)
+                && let Some(job) =
+                    open.filter(|open| open.working).and_then(|open| open.job.as_ref())
+            {
+                call.cancelling = true;
+                job.stop();
+                return self.listen(cx);
+            }
+            let mut note =
+                call.cut_off.take().map(|heard| prompts::cut_off(&heard)).unwrap_or_default();
+            if !turn.sure {
+                note += prompts::UNFINISHED;
+            }
+            let said =
+                open.and_then(|open| open.job.as_ref()).map(|job| job.say_noting(&text, &note));
+            match said {
+                Some(Ok(())) => {
+                    (call.waiting, call.cut, call.spoke) = (true, false, false);
+                    call.told.clear();
+                    call._ack = Some(cx.spawn(async move |chat, cx| {
+                        cx.background_executor().timer(ACK).await;
+                        _ = chat.update(cx, |chat, cx| chat.acknowledge(cx));
+                    }));
+                    // Listening goes on while the bot works, so the user can add to the job.
+                    self.listen(cx);
+                }
+                Some(Err(error)) => self.speak(&error.to_string(), cx),
+                None => self.speak("This bot is only a demo, so it can't answer.", cx),
+            }
+            self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        }
+        cx.notify();
+    }
+
+    // Voice edges and the floor's decisions, on a short tick. While the bot talks the mic's voice
+    // is only a possible cut-in, which the words decide.
+    fn drive_floor(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        let speaking = matches!(call.phase(), Phase::Speaking);
+        for (on, at) in call.audio.voice() {
+            if speaking || call.muted {
+                continue;
+            }
+            let since = at.saturating_duration_since(call.started);
+            if !on {
+                call.floor.voice_off(since);
+                continue;
+            }
+            if !call.floor.holding() {
+                call.audio.start_turn(at);
+            }
+            call.floor.voice_on(since);
+            // The user going on stops a listening noise at once.
+            if std::mem::take(&mut call.cueing) {
+                call.audio.hush();
+            }
+        }
+        if speaking {
+            return;
+        }
+        // A reply that came while the user was mid-thought waits until they're done.
+        if !call.floor.holding() && !call.queue.is_empty() && !call.cueing {
+            return self.say_first(cx);
+        }
+        match call.floor.tick(call.started.elapsed()) {
+            Decision::Finish => self.finish(cx),
+            Decision::Cue => {
+                if let Some(cue) = &call.cue {
+                    call.cueing = call.audio.play(cue).is_some();
+                }
+            }
+            // The end-of-turn model isn't bundled yet, so the floor never asks for a score.
+            Decision::Score(_) | Decision::Wait => {}
+        }
+    }
+
+    // The turn is over: the recognizer's final words end it, or what was heard if they don't come.
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        call.hearing.update(cx, |hearing, cx| hearing.stop(cx));
+        call._finish = Some(cx.spawn(async move |chat, cx| {
+            cx.background_executor().timer(Duration::from_millis(1500)).await;
             _ = chat.update(cx, |chat, cx| {
-                if chat.call.as_ref().is_some_and(|call| call.ear.due(session)) {
-                    hearing.update(cx, |hearing, cx| hearing.stop(cx));
+                let Some(call) = &mut chat.call else { return };
+                if call.floor.state() == State::Ready
+                    && let Some(turn) = call.floor.take()
+                {
+                    call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+                    chat.send_turn(turn, cx);
                 }
             });
         }));
@@ -469,8 +574,10 @@ impl Chat {
 
     // Sends what's been heard so far without waiting for a pause.
     pub fn send_now(&mut self, cx: &mut Context<Self>) {
-        if let Some(call) = &self.call {
-            call.hearing.update(cx, |hearing, cx| hearing.stop(cx));
+        if let Some(call) = &mut self.call
+            && call.floor.send_now() == Decision::Finish
+        {
+            self.finish(cx);
         }
     }
 
@@ -571,7 +678,7 @@ impl Chat {
         call.spoke = true;
         call.saying += &format!("{text} ");
         call.queue.push_back(Said { text, sound: None });
-        if matches!(call.phase(), Phase::Listening) {
+        if matches!(call.phase(), Phase::Listening) && !call.floor.holding() {
             self.listen(cx);
             self.say_first(cx);
         } else {
@@ -614,6 +721,8 @@ impl Chat {
             // finished: then they're kept and sent after a pause.
             let heard = call.hearing.read(cx).transcript();
             let kept = call.ear.speech_ended(&heard, &call.saying);
+            // After a question, a short "yeah" is an answer to it.
+            call.floor.asked = call.now.trim_end().ends_with('?');
             call.saying.clear();
             call.now.clear();
             if !kept {
@@ -621,8 +730,14 @@ impl Chat {
             }
             // It keeps listening while the bot works, so the user can add to the job.
             self.listen(cx);
-            if kept {
-                self.end_after(turn::pause_for(&heard), cx);
+            // The user started as the bot finished: their turn has begun.
+            if kept && let Some(call) = &mut self.call {
+                let now = call.started.elapsed();
+                call.floor.voice_on(now);
+                call.floor.partial(&heard, now);
+                if !call.audio.voice_now() {
+                    call.floor.voice_off(now);
+                }
             }
             return;
         };

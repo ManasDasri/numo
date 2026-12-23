@@ -193,11 +193,6 @@ impl Ear {
         self.held
     }
 
-    // Whether a timer set in this session may still end it.
-    pub fn due(&self, session: u64) -> bool {
-        session == self.session && !self.taken
-    }
-
     pub fn partial(&mut self, heard: &str, speaking: Option<Speech>) -> Act {
         let Some(speech) = speaking else { return Act::Wait(pause_for(heard)) };
         match cut_in(heard, speech.said, speech.now) {
@@ -426,9 +421,9 @@ mod tests {
     }
 
     // Many turns with events in a shuffled order: each session's words are taken at most once,
-    // a timer from an old session never ends a newer one, and nothing panics.
+    // and nothing panics. floor.rs has the same for when a turn ends.
     #[test]
-    fn shuffled_events_never_send_twice_or_end_the_wrong_session() {
+    fn shuffled_events_never_take_a_session_twice() {
         let mut seed = 7u64;
         let mut roll = |n: u64| {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -437,32 +432,22 @@ mod tests {
         let lines = ["stop", "check the auth module", "mm-hm", "", "found three", "and um"];
         let mut ear = Ear::default();
         let mut sent = std::collections::HashMap::new();
-        let mut timers = Vec::new();
         for _ in 0..2000 {
             let heard = lines[roll(lines.len() as u64) as usize];
             let speaking = roll(2) == 0;
             match roll(5) {
                 0 => _ = ear.started(),
-                1 => {
+                1 | 2 => {
                     let speech = speaking.then_some(Speech { said: SAID, now: "" });
-                    if let Act::Wait(wait) = ear.partial(heard, speech) {
-                        assert!(wait <= LONG);
-                        timers.push(ear.session());
-                    }
-                }
-                2 if !timers.is_empty() => {
-                    let session = timers.remove(roll(timers.len() as u64) as usize);
-                    assert!(!ear.due(session) || session == ear.session());
+                    _ = ear.partial(heard, speech);
                 }
                 3 => {
                     if ear.take(heard).is_some() {
                         *sent.entry(ear.session()).or_insert(0) += 1;
                     }
-                    assert!(!ear.due(ear.session()));
                 }
                 _ => _ = ear.unhold(ear.session()),
             }
-            timers.truncate(64);
         }
         assert!(sent.len() > 50, "too few turns were exercised");
         assert!(sent.values().all(|&times| times == 1));

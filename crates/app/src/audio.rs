@@ -1,7 +1,12 @@
 //! A call's audio on one engine: the mic with the Mac's echo cancellation, and the bot's voice
 //! played through that same engine, so the canceller knows what to take out of the mic.
 
-use std::{cell::RefCell, collections::VecDeque, ptr::NonNull, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, ptr::NonNull, rc::Rc, time::Instant};
+
+use numo_core::{
+    features,
+    vad::{Edge, Vad},
+};
 
 use block2::RcBlock;
 use gpui_kit::component::speech::{AudioFormat, AudioInput, AudioSink, SpeechError};
@@ -36,6 +41,12 @@ struct Mic {
     // Sound from while nothing was listening, kept only in memory and only this long.
     ring: VecDeque<i16>,
     sink: Option<AudioSink>,
+    // Whether there's a voice, from the echo-cancelled sound, and its edges not yet read.
+    vad: Vad,
+    since: Option<Instant>,
+    edges: Vec<(bool, Instant)>,
+    // The current turn's last 8 seconds, for the end-of-turn model. Memory only, never saved.
+    turn: VecDeque<f32>,
 }
 
 struct Engine {
@@ -78,7 +89,10 @@ impl Audio {
         let mut mic = self.0.mic.borrow_mut();
         mic.on = on;
         if !on {
-            (mic.ring, mic.sink) = (VecDeque::new(), None);
+            (mic.ring, mic.sink, mic.turn) = (VecDeque::new(), None, VecDeque::new());
+            // Unmuting starts afresh, so voice already going then is found as new.
+            (mic.vad, mic.since) = (Vad::default(), None);
+            mic.edges.clear();
         }
         if let Some(engine) = &*self.0.engine.borrow() {
             // SAFETY: a setter on the engine's own input node.
@@ -140,7 +154,31 @@ impl Audio {
             }
         }
         let mut mic = self.0.mic.borrow_mut();
-        (mic.ring, mic.sink) = (VecDeque::new(), None);
+        (mic.ring, mic.sink, mic.turn) = (VecDeque::new(), None, VecDeque::new());
+        (mic.vad, mic.since) = (Vad::default(), None);
+        mic.edges.clear();
+    }
+
+    // Voice starting (true) and stopping since last asked, with when each really happened.
+    pub fn voice(&self) -> Vec<(bool, Instant)> {
+        std::mem::take(&mut self.0.mic.borrow_mut().edges)
+    }
+
+    // The turn's sound is dropped once the turn ends.
+    pub fn clear_turn(&self) {
+        self.0.mic.borrow_mut().turn.clear();
+    }
+
+    // A turn starts with voice at this moment: keep its sound from just before then on.
+    pub fn start_turn(&self, at: Instant) {
+        let mut mic = self.0.mic.borrow_mut();
+        let back = at.elapsed().as_secs_f32() + 0.2;
+        let over = mic.turn.len().saturating_sub((back * 16_000.) as usize);
+        mic.turn.drain(..over);
+    }
+
+    pub fn voice_now(&self) -> bool {
+        self.0.mic.borrow().vad.speaking()
     }
 }
 
@@ -207,6 +245,17 @@ impl Engine {
                     if !mic.on {
                         continue;
                     }
+                    let start = *mic.since.get_or_insert_with(Instant::now);
+                    let sound: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32_768.).collect();
+                    for edge in mic.vad.push(&sound) {
+                        mic.edges.push(match edge {
+                            Edge::On(at) => (true, start + at),
+                            Edge::Off(at) => (false, start + at),
+                        });
+                    }
+                    mic.turn.extend(&sound);
+                    let over = mic.turn.len().saturating_sub(features::SAMPLES);
+                    mic.turn.drain(..over);
                     if mic.sink.is_none() {
                         mic.ring.extend(&samples);
                         let over = mic.ring.len().saturating_sub(PRE_ROLL);

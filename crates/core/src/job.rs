@@ -322,21 +322,22 @@ impl Job {
     }
 
     pub fn send(&self, text: &str) -> io::Result<()> {
-        self.send_as(text, false, None)
+        self.send_as(text, false, "")
     }
 
     // Something the user said aloud on a call. It never answers a card: a misheard "yes" mustn't
     // approve anything.
     pub fn say(&self, text: &str) -> io::Result<()> {
-        self.send_as(text, true, None)
+        self.send_as(text, true, "")
     }
 
-    // Said after cutting the bot off, with how much of its answer the user heard out loud.
-    pub fn say_after_cut(&self, text: &str, heard: &str) -> io::Result<()> {
-        self.send_as(text, true, Some(heard))
+    // Said with a note for the bot about how it was said, like how much of its answer the user
+    // heard before cutting in.
+    pub fn say_noting(&self, text: &str, note: &str) -> io::Result<()> {
+        self.send_as(text, true, note)
     }
 
-    fn send_as(&self, text: &str, spoken: bool, heard: Option<&str>) -> io::Result<()> {
+    fn send_as(&self, text: &str, spoken: bool, note: &str) -> io::Result<()> {
         let job = &self.0;
         let mut state = job.state();
         // Typing while a card is open answers the card.
@@ -371,9 +372,7 @@ impl Job {
         if spoken {
             reminder += prompts::SPOKEN;
         }
-        if let Some(heard) = heard {
-            reminder += &prompts::cut_off(heard);
-        }
+        reminder += note;
         job.add(&mut state, Line::Ask(text.into()));
         state.bot.latest = preview(text);
         job.save_bot(&mut state);
