@@ -1314,6 +1314,7 @@ fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> i
         .aria_expanded(showing)
         .tab_index(0)
         .h(px(34.))
+        .min_w_0()
         .pl_2()
         .pr_3()
         .gap_2()
@@ -1323,9 +1324,9 @@ fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> i
         .focus_visible(|pill| pill.border_2().border_color(cx.theme().ring))
         .on_click(cx.listener(|chat, _, window, cx| chat.toggle_details(window, cx)))
         .child(face(open.bot.look, px(22.)))
-        .child(div().font_medium().child(open.bot.name.clone()))
+        .child(div().min_w_0().font_medium().truncate().child(open.bot.name.clone()))
         .children(open.bot.folder.as_ref().map(|folder| {
-            div().text_sm().text_color(cx.theme().muted_foreground).child(name(folder))
+            div().flex_none().text_sm().text_color(cx.theme().muted_foreground).child(name(folder))
         }));
     let gear = Button::new("settings")
         .map(|gear| if set { gear.outline() } else { gear.ghost() })
@@ -1334,7 +1335,8 @@ fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> i
         .accessibility_label("Settings")
         .tooltip("Settings")
         .on_click(cx.listener(|chat, _, window, cx| chat.toggle_settings(window, cx)));
-    h_flex().h(HEADER).flex_none().justify_center().gap_1().child(pill).child(gear)
+    // A long name is cut short, so the gear stays on screen.
+    h_flex().h(HEADER).flex_none().px_4().justify_center().gap_1().child(pill).child(gear)
 }
 
 fn ideas(folder: &Path) -> &'static [&'static str] {
