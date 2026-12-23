@@ -53,28 +53,51 @@ const GROUNDED: f32 = 64.;
 // A soft oval that fades out to its edge.
 const SHADOW: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><defs><radialGradient id="s"><stop offset="0" stop-opacity="0.55"/><stop offset="1" stop-opacity="0"/></radialGradient></defs><ellipse cx="50" cy="10" rx="50" ry="10" fill="url(#s)"/></svg>"#;
 
-// Each shape's body and eyes, as drawings GPUI can keep and tint. Free-form paths cost far more memory.
-static LAYERS: LazyLock<Vec<[Drawing; 2]>> = LazyLock::new(|| {
-    let drawing = |name: String, inside: String| {
+// A bot is a lantern: a dark shell, a core that glows in its colour, and two dark eyes.
+const CORE: f32 = 0.64;
+const SHELL: u32 = 0x232327;
+const RIM: u32 = 0x4A4A52;
+const EYES: u32 = 0x0B0B0C;
+// The core of a bot painted black or white glows white whatever the mode, as the shell is dark.
+const WHITE: u32 = 0xF2F2F2;
+// Light falling on the top of the core. Drawn white, so only how much shows comes from here.
+const SHINE: &str = r##"<defs><linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>"##;
+
+// Each shape's rim, shell, core, shine and eyes, as drawings GPUI can keep and tint one colour
+// each. Free-form paths cost far more memory.
+static LAYERS: LazyLock<Vec<[Drawing; 5]>> = LazyLock::new(|| {
+    let drawing = |shape: &Shape, part: &str, inside: String| {
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200">{inside}</svg>"#
         );
-        (name.into(), svg.into_bytes())
+        (format!("{}-{part}", shape.name).into(), svg.into_bytes())
     };
     let layers = ALL.iter().map(|shape| {
-        let body = format!(r#"<path d="{}"/>"#, shape.outline);
+        let d = shape.outline;
         [
-            drawing(format!("{}-body", shape.name), body),
-            drawing(format!("{}-eyes", shape.name), eyes(shape)),
+            drawing(
+                shape,
+                "rim",
+                format!(r##"<path fill="none" stroke="#000" stroke-width="3" d="{d}"/>"##),
+            ),
+            drawing(shape, "shell", format!(r#"<path d="{d}"/>"#)),
+            drawing(shape, "core", format!(r#"<path transform="scale({CORE})" d="{d}"/>"#)),
+            drawing(
+                shape,
+                "shine",
+                format!(r#"{SHINE}<path transform="scale({CORE})" fill="url(#shine)" d="{d}"/>"#),
+            ),
+            drawing(shape, "eyes", eyes(shape)),
         ]
     });
     layers.collect()
 });
 
+// The eyes sit in the core, so they're placed and sized with it.
 fn eyes(shape: &Shape) -> String {
-    let (x, y) = shape.eyes;
-    let eye = |x: f32| format!(r#"<ellipse cx="{x}" cy="{y}" rx="12" ry="20"/>"#);
-    eye(x - 25.) + &eye(x + 25.)
+    let (x, y) = (shape.eyes.0 * CORE, shape.eyes.1 * CORE);
+    let eye = |x: f32| format!(r#"<ellipse cx="{x}" cy="{y}" rx="8.5" ry="15"/>"#);
+    eye(x - 18.) + &eye(x + 18.)
 }
 
 #[derive(IntoElement)]
@@ -96,6 +119,14 @@ pub fn shape_name(shape: u8) -> &'static str {
 
 pub fn color_name(color: u8) -> &'static str {
     PAINTS[color as usize % PAINTS.len()].0
+}
+
+// The colour its core glows.
+fn glow(look: Look) -> Hsla {
+    match look.color % COLORS {
+        0 => rgb(WHITE).into(),
+        color => rgb(PAINTS[color as usize].1).into(),
+    }
 }
 
 pub fn ink(look: Look, cx: &App) -> Hsla {
@@ -148,27 +179,29 @@ impl Face {
 }
 
 impl RenderOnce for Face {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let body = ink(self.look, cx);
-        let plain = self.look.color.is_multiple_of(COLORS);
-        let eyes = if plain { cx.theme().background } else { white() };
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let core = glow(self.look);
+        let colors = [rgb(RIM).into(), rgb(SHELL).into(), core, white(), rgb(EYES).into()];
         let layers = &LAYERS[self.look.shape as usize % ALL.len()];
         let shape = &ALL[self.look.shape as usize % ALL.len()];
         let spot = div().relative().flex_none().size(self.size);
+        // The shadow takes a little of the core's light.
         let spot = if self.hops || f32::from(self.size) >= GROUNDED {
-            spot.child(self.shadow(shape, body.opacity(0.6)))
+            spot.child(self.shadow(shape, core.opacity(0.45)))
         } else {
             spot
         };
         if self.hops {
             let hop = hop(self.size);
-            let layer = |(_, drawing): &Drawing, color| {
-                svg().data(drawing).absolute().size_full().text_color(color)
+            let layer = |((_, drawing), color): (&Drawing, Hsla)| {
+                svg()
+                    .data(drawing)
+                    .absolute()
+                    .size_full()
+                    .text_color(color)
+                    .with_timed_transformation(hop)
             };
-            return spot.children([
-                layer(&layers[0], body).with_timed_transformation(hop),
-                layer(&layers[1], eyes).with_timed_transformation(hop),
-            ]);
+            return spot.children(layers.iter().zip(colors).map(layer));
         }
         let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
             let gaze = if self.follows {
@@ -177,12 +210,12 @@ impl RenderOnce for Face {
                 point(0., 0.)
             };
             let unit = self.size * self.scale / 200.;
-            let gaze = point(unit * gaze.x * 18., unit * gaze.y * 17.);
+            let gaze = point(unit * gaze.x * 12., unit * gaze.y * 11.);
             let sharp = window.scale_factor();
             let center = bounds.center();
-            for ((name, drawing), color, moved) in
-                [(&layers[0], body, Point::default()), (&layers[1], eyes, gaze)]
-            {
+            for (at, ((name, drawing), color)) in layers.iter().zip(colors).enumerate() {
+                // Only the eyes follow the mouse.
+                let moved = if at == 4 { gaze } else { Point::default() };
                 let place = TransformationMatrix::unit()
                     .translate((center + moved).scale(sharp))
                     .scale(size(self.scale, self.scale))
@@ -227,18 +260,13 @@ fn toward(mouse: Point<Pixels>, size: Pixels) -> Point<f32> {
 #[cfg(test)]
 mod tests {
     // Not everything, because GPUI has a test macro of its own.
-    use super::{ALL, PAINTS, eyes};
-
-    const NUMO: &str = "<style>.numo{fill:#0a0a0a}.numo+g{fill:#fff}@media(prefers-color-scheme:dark){.numo{fill:#f4f4f4}.numo+g{fill:#1b1b1b}}</style>";
+    use super::{ALL, CORE, EYES, PAINTS, RIM, SHELL, SHINE, WHITE, eyes};
 
     fn drawing(shape: usize, color: usize) -> String {
-        let (style, paint) = match color {
-            0 => (NUMO, r#"class="numo""#.to_owned()),
-            _ => ("", format!("fill=\"#{:06X}\"", PAINTS[color].1)),
-        };
+        let core = if color == 0 { WHITE } else { PAINTS[color].1 };
+        let d = ALL[shape].outline;
         format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200">{style}<path {paint} d="{}"/><g fill="#fff">{}</g></svg>"##,
-            ALL[shape].outline,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200">{SHINE}<path fill="#{SHELL:06X}" stroke="#{RIM:06X}" stroke-width="3" d="{d}"/><path fill="#{core:06X}" transform="scale({CORE})" d="{d}"/><path fill="url(#shine)" transform="scale({CORE})" d="{d}"/><g fill="#{EYES:06X}">{}</g></svg>"##,
             eyes(&ALL[shape])
         )
     }
