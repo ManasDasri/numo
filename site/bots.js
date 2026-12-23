@@ -258,29 +258,6 @@ function play(drawings) {
 // Each part starts on its own, so one failing never stops the rest.
 const safely = (part) => { try { part(); } catch (error) { console.error(error); } };
 
-// Ordered dither with the app's 4x4 Bayer pattern, drawn at the screen's own pixels so the dots stay crisp.
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-function dither(name, across, down, size, level) {
-  const scale = Math.ceil(devicePixelRatio || 1);
-  const canvas = Object.assign(document.createElement("canvas"), { width: across * size * scale, height: down * size * scale });
-  const pen = canvas.getContext("2d");
-  for (let y = 0; y < down; y++)
-    for (let x = 0; x < across; x++)
-      if (level((x + 0.5) / across, (y + 0.5) / down) * 16 > BAYER[(y % 4) * 4 + (x % 4)] + 0.5) pen.fillRect(x * size * scale, y * size * scale, size * scale, size * scale);
-  document.documentElement.style.setProperty(`--${name}`, `url(${canvas.toDataURL()})`);
-  document.documentElement.style.setProperty(`--${name}-size`, `${across * size}px ${down * size}px`);
-}
-const fromMiddle = (x, y) => Math.hypot(x * 2 - 1, y * 2 - 1);
-safely(() => {
-  dither("rise", 16, 40, 4, (_, y) => y ** 1.8);
-  dither("glow-fade", 16, 18, 4, (_, y) => y ** 2);
-  dither("stars", 200, 110, 4, (x, y) => Math.max(0, 1 - fromMiddle(x, y)) * 0.9);
-  dither("rings", 150, 150, 4, (x, y) => {
-    const r = fromMiddle(x, y);
-    return r < 0.4 || r > 1 ? 0 : (1 - r) * 1.4 * (0.5 + 0.5 * Math.cos((r - 0.4) * Math.PI * 12)) ** 3;
-  });
-});
-
 safely(() => $("#theme").addEventListener("click", () => {
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   const now = document.documentElement.style.colorScheme || (dark ? "dark" : "light");
@@ -295,16 +272,25 @@ function words() {
   if (calm) return;
   const pill = $(".word");
   let at = 0;
+  const roll = $(".roll");
   setInterval(() => {
     if (document.hidden) return;
     at = (at + 1) % WORDS.length;
+    // The old word rolls out as the new one rolls in, so the pill is never empty.
+    const old = $("#word");
+    const next = old.cloneNode();
+    next.textContent = WORDS[at][0];
+    roll.style.width = `${old.offsetWidth}px`;
+    old.removeAttribute("id");
+    old.className = "out";
+    next.className = "in";
+    roll.append(next);
+    requestAnimationFrame(() => (roll.style.width = `${next.offsetWidth}px`));
+    setTimeout(() => old.remove(), 500);
     pill.classList.remove("turn");
     void pill.offsetWidth;
     pill.classList.add("turn");
-    setTimeout(() => {
-      $("#word").textContent = WORDS[at][0];
-      if (drawings.length) draw($("#word-bot"), drawings[WORDS[at][1]]);
-    }, 230);
+    if (drawings.length) draw($("#word-bot"), drawings[WORDS[at][1]]);
   }, 2600);
 }
 
@@ -367,32 +353,39 @@ function call() {
   }, { threshold: 0.3 }).observe(phone);
 }
 
-function tabs() {
-  const all = [...document.querySelectorAll('[role="tab"]')];
-  const pick = (tab) => {
-    for (const other of all) {
-      const on = other === tab;
-      other.setAttribute("aria-selected", on);
-      other.tabIndex = on ? 0 : -1;
-      $(`#${other.getAttribute("aria-controls")}`).hidden = !on;
-    }
-  };
-  for (const [number, tab] of all.entries()) {
-    tab.addEventListener("click", () => pick(tab));
-    tab.addEventListener("keydown", (event) => {
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-      if (step) (pick(all[(number + step + all.length) % all.length]), all[(number + step + all.length) % all.length].focus());
-    });
-  }
-  pick(all[0]);
-}
 
 safely(words);
 safely(call);
-safely(tabs);
-safely(() => $("#sponsor-name").addEventListener("input", (event) => {
-  for (const sign of document.querySelectorAll(".sign")) sign.textContent = event.target.value.trim() || "Your logo here";
-}));
+// Dodo Payments product for sponsoring, from the Dodo dashboard. Until it's set, sponsoring goes through GitHub Sponsors.
+const DODO_PRODUCT = "";
+safely(() => {
+  const name = $("#sponsor-name");
+  const checkout = () => {
+    const back = `${location.origin}${location.pathname}?sponsored=1#sponsors`;
+    const query = new URLSearchParams({ quantity: "1", redirect_url: back });
+    if (name.value.trim()) query.set("metadata_company", name.value.trim());
+    return `https://checkout.dodopayments.com/buy/${DODO_PRODUCT}?${query}`;
+  };
+  if (DODO_PRODUCT) for (const link of document.querySelectorAll("[data-sponsor]")) link.addEventListener("click", () => (link.href = checkout()));
+  const params = new URLSearchParams(location.search);
+  if (params.get("sponsored") && params.get("status") === "succeeded") $("#thanks").hidden = false;
+  const logo = $("#sponsored-img");
+  name.addEventListener("input", () => {
+    const text = name.value.trim();
+    for (const sign of document.querySelectorAll(".sign > span")) sign.textContent = text || "Your logo here";
+    $("#sponsored-name").textContent = text || "your logo?";
+    $("#sponsored-name").hidden = !text && !logo.hidden;
+  });
+  // A logo tried here is shown from this browser only, never uploaded.
+  $("#sponsor-logo").addEventListener("change", (event) => {
+    const file = event.target.files[0];
+    if (!file || !file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    for (const img of [...document.querySelectorAll(".sign img"), logo]) Object.assign(img, { src: url, hidden: false });
+    for (const sign of document.querySelectorAll(".sign > span")) sign.hidden = true;
+    $("#sponsored-name").hidden = !name.value.trim();
+  });
+});
 safely(() => $("#copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText($(".terminal code").textContent);
   $("#copy").textContent = "Copied";
