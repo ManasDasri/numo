@@ -5,7 +5,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -24,9 +24,12 @@ const ACK: Duration = Duration::from_millis(1500);
 const ACK_AGAIN: Duration = Duration::from_secs(30);
 // The keychain entry for the user's ElevenLabs key.
 pub const VOICE_KEY: &str = "numo-elevenlabs-key";
-// The voice in ElevenLabs' own examples, until the user picks one, and its fastest model.
+// The voice in ElevenLabs' own examples, until the user picks one.
 pub const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
-const MODEL: &str = "eleven_flash_v2_5";
+// ElevenLabs' most expressive real-time model, and its fast one for accounts without it.
+const MODELS: [&str; 2] = ["eleven_v4_turbo", "eleven_flash_v2_5"];
+// Set once the expressive model has failed, so every sentence doesn't try it again first.
+static PLAIN_VOICE: AtomicBool = AtomicBool::new(false);
 // One row of the voice drum.
 pub const ROW: f32 = 34.;
 
@@ -300,7 +303,7 @@ impl Chat {
                 }
             }
         });
-        let cue = self.fetch("Mm-hm.", cx);
+        let cue = self.fetch("Mm-hm.", "", cx);
         let cue = cx.spawn(async move |chat, cx| {
             let Ok(sound) = cue.await else { return };
             _ = chat.update(cx, |chat, _| {
@@ -377,7 +380,11 @@ impl Chat {
             return;
         }
         call.acked = Some(Instant::now());
-        self.mention("On it.", cx);
+        // Varied, as a person wouldn't say the same words every time.
+        const SAYS: [&str; 5] =
+            ["On it.", "Okay, one sec.", "Sure, one moment.", "Got it.", "Alright."];
+        let say = SAYS[call.started.elapsed().subsec_nanos() as usize % SAYS.len()];
+        self.mention(say, cx);
     }
 
     // Fills a silence while the bot works: said only when nothing else is, and never counted as
@@ -723,12 +730,13 @@ impl Chat {
 
     // The sentence's voice: ElevenLabs if the user gave a key, else the Mac's own, which also
     // stands in when ElevenLabs fails.
-    fn fetch(&self, text: &str, cx: &mut Context<Self>) -> Task<io::Result<Sound>> {
+    fn fetch(&self, text: &str, before: &str, cx: &mut Context<Self>) -> Task<io::Result<Sound>> {
         let (key, voice, text) = (self.voice_key.clone(), self.voice.clone(), text.to_owned());
+        let before = before.to_owned();
         cx.background_spawn(async move {
             let mut trouble = None;
             if let Some(key) = key {
-                match eleven(&key, &voice, &text) {
+                match eleven(&key, &voice, &text, &before) {
                     Ok(samples) => return Ok(Sound { samples, trouble }),
                     Err(error) => trouble = Some(error.to_string()),
                 }
@@ -741,7 +749,7 @@ impl Chat {
     fn fetch_next(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &self.call else { return };
         let Some(next) = call.queue.front().filter(|said| said.sound.is_none()) else { return };
-        let sound = self.fetch(&next.text.clone(), cx);
+        let sound = self.fetch(&next.text.clone(), &call.now.clone(), cx);
         if let Some(next) = self.call.as_mut().and_then(|call| call.queue.front_mut()) {
             next.sound = Some(sound);
         }
@@ -776,9 +784,10 @@ impl Chat {
             return;
         };
         call.now = said.text.clone();
+        let told = call.told.clone();
         let sound = match said.sound {
             Some(sound) => sound,
-            None => self.fetch(&said.text, cx),
+            None => self.fetch(&said.text, &told, cx),
         };
         let Some(call) = &mut self.call else { return };
         call.preparing = true;
@@ -1007,11 +1016,49 @@ fn voice_folder() -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-// Turns a reply into speech with ElevenLabs, as raw sound that never touches the disk.
-fn eleven(key: &str, voice: &str, text: &str) -> io::Result<Vec<f32>> {
-    let body = serde_json::json!({ "text": text, "model_id": MODEL }).to_string();
+// Turns a sentence into speech with ElevenLabs, as raw sound that never touches the disk. What
+// was just said goes along, so the sentence carries on in the same tone instead of starting cold.
+fn eleven(key: &str, voice: &str, text: &str, before: &str) -> io::Result<Vec<f32>> {
     let path = format!("text-to-speech/{voice}?output_format=pcm_{RATE}");
-    Ok(samples(&ask_eleven(key, &path, Some(&body))?))
+    let mut error = None;
+    for (n, model) in MODELS.iter().enumerate() {
+        if n == 0 && PLAIN_VOICE.load(Ordering::Relaxed) {
+            continue;
+        }
+        let body = speech_request(model, text, before);
+        match ask_eleven(key, &path, Some(&body)) {
+            Ok(pcm) => return Ok(samples(&pcm)),
+            Err(failed) => {
+                if n == 0 {
+                    PLAIN_VOICE.store(true, Ordering::Relaxed);
+                }
+                error = Some(failed);
+            }
+        }
+    }
+    Err(error.unwrap_or_else(|| io::Error::other("no voice model")))
+}
+
+// A little less stable than ElevenLabs' default, so it sounds less read out.
+fn speech_request(model: &str, text: &str, before: &str) -> String {
+    let mut body = serde_json::json!({
+        "text": text,
+        "model_id": model,
+        "voice_settings": { "stability": 0.4, "similarity_boost": 0.8 },
+    });
+    let before = tail(before, 300);
+    if !before.is_empty() {
+        body["previous_text"] = before.into();
+    }
+    body.to_string()
+}
+
+// The last few hundred characters, starting at a word.
+fn tail(text: &str, keep: usize) -> &str {
+    let text = text.trim();
+    let Some((at, _)) = text.char_indices().rev().nth(keep) else { return text };
+    let cut = &text[at..];
+    if text[..at].ends_with(' ') { cut } else { cut.split_once(' ').map_or("", |(_, rest)| rest) }
 }
 
 // The voices on the user's ElevenLabs account, as ids and names. Also tells whether a key works.
@@ -1159,7 +1206,7 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ready, refusal, samples, spoken, voice_name, wave};
+    use super::{ready, refusal, samples, speech_request, spoken, tail, voice_name, wave};
 
     // Cuts a streaming reply into pieces the way a call reads it out.
     fn pieces(reply: &str) -> Vec<String> {
@@ -1192,6 +1239,21 @@ mod tests {
         assert_eq!(refusal(b"<html>", 502), "it answered 502");
         let wrong = br#"{"detail":{"message":"API key must be exactly 51 characters, got 49."}}"#;
         assert_eq!(refusal(wrong, 400), "API key must be exactly 51 characters, got 49");
+    }
+
+    #[test]
+    fn a_sentence_goes_with_what_was_just_said() {
+        let body: serde_json::Value =
+            serde_json::from_str(&speech_request("eleven_v4_turbo", "Done.", "I sorted them."))
+                .unwrap();
+        assert_eq!(body["previous_text"], "I sorted them.");
+        assert_eq!(body["voice_settings"]["stability"], 0.4);
+        let first: serde_json::Value =
+            serde_json::from_str(&speech_request("eleven_v4_turbo", "Hi.", "  ")).unwrap();
+        assert!(first.get("previous_text").is_none());
+        assert_eq!(tail("one two three four", 9), "three four");
+        assert_eq!(tail("short", 300), "short");
+        assert_eq!(tail("héllo wörld ünïcode", 7), "ünïcode");
     }
 
     #[test]
