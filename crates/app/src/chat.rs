@@ -869,6 +869,44 @@ impl Chat {
         .detach();
     }
 
+    pub fn add_more_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("Let it use".into()),
+        });
+        let asked_for = self.current;
+        cx.spawn_in(window, async move |chat, cx| {
+            let Ok(Ok(Some(folders))) = picked.await else { return };
+            _ = chat.update(cx, |chat, cx| {
+                let Some(open) = asked_for.and_then(|id| chat.open.get_mut(&id)) else { return };
+                let Some(job) = &open.job else { return };
+                let mut more = open.bot.more_folders.clone();
+                for folder in folders {
+                    if !more.contains(&folder) {
+                        more.push(folder);
+                    }
+                }
+                let asked = more.len();
+                let kept = job.use_more_folders(more);
+                open.problem = (kept < asked).then(|| {
+                    "A folder that holds too much of your Mac was left out. Pick one inside it."
+                        .into()
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn remove_more_folder(&mut self, folder: &Path) {
+        let Some(open) = self.current() else { return };
+        let Some(job) = &open.job else { return };
+        let more = open.bot.more_folders.iter().filter(|kept| *kept != folder).cloned().collect();
+        job.use_more_folders(more);
+    }
+
     fn use_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         let Some(open) = self.current.and_then(|id| self.open.get_mut(&id)) else { return };
         let Some(job) = &open.job else { return };

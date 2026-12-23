@@ -12,6 +12,8 @@ const MAX_SEARCHED: u64 = 1_000_000;
 #[derive(Clone, Debug)]
 pub struct Folder {
     root: PathBuf,
+    // Other folders the user let this bot use, reached by their full path.
+    more: Vec<PathBuf>,
 }
 
 impl Folder {
@@ -26,13 +28,23 @@ impl Folder {
         if too_wide || root.parent().is_none() {
             return Err(refuse("it holds too much of your Mac, so pick a folder inside it"));
         }
-        Ok(Self { root })
+        Ok(Self { root, more: Vec::new() })
+    }
+
+    // Leaves out any that are gone or too wide.
+    pub fn with(mut self, more: &[PathBuf]) -> Self {
+        self.more = more.iter().filter_map(|path| Self::open(path).ok()).map(|f| f.root).collect();
+        self
+    }
+
+    pub fn more(&self) -> &[PathBuf] {
+        &self.more
     }
 
     // Numo's own space for a bot, which the rule above would refuse.
     pub(crate) fn private(root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
-        Ok(Self { root: root.canonicalize()? })
+        Ok(Self { root: root.canonicalize()?, more: Vec::new() })
     }
 
     pub fn root(&self) -> &Path {
@@ -40,20 +52,35 @@ impl Folder {
     }
 
     pub fn existing(&self, path: &str) -> io::Result<PathBuf> {
+        let (root, path) = self.split(path)?;
         // Follows links before checking, so one can't lead out of the folder.
-        let found = self.root.join(plain(path)?).canonicalize()?;
+        let found = root.join(path).canonicalize()?;
         self.inside(found)
+    }
+
+    // A full path names one of the folders. Any other path is in the bot's own.
+    fn split(&self, path: &str) -> io::Result<(&Path, PathBuf)> {
+        let given = Path::new(path);
+        if !given.is_absolute() {
+            return Ok((&self.root, plain(path)?));
+        }
+        let root = self.roots().find(|root| given.starts_with(root)).ok_or_else(outside)?;
+        Ok((root, plain(&given.strip_prefix(root).unwrap_or(given).to_string_lossy())?))
+    }
+
+    fn roots(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.root.as_path()).chain(self.more.iter().map(PathBuf::as_path))
     }
 
     // For a path that may not exist yet: its nearest real parent must be inside.
     pub fn target(&self, path: &str) -> io::Result<PathBuf> {
-        let path = plain(path)?;
+        let (root, path) = self.split(path)?;
         if path.as_os_str().is_empty() {
             return Err(refuse("that's the folder itself"));
         }
-        let full = self.root.join(path);
+        let full = root.join(path);
         let parent = full.ancestors().skip(1).find(|parent| parent.exists());
-        self.inside(parent.unwrap_or(&self.root).canonicalize()?)?;
+        self.inside(parent.unwrap_or(root).canonicalize()?)?;
         if full.symlink_metadata().is_ok_and(|found| found.is_symlink()) {
             return Err(refuse("that's a link, and Numo doesn't change links"));
         }
@@ -61,8 +88,8 @@ impl Folder {
     }
 
     fn inside(&self, path: PathBuf) -> io::Result<PathBuf> {
-        let outside = || refuse("that's outside the folder the user picked");
-        let within = path.strip_prefix(&self.root).map_err(|_| outside())?;
+        let root = self.roots().find(|root| path.starts_with(root)).ok_or_else(outside)?;
+        let within = path.strip_prefix(root).map_err(|_| outside())?;
         // Again, because a link can lead to a hidden file.
         plain(&within.to_string_lossy())?;
         Ok(path)
@@ -144,10 +171,14 @@ fn plain(path: &str) -> io::Result<PathBuf> {
                 return Err(refuse("Numo leaves hidden files alone"));
             }
             Component::Normal(name) => clean.push(name),
-            _ => return Err(refuse("that's outside the folder the user picked")),
+            _ => return Err(outside()),
         }
     }
     Ok(clean)
+}
+
+fn outside() -> io::Error {
+    refuse("that's outside the folders the user picked")
 }
 
 pub fn refuse(reason: &str) -> io::Error {
@@ -214,6 +245,29 @@ pub mod tests {
         assert_eq!(folder.search("KEY", "").unwrap(), "Nothing found.");
         assert!(folder.search(" ", "").is_err() && folder.search("x", "..").is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_bot_reaches_its_other_folders_by_full_path_and_nothing_else() {
+        let base = scratch("more");
+        let (own, other, not_given) = (base.join("own"), base.join("other"), base.join("no"));
+        for folder in [&own, &other, &not_given] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("a.txt"), "a").unwrap();
+        }
+        let folder = Folder::open(&own).unwrap().with(&[other.clone(), base.join("gone")]);
+        assert_eq!(folder.more(), std::slice::from_ref(&other), "a missing folder is left out");
+        let full = |root: &Path, name: &str| root.join(name).to_string_lossy().into_owned();
+        assert_eq!(folder.existing(&full(&own, "a.txt")).unwrap(), own.join("a.txt"));
+        assert_eq!(folder.existing("a.txt").unwrap(), own.join("a.txt"));
+        assert_eq!(folder.target(&full(&other, "new.md")).unwrap(), other.join("new.md"));
+        assert!(folder.list(&other.to_string_lossy()).unwrap().contains("a.txt"));
+        for outside in
+            [full(&not_given, "a.txt"), full(&other, "../no/a.txt"), full(&other, ".env")]
+        {
+            assert!(folder.target(&outside).is_err(), "{outside}");
+        }
+        assert!(folder.target(&other.to_string_lossy()).is_err(), "not the folder itself");
     }
 
     #[test]

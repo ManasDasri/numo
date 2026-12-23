@@ -892,6 +892,42 @@ impl Chat {
                     )),
             )
             .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("It can also use these folders."),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(bot.more_folders.iter().enumerate().map(|(i, folder)| {
+                                let gone = folder.clone();
+                                Button::new(("more-folder", i))
+                                    .outline()
+                                    .small()
+                                    .rounded(PILL)
+                                    .icon(IconName::Close)
+                                    .label(name(folder))
+                                    .tooltip(format!("Stop using {}", folder.display()))
+                                    .on_click(cx.listener(move |chat, _, _, _| {
+                                        chat.remove_more_folder(&gone)
+                                    }))
+                            }))
+                            .child(
+                                small("add-more-folder")
+                                    .icon(IconName::Plus)
+                                    .label("Add a folder")
+                                    .on_click(cx.listener(|chat, _, window, cx| {
+                                        chat.add_more_folders(window, cx)
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
                 h_flex()
                     .flex_wrap()
                     .gap_2()

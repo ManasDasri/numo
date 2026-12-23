@@ -297,12 +297,25 @@ impl Job {
         self.0.disconnect(&mut state, Ended::Stopped);
         let name = folder.root().file_name().unwrap_or_default().to_string_lossy().into_owned();
         state.bot.folder = Some(folder.root().into());
-        state.folder = folder;
+        state.folder = folder.with(&state.bot.more_folders);
         // Working without asking was agreed for the old folder only.
         state.bot.ask_first = true;
         self.0.add(&mut state, Line::Note(format!("Now working in {name}")));
         self.0.save_bot(&mut state);
         Ok(())
+    }
+
+    // Folders it may use besides its own. Taking one away takes effect at once.
+    pub fn use_more_folders(&self, more: Vec<PathBuf>) -> usize {
+        let mut state = self.0.state();
+        let added = more.iter().any(|path| !state.bot.more_folders.contains(path));
+        state.folder = state.folder.clone().with(&more);
+        state.bot.more_folders = state.folder.more().to_vec();
+        if added {
+            state.bot.ask_first = true;
+        }
+        self.0.save_bot(&mut state);
+        state.bot.more_folders.len()
     }
 
     pub fn send(&self, text: &str) -> io::Result<()> {
@@ -575,6 +588,13 @@ impl Inner {
             Some(folder) => format!("Folder: {}\n", folder.display()),
             None => "Folder: only a private one for files you make. If you need the user's files, ask them to add a folder with the + button.\n".into(),
         };
+        if !bot.more_folders.is_empty() {
+            let more: Vec<_> = bot.more_folders.iter().map(|f| f.display().to_string()).collect();
+            about += &format!(
+                "You may also use these folders, by their full path: {}\n",
+                more.join(", ")
+            );
+        }
         let mut team = Vec::new();
         if self.leads(bot.id) {
             about += "You lead the user's team.\n";
@@ -1021,10 +1041,11 @@ impl Inner {
 }
 
 fn folder_of(places: &Places, bot: &Bot) -> io::Result<Folder> {
-    match &bot.folder {
-        Some(folder) => Folder::open(folder),
-        None => Folder::private(&places.home.join("bots").join(bot.id.to_string())),
-    }
+    let folder = match &bot.folder {
+        Some(folder) => Folder::open(folder)?,
+        None => Folder::private(&places.home.join("bots").join(bot.id.to_string()))?,
+    };
+    Ok(folder.with(&bot.more_folders))
 }
 
 // The first words of a message, for the list of bots.

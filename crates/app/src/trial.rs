@@ -92,6 +92,7 @@ impl Chat {
                 ],
                 facts: vec!["Totals are in US dollars".into()],
             },
+            more_folders: vec!["/Bank statements".into(), "/Desktop/Tax 2026".into()],
             ..other(0, "Numo", "Sort out this month's invoices", Look::default())
         };
         let count = lines.len();
