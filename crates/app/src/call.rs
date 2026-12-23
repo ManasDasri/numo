@@ -11,7 +11,7 @@ use std::{
 
 use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
-use numo_core::{Ended, Line, Update};
+use numo_core::{Bot, Ended, Line, Status, Update};
 
 use crate::chat::{Chat, Stage, home};
 
@@ -238,14 +238,28 @@ impl Chat {
     }
 
     fn acknowledge(&mut self, cx: &mut Context<Self>) {
+        self.mention("On it.", cx);
+    }
+
+    // Fills a silence while the bot works: said only when nothing else is, and never counted as
+    // the answer, so the job still ends with one.
+    fn mention(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(call) = &self.call else { return };
         let talking = !call.hearing.read(cx).transcript().is_empty();
-        if call.waiting && matches!(call.phase(), Phase::Listening) && !talking {
-            self.speak("On it.", cx);
-            // That's not an answer, so the job still ends with one.
-            if let Some(call) = &mut self.call {
-                call.spoke = false;
-            }
+        if !call.waiting || !matches!(call.phase(), Phase::Listening) || talking {
+            return;
+        }
+        let spoke = call.spoke;
+        self.say_next(text.to_owned(), cx);
+        if let Some(call) = &mut self.call {
+            call.spoke = spoke;
+        }
+    }
+
+    // Something typed during the call gets its answer read out too.
+    pub fn typed_on_call(&mut self, bot: i64) {
+        if let Some(call) = self.call.as_mut().filter(|call| call.bot == bot) {
+            (call.waiting, call.cut, call.spoke) = (true, false, false);
         }
     }
 
@@ -355,6 +369,15 @@ impl Chat {
                 self.speak(&format!("That didn't work. {first}"), cx);
             }
             Update::Ended(Ended::Stopped) => call.waiting = false,
+            // The plan moving on is said out loud, so a long job isn't a long silence.
+            Update::Bot(bot) if call.waiting => {
+                let doing =
+                    |bot: &Bot| bot.plan.steps.iter().position(|s| s.status == Status::Doing);
+                let before = self.open.get(&id).and_then(|open| doing(&open.bot));
+                if let Some(now) = doing(bot).filter(|now| Some(*now) != before) {
+                    self.mention(&format!("Next: {}.", bot.plan.steps[now].title), cx);
+                }
+            }
             Update::Added(Line::Card { .. }) => {
                 self.say_next("There's something on your screen for you to answer.".into(), cx)
             }
