@@ -30,7 +30,7 @@ const UNFINISHED: &[&str] = &[
     "could", "would", "should", "will", "do", "does", "did", "not", "don't", "please", "into",
 ];
 
-fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
         .map(|word| word.trim_matches('-').to_lowercase())
         .filter(|word| !word.is_empty())
