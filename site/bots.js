@@ -1,31 +1,35 @@
 const $ = (selector) => document.querySelector(selector);
-const COLORS = { Black: "", Blue: "#2E6BFF", Violet: "#7A4DFF", Pink: "#E14FBF", Red: "#F7504A", Orange: "#FF8126", Yellow: "#E9A100", Green: "#2BAF59", Teal: "#0FA8A0", Brown: "#9A6A4A" };
-const SHAPES = ["Numo", "Circle", "Clover", "Pebble", "Drop", "Star", "Tall", "Dome", "Wide"];
+const all = (selector) => [...document.querySelectorAll(selector)];
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const BEHAVIOURS = {
-  "Code fixer": [7, "Teal", "Find and fix bugs in this project, one at a time. Change as little as you can, and tell me how to check each fix."],
-  Reviewer: [6, "Pink", "Review the code here like a careful teammate. Real bugs and security problems first. Skip matters of taste."],
-  "Docs writer": [4, "Blue", "Keep the README and docs true to the code. Short, plain sentences."],
-  Researcher: [2, "Violet", "Read papers and notes, then sum up what they agree and disagree on. Always quote the source."],
-  Receipts: [8, "Orange", "Sort receipts by month, keep a table of totals, and point out anything missing."],
-};
+// Each part starts on its own, so one failing never stops the rest.
+const safely = (part) => { try { part(); } catch (error) { console.error(error); } };
+const bot = (n, c = "") => `<i data-bot${c ? ` style="--c:${c}"` : ""}><img src="bots/${n}.svg" alt=""></i>`;
 
+let drawings = [];
 const bots = [];
-const draw = (spot, drawing, color = spot.style.getPropertyValue("--c") || undefined) => {
+const draw = (spot, drawing) => {
+  const color = spot.style.getPropertyValue("--c");
   spot.innerHTML = drawing;
-  if (color !== undefined) {
-    const body = spot.querySelector("path");
-    body.setAttribute("class", color ? "" : "numo");
-    body.setAttribute("fill", color);
-  }
+  const body = spot.querySelector("path");
+  body.setAttribute("class", color ? "" : "numo");
+  body.setAttribute("fill", color);
   spot.eyes = spot.querySelector("g");
+  bots.push(spot);
+};
+const drawAll = (root = document) => {
+  if (!drawings.length) return;
+  for (const spot of root.querySelectorAll("[data-bot]:not(:has(svg))")) {
+    const number = spot.firstElementChild?.getAttribute("src")?.match(/\d/)?.[0];
+    if (number) draw(spot, drawings[number]);
+  }
 };
 
+// Every bot on the page keeps an eye on the pointer.
 let mouse;
 function look() {
   for (const spot of bots) {
     const box = spot.getBoundingClientRect();
-    if (!box.width || box.bottom < 0 || box.top > innerHeight) continue;
+    if (!box.width || box.bottom < 0 || box.top > innerHeight || !spot.eyes) continue;
     const x = mouse.clientX - box.x - box.width / 2;
     const y = mouse.clientY - box.y - box.height / 2;
     const reach = Math.max(Math.hypot(x, y), box.width * 2);
@@ -38,226 +42,173 @@ addEventListener("pointermove", (event) => {
   mouse = event;
 });
 
-const option = (row, name, pressed, inside, pick) => {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.title = name;
-  button.setAttribute("aria-label", name);
-  button.setAttribute("aria-pressed", pressed);
-  button.append(inside);
-  button.addEventListener("click", () => {
-    for (const other of row.children) other.setAttribute("aria-pressed", other === button);
-    pick();
+// The call: it starts when you answer or scroll on, and the bar shows who's talking.
+let started = 0;
+const clock = () => {
+  const seconds = started ? Math.floor((Date.now() - started) / 1000) : 0;
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+const answer = () => {
+  if (started) return;
+  started = Date.now();
+  document.body.classList.add("answered");
+  setInterval(() => ($("#bar-clock").textContent = clock()), 1000);
+};
+safely(() => {
+  $("#answer").addEventListener("click", answer);
+  new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting && entry.boundingClientRect.top < 0) answer();
+  }).observe($(".incoming"));
+  new IntersectionObserver(([entry]) => {
+    document.body.classList.toggle("answered", !!started && !entry.isIntersecting);
+    if (entry.isIntersecting && started) $("#ended-clock").textContent = clock();
+  }, { rootMargin: "0px 0px -40% 0px" }).observe($(".after"));
+  const speaking = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const turn = entry.target;
+      $("#bar-name").textContent = turn.dataset.who;
+      $("#bar").style.setProperty("--c", turn.dataset.c || "#fff");
+      const face = $("#bar-face");
+      face.innerHTML = bot(turn.dataset.bot, turn.dataset.c);
+      drawAll(face);
+    }
+  }, { rootMargin: "-45% 0px -45% 0px" });
+  for (const turn of all(".turn")) speaking.observe(turn);
+});
+
+// Captions light up word by word as each bot's turn scrolls past.
+safely(() => {
+  if (calm) return;
+  document.body.classList.add("live");
+  const lines = all(".say").map((say) => {
+    say.innerHTML = say.textContent.split(" ").map((word) => `<span class="w">${word.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`).join(" ");
+    return [say, [...say.children]];
   });
-  row.append(button);
-  return button;
-};
-const icon = (drawing, color) => {
-  const spot = document.createElement("i");
-  draw(spot, drawing, color);
-  return spot;
-};
-
-function maker(drawings) {
-  const made = { shape: 7, color: "Teal" };
-  const show = () => {
-    draw($("#made"), drawings[made.shape], COLORS[made.color]);
-    for (const [number, button] of [...$("#shapes").children].entries()) {
-      draw(button.firstChild, drawings[number + 1], COLORS[made.color]);
-      button.setAttribute("aria-pressed", number + 1 === made.shape);
+  const joins = all(".joins li");
+  const read = () => {
+    for (const [say, words] of lines) {
+      const box = say.getBoundingClientRect();
+      const done = Math.min(1, Math.max(0, (innerHeight * 0.82 - box.top) / (box.height + innerHeight * 0.3)));
+      words.forEach((word, at) => word.classList.toggle("on", at < Math.ceil(done * words.length)));
     }
-    for (const button of $("#colors").children) button.setAttribute("aria-pressed", button.title === made.color);
+    for (const join of joins) join.classList.toggle("on", join.getBoundingClientRect().top < innerHeight * 0.85);
   };
-  const rename = () => ($("#made-name").textContent = $("#bot-name").value || "No name yet");
-  SHAPES.slice(1).forEach((name, number) =>
-    option($("#shapes"), name, false, icon(drawings[number + 1], ""), () => { made.shape = number + 1; show(); }));
-  for (const [name, color] of Object.entries(COLORS)) {
-    const dot = document.createElement("i");
-    dot.style.background = color || "var(--ink)";
-    option($("#colors"), name, false, dot, () => { made.color = name; show(); });
-  }
-  for (const [name, [shape, color, role]] of Object.entries(BEHAVIOURS)) {
-    const pick = () => {
-      Object.assign(made, { shape, color });
-      $("#bot-name").value = name;
-      $("#role").textContent = role;
-      rename();
-      show();
-    };
-    option($("#behaviours"), name, name === "Code fixer", name, pick);
-  }
-  $("#role").textContent = BEHAVIOURS["Code fixer"][2];
-  $("#bot-name").addEventListener("input", rename);
-  show();
-}
+  let waiting = false;
+  addEventListener("scroll", () => {
+    if (waiting) return;
+    waiting = true;
+    requestAnimationFrame(() => { read(); waiting = false; });
+  }, { passive: true });
+  read();
+});
 
-const JOBS = {
-  "Fix a bug": {
-    who: "Code fixer",
-    ask: "The cart total comes out as NaN. Find out why and fix it.",
-    look: "Searched for total",
-    plan: ["Find where the total is added up", "Work out what goes wrong", "Fix it and say how to check"],
-    quotes: 2,
-    card: "Stop the cart loop from reading past the last item",
-    changes: [["src/total.js", "+1 −1", ["− for (let i = 0; i <= items.length; i++) {", "+ for (let i = 0; i < items.length; i++) {"]]],
-    done: "Fixed. The loop ran one step too far, so it added an item that isn't there. To check it, run node src/index.js: it should print 450.",
-  },
-  "Sort my receipts": {
-    who: "Receipts",
-    ask: "Sort these receipts by month and tell me what's missing.",
-    look: "Read 4 files",
-    plan: ["Read every receipt", "Group them by month", "Add a table of totals"],
-    quotes: 4,
-    card: "Sort 3 receipts by month and add a table of totals",
-    changes: [
-      ["scan(3).pdf", "to October/harbour-inn.pdf"],
-      ["IMG_2207.jpg", "to October/studio-north.jpg"],
-      ["receipt-final.pdf", "to November/acme-print.pdf"],
-      ["totals.csv", "is a new file, 4 lines"],
-    ],
-    done: "Sorted into October and November. One receipt, no-total.txt, has its total torn off, so I left it where it was. Ask the shop for a copy.",
-  },
-  "Compare papers": {
-    who: "Researcher",
-    ask: "What do these two sleep studies disagree on?",
-    look: "Read 2 files",
-    plan: ["Read both papers", "Compare what they found", "Quote the parts that differ"],
-    quotes: 3,
-    done: "They disagree on naps. The first says they “made no difference”. The second found people were “quicker after a short nap”. The second only tested 24 people, so I'd trust it less.",
-  },
-};
+// Receipts asks, and nothing changes until you click.
+safely(() => {
+  const ask = $("#ask"), done = $("#ask-done");
+  const settle = (text, undo) => {
+    ask.classList.add("settled");
+    done.hidden = false;
+    done.innerHTML = `<span>${text}</span>`;
+    if (undo) {
+      const back = Object.assign(document.createElement("button"), { type: "button", textContent: "Undo 3 changes" });
+      back.addEventListener("click", () => settle("Undone. They're back as they were.", false));
+      done.append(back);
+    }
+  };
+  $("#ask-yes").addEventListener("click", () => settle("Renamed 3 receipts.", true));
+  $("#ask-no").addEventListener("click", () => settle("Okay. Nothing changed.", false));
+});
 
-const make = (tag, name, ...inside) => {
-  const made = document.createElement(tag);
-  if (name) made.className = name;
-  made.append(...inside);
-  return made;
-};
-
-function play(drawings) {
-  const [log, status, plan, people] = ["#log", "#status", "#plan", "#app-team"].map($);
-  const looks = { Numo: [0, ""] };
-  for (const name of ["Code fixer", "Receipts", "Researcher"]) looks[name] = [BEHAVIOURS[name][0], COLORS[BEHAVIOURS[name][1]]];
-  const bot = (name) => icon(drawings[looks[name][0]], looks[name][1]);
-  const rows = {};
-  for (const name of Object.keys(looks)) {
-    const said = make("small", "", "");
-    rows[name] = make("div", "", bot(name), make("span", "", make("b", "", name), said));
-    rows[name].said = said;
-    people.append(rows[name]);
-  }
-
+// A made-up job that plays out in the call. Any change still waits for a click.
+const NUMO = [0, ""], FIXER = [7, "#0FA8A0"], RECEIPTS = [8, "#FF8126"], RESEARCHER = [2, "#7A4DFF"];
+const JOBS = [
+  ["The cart total comes out as NaN. Find out why and fix it.", FIXER, "Code fixer", [
+    ["Reading 14 files"], ["Found it: cart.js, line 42 reads a price as text"],
+    ["ask", "Change 1 line in cart.js?", "Make 1 change"],
+    ["answer", "Fixed. Prices are read as numbers now, and the cart totals $48.50 again. Undo is one click away."]]],
+  ["Sort this month's receipts and add up the totals.", RECEIPTS, "Receipts", [
+    ["Reading 9 files"], ["Found 9 receipts, and 1 has no total"],
+    ["ask", "Move 9 files into March and write totals.csv?", "Make 10 changes"],
+    ["answer", "Done. March comes to $2,310. studio.pdf has no total, so I left it out and flagged it."]]],
+  ["What do these three papers agree on?", RESEARCHER, "Researcher", [
+    ["Reading 3 papers"], ["Checking 6 quotes against the files"],
+    ["answer", "All three find that sleep helps memory. They split on naps: two say they help, one found no effect. Each point comes with its quote."]]],
+];
+safely(() => {
+  const log = $("#log");
   let run = 0;
-  const caption = (text) => ($("#caption").textContent = text);
-  const add = (item) => {
-    log.append(item);
-    log.scrollTop = log.scrollHeight;
-    return item;
+  const wait = (ms) => new Promise((go) => setTimeout(go, calm ? 0 : ms));
+  const say = (html, kind) => {
+    const line = Object.assign(document.createElement("li"), { className: kind, innerHTML: html });
+    log.append(line);
+    drawAll(line);
+    return line;
   };
-  const working = (text, names = []) => {
-    const hop = make("i", "hop");
-    let shape = 1;
-    const shift = () => draw(hop, drawings[(shape = (shape % 8) + 1)], "");
-    shift();
-    if (!calm) hop.addEventListener("animationiteration", shift);
-    status.replaceChildren(...(text ? [hop, text] : []));
-    for (const name in rows) {
-      rows[name].firstChild.classList.toggle("hop", names.includes(name));
-      rows[name].said.textContent = names.includes(name) ? "Working on it" : name === "Numo" ? "Main bot" : "Ready";
-    }
-  };
-
-  const start = async (name) => {
-    const job = JOBS[name];
+  async function play(number) {
     const mine = ++run;
-    // Anything still waiting stops here once another job starts.
-    const wait = (time) => new Promise((go) => setTimeout(() => mine === run && go(), time));
-    const tick = (done) => [...plan.querySelectorAll("li")].forEach((step, number) => (step.className = number < done ? "done" : number === done ? "doing" : ""));
-    const answer = (...choices) => new Promise((go) => {
-      const buttons = make("div", "actions", ...choices.map((choice, number) => {
-        const button = make("button", number ? "pill" : "pill dark", choice);
-        button.type = "button";
-        button.addEventListener("click", () => {
-          buttons.remove();
-          if (mine === run) go(number);
-        });
-        return button;
-      }));
-      log.lastElementChild.append(buttons);
-      log.scrollTop = log.scrollHeight;
-    });
-
-    log.replaceChildren();
-    plan.replaceChildren();
-    add(make("p", "you", job.ask));
-    working("Working on it", ["Numo"]);
-    caption("You ask the main bot, in plain words.");
-    await wait(1700);
-    plan.replaceChildren(make("b", "", "Plan"), make("ol", "", ...job.plan.map((step) => make("li", "", step))));
-    tick(0);
-    caption("It writes a plan you can follow.");
-    await wait(1900);
-    const state = make("small", "", "Reading");
-    add(make("div", "bubble helper", bot(job.who), make("span", "", make("b", "", job.who), state)));
-    working("Working on it", ["Numo", job.who]);
-    caption(`It brings in ${job.who}, who sees only the folder you picked.`);
-    await wait(1500);
-    log.insertBefore(make("p", "note", job.look), log.lastElementChild);
-    tick(1);
-    await wait(1500);
-    state.textContent = `Done, ${job.quotes} quotes checked`;
-    tick(2);
-    working("Working on it", ["Numo"]);
-    caption("Numo looks up every quote in your files before trusting it.");
-    await wait(2000);
-
-    if (job.card) {
-      const changes = job.changes.map(([file, how, lines]) => {
-        const row = make("div", "change", make("b", "", file), " ", make("small", "", how));
-        if (lines) row.append(make("pre", "", ...lines.map((line, number) => make("span", number ? "new" : "old", line))));
-        return row;
-      });
-      const card = add(make("div", "bubble card-change", make("strong", "", job.card), ...changes));
-      const many = `${job.changes.length} change${job.changes.length > 1 ? "s" : ""}`;
-      working("");
-      status.textContent = "Waiting for you";
-      caption("Nothing has changed yet. You decide.");
-      if (await answer(`Make ${many}`, "Don't")) {
-        card.append(make("small", "", "You said no. Nothing was changed."));
-        caption("No means no. Your files weren't touched.");
-        working("");
-        return;
+    log.innerHTML = "";
+    const [asked, helper, name, steps] = JOBS[number];
+    say(`<span>${asked}</span>`, "you");
+    await wait(700);
+    if (mine !== run) return;
+    say(`${bot(...NUMO)}<span><b>Numo</b> On it. I'll bring in ${name}.</span>`, "step");
+    for (const [kind, text, yes] of steps) {
+      await wait(1100);
+      if (mine !== run) return;
+      if (kind === "ask") {
+        const card = say(`<div class="card"><p>${text}</p><div class="ask-buttons"><button type="button" class="strong">${yes}</button></div></div>`, "step");
+        await new Promise((go) => card.querySelector("button").addEventListener("click", go, { once: true }));
+        if (mine !== run) return;
+        card.querySelector(".ask-buttons").textContent = "You said yes.";
+      } else if (kind === "answer") {
+        say(`${bot(...helper)}<span>${text}</span>`, "answer-line");
+      } else {
+        say(`${bot(...helper)}<span><b>${name}</b> ${kind}</span>`, "step");
       }
-      working("Working on it", ["Numo"]);
-      await wait(1300);
-      tick(3);
-      add(make("p", "bubble", job.done));
-      working("");
-      caption("Changed your mind? Undo puts it all back.");
-      add(make("div", "undo"));
-      await answer(`Undo ${many}`);
-      log.lastElementChild.append("Put back as it was.");
-      caption("Everything is back as it was.");
-      return;
     }
-    tick(3);
-    add(make("p", "bubble", job.done));
-    working("");
-    caption("Some jobs only need an answer, so no file was changed.");
+  }
+  for (const button of all(".jobs button")) {
+    button.addEventListener("click", () => {
+      for (const other of all(".jobs button")) other.setAttribute("aria-pressed", other === button);
+      play(+button.dataset.job);
+    });
+  }
+});
+
+// Dodo Payments product for sponsoring, from the Dodo dashboard. Until it's set, sponsoring goes through GitHub Sponsors.
+const DODO_PRODUCT = "";
+safely(() => {
+  const name = $("#sponsor-name");
+  const checkout = () => {
+    const back = `${location.origin}${location.pathname}?sponsored=1#hold`;
+    const query = new URLSearchParams({ quantity: "1", redirect_url: back });
+    if (name.value.trim()) query.set("metadata_company", name.value.trim());
+    return `https://checkout.dodopayments.com/buy/${DODO_PRODUCT}?${query}`;
   };
-
-  for (const name in JOBS) option($("#jobs"), name, false, name, () => start(name));
-  working("");
-  new IntersectionObserver(([seen], watcher) => {
-    if (!seen.isIntersecting) return;
-    watcher.disconnect();
-    if (!run) $("#jobs button").click();
-  }, { threshold: 0.5 }).observe($(".app"));
-}
-
-// Each part starts on its own, so one failing never stops the rest.
-const safely = (part) => { try { part(); } catch (error) { console.error(error); } };
-
+  if (DODO_PRODUCT) for (const link of all("[data-sponsor]")) link.addEventListener("click", () => (link.href = checkout()));
+  const params = new URLSearchParams(location.search);
+  if (params.get("sponsored") && params.get("status") === "succeeded") $("#thanks").hidden = false;
+  name.addEventListener("input", () => {
+    const text = name.value.trim();
+    for (const sign of all(".slot.open .sign")) sign.textContent = text || "Your name here";
+    $("#brought-name").textContent = text || "your logo?";
+    $("#brought-name").hidden = !text && !$("#brought-img").hidden;
+  });
+  // A logo tried here is shown from this browser only, never uploaded.
+  $("#sponsor-logo").addEventListener("change", (event) => {
+    const file = event.target.files[0];
+    if (!file || !file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    for (const img of [...all(".slot.open .logo-box img"), $("#brought-img")]) Object.assign(img, { src: url, hidden: false });
+    $("#brought-name").hidden = !name.value.trim();
+  });
+});
+safely(() => $("#copy").addEventListener("click", async () => {
+  await navigator.clipboard.writeText($(".terminal code").textContent);
+  $("#copy").textContent = "Copied";
+  setTimeout(() => ($("#copy").textContent = "Copy"), 1600);
+}));
 safely(() => $("#theme").addEventListener("click", () => {
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   const now = document.documentElement.style.colorScheme || (dark ? "dark" : "light");
@@ -266,133 +217,7 @@ safely(() => $("#theme").addEventListener("click", () => {
   try { localStorage.theme = next; } catch {}
 }));
 
-let drawings = [];
-const WORDS = [["code", 7], ["receipts", 8], ["research", 2], ["docs", 4], ["reviews", 6], ["files", 3]];
-function words() {
-  if (calm) return;
-  const pill = $(".word");
-  let at = 0;
-  const roll = $(".roll");
-  setInterval(() => {
-    if (document.hidden) return;
-    at = (at + 1) % WORDS.length;
-    // The old word rolls out as the new one rolls in, so the pill is never empty.
-    const old = $("#word");
-    const next = old.cloneNode();
-    next.textContent = WORDS[at][0];
-    roll.style.width = `${old.offsetWidth}px`;
-    old.removeAttribute("id");
-    old.className = "out";
-    next.className = "in";
-    roll.append(next);
-    requestAnimationFrame(() => (roll.style.width = `${next.offsetWidth}px`));
-    setTimeout(() => old.remove(), 500);
-    pill.classList.remove("turn");
-    void pill.offsetWidth;
-    pill.classList.add("turn");
-    if (drawings.length) draw($("#word-bot"), drawings[WORDS[at][1]]);
-  }, 2600);
-}
-
-const CALL = [
-  ["listen", "Listening", "Go ahead.", 1800],
-  ["listen", "Listening", "Find every invoice over $500 from March.", 2600],
-  ["busy", "Reading 12 files", "Step 1 of 3. Talk to add to the job.", 2600],
-  ["speak", "Speaking", "On it. Next: add up the totals.", 2400],
-  ["speak", "Speaking", "I found four. The biggest is from Northwind, at $1,240, and then", 1900],
-  ["listen", "Listening", "Just the total, please.", 2000],
-  ["speak", "Speaking", "$3,870, across four invoices.", 3200],
-];
-function call() {
-  const phone = $("#phone"), status = $("#call-status"), caption = $("#call-caption"), clock = $("#clock");
-  let step = 0, seconds = 0, live = false, muted = false, ended = false, next, started = false;
-  const say = () => {
-    const [phase, words, line, wait] = CALL[step];
-    phone.classList.toggle("busy", phase !== "listen");
-    status.textContent = words;
-    caption.textContent = line;
-    step = (step + 1) % CALL.length;
-    next = setTimeout(say, wait);
-  };
-  setInterval(() => {
-    if (!live || ended || document.hidden) return;
-    seconds++;
-    clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  }, 1000);
-  const pause = () => { clearTimeout(next); phone.classList.remove("busy"); };
-  $("#mute").addEventListener("click", () => {
-    if (ended) return;
-    muted = !muted;
-    $("#mute").setAttribute("aria-pressed", muted);
-    $("#mute").setAttribute("aria-label", muted ? "Unmute" : "Mute");
-    phone.classList.toggle("quiet", muted);
-    if (muted) {
-      pause();
-      [status.textContent, caption.textContent] = ["Muted", "Unmute when you want to talk."];
-    } else say();
-  });
-  $("#hang-up").addEventListener("click", () => {
-    ended = !ended;
-    $("#hang-up").setAttribute("aria-label", ended ? "Call again" : "End call");
-    phone.classList.toggle("quiet", ended || muted);
-    $("#hang-up").classList.toggle("again", ended);
-    if (ended) {
-      pause();
-      [status.textContent, caption.textContent] = ["Call ended", "Press the green button to call again."];
-    } else {
-      [step, seconds, muted] = [0, 0, false];
-      $("#mute").setAttribute("aria-pressed", false);
-      phone.classList.remove("quiet");
-      say();
-    }
-  });
-  $("#show-chat").addEventListener("click", () => $("#play").scrollIntoView());
-  new IntersectionObserver(([seen]) => {
-    live = seen.isIntersecting;
-    if (live && !started) say((started = true));
-  }, { threshold: 0.3 }).observe(phone);
-}
-
-function tabs() {
-  const all = [...document.querySelectorAll('[role="tab"]')];
-  const pick = (tab) => {
-    for (const other of all) {
-      const on = other === tab;
-      other.setAttribute("aria-selected", on);
-      other.tabIndex = on ? 0 : -1;
-      $(`#${other.getAttribute("aria-controls")}`).hidden = !on;
-    }
-  };
-  for (const [number, tab] of all.entries()) {
-    tab.addEventListener("click", () => pick(tab));
-    tab.addEventListener("keydown", (event) => {
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-      if (step) (pick(all[(number + step + all.length) % all.length]), all[(number + step + all.length) % all.length].focus());
-    });
-  }
-  pick(all[0]);
-}
-
-safely(words);
-safely(call);
-safely(tabs);
-safely(() => $("#sponsor-name").addEventListener("input", (event) => {
-  const name = event.target.value.trim();
-  for (const sign of document.querySelectorAll(".sign")) sign.textContent = name || "Your logo here";
-  $(".sponsored span").textContent = name || "your logo?";
-}));
-safely(() => $("#copy").addEventListener("click", async () => {
-  await navigator.clipboard.writeText($(".terminal code").textContent);
-  $("#copy").textContent = "Copied";
-  setTimeout(() => ($("#copy").textContent = "Copy"), 1600);
-}));
-
-Promise.all(SHAPES.map((_, number) => fetch(`bots/${number}.svg`).then((file) => file.text()))).then((files) => {
+Promise.all(Array.from({ length: 9 }, (_, number) => fetch(`bots/${number}.svg`).then((file) => file.text()))).then((files) => {
   drawings = files.map((file) => file.replace(/<style>.*?<\/style>/, ""));
-  for (const spot of document.querySelectorAll("[data-bot]")) {
-    safely(() => draw(spot, drawings[spot.firstElementChild.getAttribute("src").match(/\d/)[0]]));
-    bots.push(spot);
-  }
-  safely(() => maker(drawings));
-  safely(() => play(drawings));
+  drawAll();
 });
