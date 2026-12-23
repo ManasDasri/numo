@@ -10,6 +10,7 @@ mod mcp;
 pub mod prompts;
 mod read;
 mod record;
+pub mod smart_turn;
 pub mod turn;
 pub mod vad;
 

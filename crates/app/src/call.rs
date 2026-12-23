@@ -13,7 +13,7 @@ use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
 use numo_core::floor::{Decision, Floor, State, Turn};
 use numo_core::turn::{self, Act, Ear, Speech};
-use numo_core::{Bot, Ended, Line, Status, Update, prompts};
+use numo_core::{Bot, Ended, Line, Status, Update, prompts, smart_turn};
 
 use crate::audio::{Audio, RATE};
 use crate::chat::{Chat, Stage, home};
@@ -67,6 +67,10 @@ pub struct Call {
     // A quiet "mm-hm", made once per call, and whether it's playing.
     cue: Option<Vec<f32>>,
     cueing: bool,
+    // The end-of-turn model, for this call only, or why it isn't in use, so pauses are judged
+    // by words alone.
+    model: Option<std::sync::Arc<smart_turn::Model>>,
+    pub by_words: Option<String>,
     // Sentences of this answer heard in full, and how far into the playing one the user is.
     told: String,
     clock: Clock,
@@ -80,6 +84,8 @@ pub struct Call {
     _finish: Option<Task<()>>,
     _floor: Option<Task<()>>,
     _cue: Option<Task<()>>,
+    _model: Option<Task<()>>,
+    _score: Option<Task<()>>,
     _hold: Option<Task<()>>,
     _ack: Option<Task<()>>,
     _voice: Option<Task<()>>,
@@ -249,6 +255,8 @@ impl Chat {
             segment: 0,
             cue: None,
             cueing: false,
+            model: None,
+            by_words: None,
             told: String::new(),
             clock: Clock::default(),
             cut_off: None,
@@ -258,6 +266,8 @@ impl Chat {
             _finish: None,
             _floor: None,
             _cue: None,
+            _model: None,
+            _score: None,
             _hold: None,
             _ack: None,
             _voice: None,
@@ -302,8 +312,24 @@ impl Chat {
                 }
             });
         });
+        // The end-of-turn model loads off the main thread. Until it has, pauses go by words.
+        let loaded = cx.background_spawn(async { smart_turn::Model::load() });
+        let model = cx.spawn(async move |chat, cx| {
+            let loaded = loaded.await;
+            _ = chat.update(cx, |chat, cx| {
+                if let Some(call) = &mut chat.call {
+                    call.floor.model = loaded.is_ok();
+                    (call.model, call.by_words) = match loaded {
+                        Ok(model) => (Some(std::sync::Arc::new(model)), None),
+                        Err(error) => (None, Some(error)),
+                    };
+                    cx.notify();
+                }
+            });
+        });
         if let Some(call) = &mut self.call {
             (call._tick, call._floor, call._cue) = (Some(tick), Some(floor), Some(cue));
+            call._model = Some(model);
         }
         // A demo bot can't answer, so there's nothing to listen for.
         if self.open.get(&bot).is_some_and(|open| open.job.is_some()) {
@@ -539,8 +565,26 @@ impl Chat {
                     call.cueing = call.audio.play(cue).is_some();
                 }
             }
-            // The end-of-turn model isn't bundled yet, so the floor never asks for a score.
-            Decision::Score(_) | Decision::Wait => {}
+            Decision::Score(generation) => {
+                // Scored off the main thread. A score for an older generation is dropped by the floor.
+                let Some(model) = call.model.clone() else { return };
+                let audio = call.audio.turn_audio();
+                let score = cx.background_spawn(async move { model.complete(&audio) });
+                call._score = Some(cx.spawn(async move |chat, cx| {
+                    let score = score.await;
+                    _ = chat.update(cx, |chat, cx| {
+                        let Some(call) = &mut chat.call else { return };
+                        match score {
+                            Ok(score) => call.floor.scored(generation, score),
+                            Err(error) => {
+                                (call.floor.model, call.by_words) = (false, Some(error));
+                                cx.notify();
+                            }
+                        }
+                    });
+                }));
+            }
+            Decision::Wait => {}
         }
     }
 
