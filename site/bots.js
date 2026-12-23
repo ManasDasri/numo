@@ -13,11 +13,9 @@ const BEHAVIOURS = {
 const bots = [];
 const draw = (spot, drawing, color = spot.style.getPropertyValue("--c") || undefined) => {
   spot.innerHTML = drawing;
-  if (color !== undefined) {
-    const body = spot.querySelector("path");
-    body.setAttribute("class", color ? "" : "numo");
-    body.setAttribute("fill", color);
-  }
+  // A bot is a lantern: shell, core, shine and eyes. Only the core takes the colour, and a black
+  // or white bot's core glows white, as the shell is always dark.
+  if (color !== undefined) spot.querySelectorAll("path")[1].setAttribute("fill", color || "#F2F2F2");
   spot.eyes = spot.querySelector("g");
 };
 
