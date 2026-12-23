@@ -1238,7 +1238,9 @@ fn open_record(cx: &App) -> Task<Result<(Vec<Bot>, Record)>> {
             },
         };
         let record = Record::open(&path, &key)?;
-        record.recover_assignments()?;
+        if let Err(error) = record.recover_assignments() {
+            eprintln!("Couldn't recover assignments: {error}");
+        }
         Ok((record.bots()?, record))
     })
 }

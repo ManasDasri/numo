@@ -59,6 +59,8 @@ pub enum Card {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Helper {
     pub name: String,
+    #[serde(skip)]
+    pub assignment_id: Option<i64>,
     // Only live assignments point to a sidebar row.
     #[serde(skip)]
     pub bot_id: Option<i64>,

@@ -2020,6 +2020,7 @@ mod tests {
         use HelperState::*;
         let task = |bot_id, state| Helper {
             name: "Code fixer".into(),
+            assignment_id: None,
             task: String::new(),
             bot_id,
             look: None,
