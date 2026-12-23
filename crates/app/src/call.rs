@@ -17,8 +17,10 @@ use numo_core::{Bot, Ended, Line, Status, Update};
 use crate::audio::{Audio, RATE};
 use crate::chat::{Chat, Stage, home};
 
-// A job still going after this long gets an "On it", so the user knows it's in hand.
-const ACK: Duration = Duration::from_secs(3);
+// A job still quiet after this long gets an "On it", so the user knows it's in hand, but at most
+// once in a while so it doesn't become a habit.
+const ACK: Duration = Duration::from_millis(1500);
+const ACK_AGAIN: Duration = Duration::from_secs(30);
 // The keychain entry for the user's ElevenLabs key.
 pub const VOICE_KEY: &str = "numo-elevenlabs-key";
 // The voice in ElevenLabs' own examples, until the user picks one, and its fastest model.
@@ -57,6 +59,14 @@ pub struct Call {
     preparing: bool,
     // When the user has finished, and what words heard over the bot mean.
     ear: Ear,
+    // Sentences of this answer heard in full, and how far into the playing one the user is.
+    told: String,
+    clock: Clock,
+    // How much of the answer the user heard before cutting in, for the bot's next turn.
+    cut_off: Option<String>,
+    // The user asked out loud for the work to stop.
+    cancelling: bool,
+    acked: Option<Instant>,
     // The voice is paused while it's unclear whether the user is cutting in.
     paused: bool,
     _pause: Option<Task<()>>,
@@ -70,6 +80,33 @@ pub struct Call {
 struct Said {
     text: String,
     sound: Option<Task<io::Result<Sound>>>,
+}
+
+// How long the playing sentence has been heard for, not counting pauses.
+#[derive(Default)]
+struct Clock {
+    before: Duration,
+    since: Option<Instant>,
+    length: Duration,
+}
+
+impl Clock {
+    fn start(length: Duration) -> Self {
+        Clock { before: Duration::ZERO, since: Some(Instant::now()), length }
+    }
+
+    fn pause(&mut self, on: bool) {
+        if !on {
+            self.since.get_or_insert_with(Instant::now);
+        } else if let Some(since) = self.since.take() {
+            self.before += since.elapsed();
+        }
+    }
+
+    fn played(&self) -> f32 {
+        let so_far = self.before + self.since.map_or(Duration::ZERO, |since| since.elapsed());
+        so_far.as_secs_f32() / self.length.as_secs_f32().max(0.001)
+    }
 }
 
 // A sentence's voice, and why ElevenLabs didn't make it if the Mac's voice stood in.
@@ -99,10 +136,19 @@ impl Call {
         clear_voice();
     }
 
+    // Notes how much of the answer was heard, when the user cuts it off.
+    fn note_cut_off(&mut self) {
+        if self.playing || self.preparing || !self.queue.is_empty() {
+            let now = if self.playing { self.now.as_str() } else { "" };
+            self.cut_off = Some(turn::heard_of(&self.told, now, self.clock.played()));
+        }
+    }
+
     // Pauses or carries on the voice where it is, rather than stopping it.
     fn pause(&mut self, on: bool) {
         if self.playing && self.paused != on {
             self.audio.pause(on);
+            self.clock.pause(on);
         }
         self.paused = on && self.playing;
     }
@@ -185,6 +231,11 @@ impl Chat {
             spoke: false,
             preparing: false,
             ear: Ear::default(),
+            told: String::new(),
+            clock: Clock::default(),
+            cut_off: None,
+            cancelling: false,
+            acked: None,
             paused: false,
             _pause: None,
             _hold: None,
@@ -256,6 +307,7 @@ impl Chat {
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         call.cut |= matches!(call.phase(), Phase::Speaking);
+        call.note_cut_off();
         call.hush();
         call.saying.clear();
         call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
@@ -265,6 +317,11 @@ impl Chat {
     }
 
     fn acknowledge(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        if call.acked.is_some_and(|acked| acked.elapsed() < ACK_AGAIN) {
+            return;
+        }
+        call.acked = Some(Instant::now());
         self.mention("On it.", cx);
     }
 
@@ -287,6 +344,7 @@ impl Chat {
     pub fn typed_on_call(&mut self, bot: i64) {
         if let Some(call) = self.call.as_mut().filter(|call| call.bot == bot) {
             (call.waiting, call.cut, call.spoke) = (true, false, false);
+            (call.told, call.cut_off) = (String::new(), None);
         }
     }
 
@@ -321,6 +379,7 @@ impl Chat {
                 // A cut-in stops the voice at once, and the user's words so far are kept.
                 if act == Act::Cut {
                     call.cut = true;
+                    call.note_cut_off();
                     call.hush();
                     call.saying.clear();
                     act = call.ear.partial(heard, None);
@@ -346,14 +405,25 @@ impl Chat {
             SpeechEvent::Final(text) => {
                 call._pause = None;
                 let Some(text) = call.ear.take(text) else { return self.listen(cx) };
-                let said = self
-                    .open
-                    .get(&call.bot)
-                    .and_then(|open| open.job.as_ref())
-                    .map(|job| job.say(&text));
+                let open = self.open.get(&call.bot);
+                // "Cancel the job" stops the work. "Stop" alone only stopped the talking.
+                if turn::cancels_work(&text)
+                    && let Some(job) =
+                        open.filter(|open| open.working).and_then(|open| open.job.as_ref())
+                {
+                    call.cancelling = true;
+                    job.stop();
+                    return self.listen(cx);
+                }
+                let cut_off = call.cut_off.take();
+                let said = open.and_then(|open| open.job.as_ref()).map(|job| match &cut_off {
+                    Some(heard) => job.say_after_cut(&text, heard),
+                    None => job.say(&text),
+                });
                 match said {
                     Some(Ok(())) => {
                         (call.waiting, call.cut, call.spoke) = (true, false, false);
+                        call.told.clear();
                         call._ack = Some(cx.spawn(async move |chat, cx| {
                             cx.background_executor().timer(ACK).await;
                             _ = chat.update(cx, |chat, cx| chat.acknowledge(cx));
@@ -437,7 +507,13 @@ impl Chat {
                 let first = reason.split_inclusive(['.', '\n']).next().unwrap_or(reason).trim();
                 self.speak(&format!("That didn't work. {first}"), cx);
             }
-            Update::Ended(Ended::Stopped) => call.waiting = false,
+            // Stopped because the user asked out loud, so it's said that the work really stopped.
+            Update::Ended(Ended::Stopped) => {
+                call.waiting = false;
+                if std::mem::take(&mut call.cancelling) {
+                    self.speak("Stopped.", cx);
+                }
+            }
             // The plan moving on is said out loud, so a long job isn't a long silence.
             Update::Bot(bot) if call.waiting => {
                 let doing =
@@ -565,7 +641,8 @@ impl Chat {
                 _ = heard.recv().await;
             }
             _ = chat.update(cx, |chat, cx| {
-                if let Some(call) = &mut chat.call {
+                if let Some(call) = chat.call.as_mut().filter(|call| call.playing) {
+                    call.told += &format!("{} ", call.now);
                     call.playing = false;
                 }
                 chat.say_first(cx);
@@ -597,8 +674,10 @@ impl Chat {
             open.problem = Some(problem.into());
         }
         let call = self.call.as_mut()?;
-        let heard = call.audio.play(&sound.ok()?.samples)?;
+        let samples = sound.ok()?.samples;
+        let heard = call.audio.play(&samples)?;
         call.playing = true;
+        call.clock = Clock::start(Duration::from_secs_f32(samples.len() as f32 / RATE as f32));
         // A voice that's ready while the user may be cutting in waits paused.
         if call.ear.held() {
             call.pause(true);

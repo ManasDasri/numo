@@ -75,6 +75,40 @@ pub fn pause_for(heard: &str) -> Duration {
     }
 }
 
+// Asking for the work to stop, not just the talking. Only a short request counts, so "never mind
+// the March ones" stays a correction and "stop" alone only quiets the bot.
+pub fn cancels_work(heard: &str) -> bool {
+    const ASKS: &[&str] = &[
+        "cancel the job",
+        "cancel that",
+        "cancel it",
+        "cancel everything",
+        "cancel the task",
+        "stop the job",
+        "stop working",
+        "stop everything",
+        "stop the task",
+        "stop what you're doing",
+        "abort",
+        "never mind",
+    ];
+    let all: Vec<_> = words(heard).collect();
+    let said = format!(" {} ", all.join(" "));
+    all.len() <= 6 && ASKS.iter().any(|ask| said.contains(&format!(" {ask} ")))
+}
+
+// What the user heard of an answer they cut off: the sentences that finished, and about as much
+// of the one playing as had played.
+pub fn heard_of(told: &str, now: &str, played: f32) -> String {
+    let now: Vec<_> = now.split_whitespace().collect();
+    let part = (played.clamp(0., 1.) * now.len() as f32) as usize;
+    let mut heard = told.trim().to_owned();
+    if part > 0 {
+        heard = format!("{heard} {}…", now[..part].join(" ")).trim_start().to_owned();
+    }
+    heard
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CutIn {
     // Only the bot's own words, coming back through the mic.
@@ -360,6 +394,27 @@ mod tests {
             ear.take("No, it's not there. Wait, use March").as_deref(),
             Some("Wait, use March")
         );
+    }
+
+    #[test]
+    fn only_a_short_clear_ask_cancels_the_work() {
+        for heard in
+            ["Cancel the job.", "stop working", "OK, never mind", "abort", "cancel that please"]
+        {
+            assert!(cancels_work(heard), "{heard}");
+        }
+        for heard in ["stop", "stop talking", "never mind the March ones, do April", "cancel items"]
+        {
+            assert!(!cancels_work(heard), "{heard}");
+        }
+    }
+
+    #[test]
+    fn what_was_heard_of_a_cut_off_answer() {
+        let now = "Should I put them in a spreadsheet?";
+        assert_eq!(heard_of("I found three.", now, 0.5), "I found three. Should I put…");
+        assert_eq!(heard_of("", now, 0.), "");
+        assert_eq!(heard_of("", now, 2.), "Should I put them in a spreadsheet?…");
     }
 
     #[test]

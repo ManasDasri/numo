@@ -24,6 +24,14 @@ Write like a helpful colleague: plain words, short sentences, no jargon. Don't n
 
 pub const SPOKEN: &str = "(The user said this aloud on a call, and hears your answer read out. Ignore hesitations and false starts. Follow clear corrections. If a name, number or request is unclear, ask before acting. Never guess. Answer in two or three short spoken sentences: no lists, tables, headings, code or file paths unless they ask. Changes still need the user's click, so say when something is waiting on their screen.)\n\n";
 
+// Said after the user talked over the bot, so it doesn't assume its whole answer was heard.
+pub fn cut_off(heard: &str) -> String {
+    let heard = if heard.is_empty() { "none of it".into() } else { format!("only \"{heard}\"") };
+    format!(
+        "(The user cut in while your last answer was read out. Out loud they heard {heard}. The rest is on their screen.)\n\n"
+    )
+}
+
 // Id, name and text of the skills a bot can be given. Ponytail is MIT, see skills/PONYTAIL-LICENSE.
 pub const SKILLS: [(&str, &str, &str); 3] = [
     ("ponytail", "Ponytail", include_str!("../skills/ponytail/SKILL.md")),
