@@ -111,6 +111,12 @@ struct State {
     told: String,
     // The session runs on a model the user has since changed.
     stale: bool,
+    // The AI is starting on a thread of its own. What's said meanwhile waits here.
+    starting: Vec<String>,
+    // Turns asked for and not yet finished. The run is done when the last one is.
+    turns: usize,
+    // A turn just ended, so the next one's words start a reply of their own.
+    answered: bool,
     calls: usize,
     helpers: usize,
     started: Instant,
@@ -151,9 +157,11 @@ impl Session {
         })
     }
 
-    fn send(&mut self, text: &str) -> io::Result<()> {
+    // Whether the message opened a turn of its own. Claude Code answers each message in turn,
+    // while Codex takes what's said mid-turn into the turn that's running.
+    fn send(&mut self, text: &str) -> io::Result<bool> {
         match self {
-            Self::Claude(session) => session.send(text),
+            Self::Claude(session) => session.send(text).map(|()| true),
             Self::ChatGpt(session) => session.send(text),
         }
     }
@@ -212,6 +220,9 @@ impl Job {
             spoken: false,
             told: String::new(),
             stale: false,
+            starting: Vec::new(),
+            turns: 0,
+            answered: false,
             calls: 0,
             helpers: 0,
             started: Instant::now(),
@@ -251,7 +262,7 @@ impl Job {
         (bot.model, bot.effort) = (edited.model.clone(), edited.effort.clone());
         bot.provider = edited.provider.clone();
         self.0.save_bot(&mut state);
-        if new_brain && state.session.is_some() {
+        if new_brain && (state.session.is_some() || !state.starting.is_empty()) {
             match state.working {
                 true => state.stale = true,
                 false => self.0.disconnect(&mut state, Ended::Stopped),
@@ -296,10 +307,7 @@ impl Job {
             self.answer(index, Answer::typed(text));
             return Ok(());
         }
-        let fresh = state.session.is_none();
-        if fresh {
-            job.connect(&mut state)?;
-        }
+        let fresh = state.session.is_none() && state.starting.is_empty();
         state.spoken |= spoken;
         if !state.working {
             (state.calls, state.helpers) = (0, 0);
@@ -321,16 +329,26 @@ impl Job {
         job.add(&mut state, Line::Ask(text.into()));
         state.bot.latest = preview(text);
         job.save_bot(&mut state);
-        let sent = match &mut state.session {
-            Some((session, _)) => session.send(&format!("{reminder}{text}")),
-            None => Ok(()),
-        };
-        let stopped = "The AI stopped. Send that again to restart it.";
-        if sent.is_err() {
-            job.disconnect(&mut state, Ended::Failed(stopped.into()));
-            return Err(io::Error::other(stopped));
-        }
+        let message = format!("{reminder}{text}");
         job.start_working(&mut state);
+        let Some((session, _)) = &mut state.session else {
+            // Starting the AI can take a while, so it never holds up the window or this job.
+            state.starting.push(message);
+            if fresh {
+                state.run += 1;
+                let (job, run) = (job.clone(), state.run);
+                thread::spawn(move || job.connect(run));
+            }
+            return Ok(());
+        };
+        match session.send(&message) {
+            Ok(opened) => state.turns += usize::from(opened),
+            Err(_) => {
+                let stopped = "The AI stopped. Send that again to restart it.";
+                job.disconnect(&mut state, Ended::Failed(stopped.into()));
+                return Err(io::Error::other(stopped));
+            }
+        }
         Ok(())
     }
 
@@ -420,7 +438,8 @@ impl Inner {
 
     fn stream(&self, state: &mut State, text: &str) {
         let last = state.lines.len().wrapping_sub(1);
-        let Some(Line::Reply(reply)) = state.lines.get_mut(last) else {
+        let fresh = std::mem::take(&mut state.answered);
+        let Some(Line::Reply(reply)) = state.lines.get_mut(last).filter(|_| !fresh) else {
             self.add(state, Line::Reply(text.into()));
             return;
         };
@@ -464,9 +483,34 @@ impl Inner {
         }
     }
 
-    fn connect(self: &Arc<Self>, state: &mut State) -> io::Result<()> {
-        state.run += 1;
-        let run = state.run;
+    // Starts the AI for `run` without holding the job, then sends what was said meanwhile. Gives up
+    // quietly if the user stopped or changed the job in the meantime.
+    fn connect(self: &Arc<Self>, run: usize) {
+        let bot = self.state().bot.clone();
+        let started = self.start_session(&bot, run);
+        let mut state = self.state();
+        if state.run != run {
+            return;
+        }
+        let waiting = std::mem::take(&mut state.starting);
+        let session = match started {
+            Ok(session) => state.session.insert(session),
+            Err(error) => return self.fail(&mut state, &error.to_string()),
+        };
+        let mut opened = 0;
+        for message in waiting {
+            match session.0.send(&message) {
+                Ok(new) => opened += usize::from(new),
+                Err(_) => {
+                    let stopped = "The AI stopped. Send that again to restart it.";
+                    return self.fail(&mut state, stopped);
+                }
+            }
+        }
+        state.turns += opened;
+    }
+
+    fn start_session(self: &Arc<Self>, bot: &Bot, run: usize) -> io::Result<(Session, Door)> {
         let job = Arc::downgrade(self);
         let call = move |name: &str, input: &Value| match job.upgrade() {
             Some(job) => job.call(run, name, input),
@@ -476,17 +520,16 @@ impl Inner {
         let job = Arc::downgrade(self);
         let session = self.start(
             &Setup {
-                provider: &state.bot.provider,
+                provider: &bot.provider,
                 door: door.path(),
                 prompt: prompts::LEAD,
-                model: Some(state.bot.model.as_str()).filter(|m| !m.is_empty()),
-                effort: Some(state.bot.effort.as_str()).filter(|e| !e.is_empty()),
+                model: Some(bot.model.as_str()).filter(|m| !m.is_empty()),
+                effort: Some(bot.effort.as_str()).filter(|e| !e.is_empty()),
                 dollars: LEAD_DOLLARS,
             },
             move |event| on_event(&job, run, event),
         )?;
-        state.session = Some((session, door));
-        Ok(())
+        Ok((session, door))
     }
 
     // What the bot should know about itself, whenever that has changed.
@@ -528,6 +571,7 @@ impl Inner {
     fn disconnect(&self, state: &mut State, ended: Ended) {
         state.run += 1;
         (state.session, state.stale) = (None, false);
+        (state.starting, state.turns) = (Vec::new(), 0);
         // Dropping the senders wakes every tool call that was waiting on a card.
         state.waiting.clear();
         for index in 0..state.lines.len() {
@@ -918,6 +962,11 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
             if let Some(Line::Reply(reply)) = state.lines.last() {
                 state.bot.latest = preview(reply);
                 job.save_bot(&mut state);
+            }
+            state.turns = state.turns.saturating_sub(1);
+            if state.turns > 0 {
+                state.answered = true;
+                return;
             }
             job.end(&mut state, Ended::Done);
             if state.stale {
