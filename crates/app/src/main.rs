@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 actions!(numo, [NewBot, AddFolder, Stop, UsePlan, UseKey, Quit]);
 
-assets::icon_assets!(CallIcons, [Phone, PhoneOff, MicOff, MessageSquare]);
+assets::icon_assets!(CallIcons, [Phone, PhoneOff, MicOff, MessageSquare, AudioLines]);
 
 // gpui-kit's own icons, plus the few Numo adds for calls.
 struct Icons;
