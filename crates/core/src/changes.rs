@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{self, Write as _},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -136,6 +136,9 @@ pub fn check(folder: &Folder, changes: &[Change]) -> io::Result<Seen> {
         if let Change::Edit { path, edits } = change {
             edited(&folder.existing(path)?, edits)?;
         }
+        if let Change::Write { path, .. } | Change::Edit { path, .. } = change {
+            writable(&folder.target(path)?)?;
+        }
     }
     let looked = seen.into_iter().map(|path| look(&path).map(|held| (path, held)));
     Ok(Seen(looked.collect::<io::Result<_>>()?))
@@ -212,7 +215,8 @@ fn make(folder: &Folder, backups: &Backups, number: usize, change: &Change) -> i
             }
             direct(&target)?;
             let made_folders = make_parents(&target)?;
-            if let Err(error) = replace(&target, content.as_bytes()) {
+            if let Err(error) = direct(&target).and_then(|()| replace(&target, content.as_bytes()))
+            {
                 remove_empty(&made_folders);
                 return Err(error);
             }
@@ -247,6 +251,10 @@ pub fn undo(batch: &mut Batch, backups: &Backups) -> io::Result<()> {
         }
     }
     for (index, applied) in batch.applied.iter().enumerate().rev() {
+        direct(&applied.now_at)?;
+        if let Some(was_at) = &applied.was_at {
+            direct(was_at)?;
+        }
         match (&applied.was_at, &applied.backup) {
             (Some(was_at), _) => {
                 fs::create_dir_all(was_at.parent().unwrap_or(was_at))?;
@@ -276,14 +284,31 @@ fn direct(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// A swap could replace a file the user couldn't write to, so that's refused like a plain write.
+fn writable(target: &Path) -> io::Result<()> {
+    match fs::OpenOptions::new().write(true).custom_flags(NO_FOLLOW).open(target) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(refuse("that file is read-only"))
+        }
+        opened => opened.map(|_| ()),
+    }
+}
+
+// macOS's O_NOFOLLOW.
+const NO_FOLLOW: i32 = 0x0100;
+
 // Writes beside the file and swaps it in, so a crash leaves the old file or the new one, never
 // half of each. A swap replaces a link rather than writing through it.
 fn replace(target: &Path, content: &[u8]) -> io::Result<()> {
+    writable(target)?;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     let temp = target.with_file_name(format!(".{name}.numo-{}", std::process::id()));
-    let mode = fs::metadata(target).map_or(0o644, |old| old.permissions().mode());
+    let mode = fs::metadata(target).map_or(0o644, |old| old.permissions().mode() & 0o777);
     let written = (|| {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        // Private until it's whole, then given the old file's permissions.
+        let mut file =
+            fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
         file.write_all(content)?;
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.sync_all()?;
@@ -500,6 +525,13 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600, "a rewritten file keeps its permissions");
         let names = fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name());
         assert!(names.into_iter().all(|name| !name.to_string_lossy().contains(".numo-")));
+
+        fs::write(root.join("locked.txt"), "keep").unwrap();
+        fs::set_permissions(root.join("locked.txt"), fs::Permissions::from_mode(0o444)).unwrap();
+        let refused = check(&folder, &[write("locked.txt", "x")]).unwrap_err();
+        assert!(refused.to_string().contains("read-only"), "{refused}");
+        assert!(replace(&root.join("locked.txt"), b"x").is_err());
+        assert_eq!(fs::read_to_string(root.join("locked.txt")).unwrap(), "keep");
 
         fs::rename(root.join("sub"), base.join("moved")).unwrap();
         fs::rename(base.join("moved"), away.join("sub")).unwrap();
