@@ -295,16 +295,25 @@ function words() {
   if (calm) return;
   const pill = $(".word");
   let at = 0;
+  const roll = $(".roll");
   setInterval(() => {
     if (document.hidden) return;
     at = (at + 1) % WORDS.length;
+    // The old word rolls out as the new one rolls in, so the pill is never empty.
+    const old = $("#word");
+    const next = old.cloneNode();
+    next.textContent = WORDS[at][0];
+    roll.style.width = `${old.offsetWidth}px`;
+    old.removeAttribute("id");
+    old.className = "out";
+    next.className = "in";
+    roll.append(next);
+    requestAnimationFrame(() => (roll.style.width = `${next.offsetWidth}px`));
+    setTimeout(() => old.remove(), 500);
     pill.classList.remove("turn");
     void pill.offsetWidth;
     pill.classList.add("turn");
-    setTimeout(() => {
-      $("#word").textContent = WORDS[at][0];
-      if (drawings.length) draw($("#word-bot"), drawings[WORDS[at][1]]);
-    }, 230);
+    if (drawings.length) draw($("#word-bot"), drawings[WORDS[at][1]]);
   }, 2600);
 }
 
@@ -391,7 +400,9 @@ safely(words);
 safely(call);
 safely(tabs);
 safely(() => $("#sponsor-name").addEventListener("input", (event) => {
-  for (const sign of document.querySelectorAll(".sign")) sign.textContent = event.target.value.trim() || "Your logo here";
+  const name = event.target.value.trim();
+  for (const sign of document.querySelectorAll(".sign")) sign.textContent = name || "Your logo here";
+  $(".sponsored span").textContent = name || "your logo?";
 }));
 safely(() => $("#copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText($(".terminal code").textContent);
