@@ -3,6 +3,7 @@ use std::{path::Path, time::Duration};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    clipboard::Clipboard,
     h_flex,
     input::{Input, InputState, Textarea},
     live_region::LiveRegion,
@@ -1685,6 +1686,13 @@ fn reply(key: SharedString, text: String, cx: &App) -> Div {
                 .text_size(px(13.)),
         )
         .selectable(true)
+        .code_block_actions(|block, _, _| {
+            let code = block.code();
+            let mut hash = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&code, &mut hash);
+            let id = ElementId::NamedInteger("copy".into(), std::hash::Hasher::finish(&hash));
+            Clipboard::new(id).value(code).tooltip("Copy")
+        })
         .on_link_click(|url, _, window, cx| open_link(url, window, cx));
     div().w_full().min_w_0().py_3().child(reply)
 }

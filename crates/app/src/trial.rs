@@ -9,7 +9,7 @@ use numo_core::{
 use crate::chat::{Chat, OpenBot, Stage};
 
 const HISTORY: usize = 2000;
-const REPLY: &str = "Here is what I found:\n\n- **March** has three invoices\n- **April** has one, and it is missing a total\n\n| File | Total |\n|---|---|\n| acme.pdf | 120 |\n| studio.pdf | 480 |\n\nShould I put these in a spreadsheet?\n\n";
+const REPLY: &str = "Here is what I found:\n\n- **March** has three invoices\n- **April** has one, and it is missing a total\n\n| File | Total |\n|---|---|\n| acme.pdf | 120 |\n| studio.pdf | 480 |\n\nEach one would go here:\n\n```\nInvoices/March/acme.pdf\n```\n\nShould I put these in a spreadsheet?\n\n";
 
 impl Chat {
     // A long made-up job with a streaming reply, for measuring size and speed.
