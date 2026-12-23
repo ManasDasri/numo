@@ -15,188 +15,291 @@
 <script src="bots.js" defer></script>
 </head>
 <body>
-
-<header class="corner">
-  <a class="mark" href="#top" aria-label="Numo, back to the top"><i data-bot><img src="bots/0.svg" alt=""></i><b>Numo</b></a>
-  <nav aria-label="Numo">
-    <a href="#hold">Sponsors</a>
-    <a href="#after">Build it</a>
-    <a href="#questions">Questions</a>
-    <a class="icon" href="https://github.com/ManasDasri/numo" aria-label="Numo on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
-    <button class="icon" type="button" id="theme" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18Z"/></svg></button>
+<header class="top">
+  <nav class="links">
+    <a href="#team">Features</a>
+    <a href="#call">Calls</a>
+    <a href="#make">Make a bot</a>
+    <a href="#sponsors">Sponsors</a>
+    <a href="#faq">FAQ</a>
   </nav>
+  <a class="logo" href="#top" aria-label="Numo, back to the top"><i data-bot><img src="bots/0.svg" alt=""></i></a>
+  <div class="tools">
+    <a class="icon-button" href="https://github.com/ManasDasri/numo" aria-label="Numo on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>
+    <button class="icon-button" type="button" id="theme" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18Z"/></svg></button>
+    <a class="pill dark" href="#build">Get Numo</a>
+  </div>
 </header>
 
-<div class="bar" id="bar" aria-hidden="true">
-  <span class="face" id="bar-face"><i data-bot><img src="bots/0.svg" alt=""></i></span>
-  <span class="bar-who"><b id="bar-name">Numo</b><span id="bar-clock">0:00</span></span>
-  <span class="wave"><i></i><i></i><i></i><i></i></span>
-  <a class="hang" href="#after" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3.5-1.5v-3a10 10 0 0 0-6 0v3l-3.5 1.5Z"/></svg></a>
-</div>
-
 <main id="top">
-  <section class="incoming" aria-labelledby="caller">
-    <p class="ringing"><span class="dot"></span>Incoming call</p>
-    <div class="caller-face"><span class="ripple"></span><span class="ripple"></span><i data-bot><img src="bots/0.svg" alt=""></i></div>
-    <h1 id="caller">Numo</h1>
-    <p class="caller-what">A team of bots for your Mac</p>
-    <div class="answer">
-      <a class="later" href="#after"><span class="disc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3.5-1.5v-3a10 10 0 0 0-6 0v3l-3.5 1.5Z"/></svg></span>Later</a>
-      <a class="pick" href="#hello" id="answer"><span class="disc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1Z"/></svg></span>Answer</a>
+  <section class="hero">
+    <h1>A team of bots <span class="line">for your <span class="word" aria-live="polite"><i data-bot id="word-bot"><img src="bots/7.svg" alt=""></i><span class="roll"><span id="word">code</span></span></span><a class="sponsored" href="#sponsors" aria-hidden="true" tabindex="-1">Sponsored by <span><img id="sponsored-img" alt="" hidden><b id="sponsored-name">your logo?</b></span></a></span></h1>
+    <p class="lead"><b>Make a bot for each kind of work.</b> One of them runs the rest, they ask before changing a file, and you can call them.</p>
+    <div class="actions">
+      <a class="pill dark big" href="#build">Build it from GitHub <span aria-hidden="true">→</span></a>
+      <a class="pill big" href="#make"><span class="stack"><i data-bot style="--c:#F7504A"><img src="bots/3.svg" alt=""></i><i data-bot><img src="bots/4.svg" alt=""></i><i data-bot><img src="bots/2.svg" alt=""></i></span>Make your own bot</a>
     </div>
-    <p class="fine">Free and open source under Apache-2.0. Early, and Mac only.</p>
-    <a class="brought" href="#hold">This call is brought to you by <span class="brought-logo"><img id="brought-img" alt="" hidden><span id="brought-name">your logo?</span></span></a>
+    <small class="fine">Free and open source under Apache-2.0. Early, and Mac only.</small>
   </section>
 
-  <section class="turn" id="hello" data-who="Numo" data-bot="0">
-    <p class="who"><i data-bot><img src="bots/0.svg" alt=""></i><b>Numo</b></p>
-    <p class="say">Hi, I'm Numo. I run a small team of bots that live on your Mac. You talk to me, and I bring in whoever the job needs.</p>
-    <ul class="joins" aria-label="Who joined">
-      <li><i data-bot style="--c:#FF8126"><img src="bots/8.svg" alt=""></i><b>Receipts</b> joined</li>
-      <li><i data-bot style="--c:#7A4DFF"><img src="bots/2.svg" alt=""></i><b>Researcher</b> joined</li>
-      <li><i data-bot style="--c:#0FA8A0"><img src="bots/7.svg" alt=""></i><b>Code fixer</b> joined</li>
-      <li class="you"><i data-bot style="--c:#E9A100"><img src="bots/5.svg" alt=""></i><b>Your next bot</b>, any shape and colour</li>
-    </ul>
-    <a class="source" href="https://github.com/ManasDasri/numo#readme">How the main bot works ↗</a>
+  <section class="play" id="play" aria-labelledby="play-title">
+    <p id="caption" aria-live="polite">Pick a job and watch what happens.</p>
+    <div class="frame">
+    <div class="window">
+      <div class="bar">
+        <h2 id="play-title">Give it a job</h2>
+        <div class="jobs" id="jobs" role="group" aria-label="Pick a job"></div>
+      </div>
+      <div class="app">
+        <div class="team" id="app-team"></div>
+        <div class="chat"><div class="log" id="log" role="log" tabindex="0" aria-label="Chat"></div><div class="status" id="status"></div></div>
+        <div class="plan" id="plan"></div>
+      </div>
+    </div>
+    </div>
+    <p class="fine">The job is made up, and this copy of the window runs on this page. Here's <a href="numo-light.jpg">the real one</a>.</p>
   </section>
 
-  <section class="turn hold" id="hold" data-who="On hold" data-bot="0" aria-labelledby="hold-title">
-    <p class="who"><span class="notes" aria-hidden="true">♪ ♫</span><b>On hold</b></p>
-    <h2 class="say" id="hold-title">Sponsors help keep Numo free and open source.</h2>
-    <p class="hold-what">If Numo helps you or your team, you can sponsor it from $7 a month. As a thank you, your logo goes here and in the README.</p>
-    <div class="slots">
-      <a class="slot open" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="logo-box"><img alt="" hidden><span class="empty">Your logo</span></span><span class="sign">Your name here</span><small>Line 1</small></a>
-      <a class="slot open" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="logo-box"><img alt="" hidden><span class="empty">Your logo</span></span><span class="sign">Your name here</span><small>Line 2</small></a>
-      <a class="slot open" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="logo-box"><img alt="" hidden><span class="empty">Your logo</span></span><span class="sign">Your name here</span><small>Line 3</small></a>
-      <a class="slot open" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="logo-box"><img alt="" hidden><span class="empty">Your logo</span></span><span class="sign">Your name here</span><small>Line 4</small></a>
+  <section class="sponsors" id="sponsors" aria-labelledby="sponsors-title">
+    <div class="head">
+      <h2 id="sponsors-title">Sponsors keep Numo open source</h2>
+      <p><b>If Numo helps you or your team, you can sponsor it from $7 a month.</b> As a thank you, your logo goes on a sign here and in the README.</p>
+    </div>
+    <div class="tray parade">
+      <a class="card holder" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="sign"><img alt="" hidden><span>Your logo here</span></span><i data-bot><img src="bots/7.svg" alt=""></i></a>
+      <a class="card holder" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="sign"><img alt="" hidden><span>Your logo here</span></span><i data-bot><img src="bots/4.svg" alt=""></i></a>
+      <a class="card holder" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="sign"><img alt="" hidden><span>Your logo here</span></span><i data-bot><img src="bots/2.svg" alt=""></i></a>
+      <a class="card holder" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="sign"><img alt="" hidden><span>Your logo here</span></span><i data-bot><img src="bots/3.svg" alt=""></i></a>
     </div>
     <div class="try">
-      <p class="try-title">Put yourself on hold</p>
-      <input id="sponsor-name" aria-label="Your company" placeholder="Your company" maxlength="22" autocomplete="off" spellcheck="false">
-      <label class="file"><input type="file" id="sponsor-logo" accept="image/*">Try your logo</label>
-      <a class="button" href="https://github.com/sponsors/ManasDasri" data-sponsor>Sponsor from $7 a month</a>
-      <p class="try-note">Your logo stays in this browser. Nothing is uploaded until you sponsor.</p>
-      <p class="thanks" id="thanks" hidden>Thank you! Your logo goes up here within a few days.</p>
+      <label for="sponsor-name">See yourself on a sign</label>
+      <input id="sponsor-name" placeholder="Your company" maxlength="22" autocomplete="off" spellcheck="false">
+      <label class="pill big file"><input type="file" id="sponsor-logo" accept="image/*">Try your logo</label>
+      <a class="pill dark big" href="https://github.com/sponsors/ManasDasri" data-sponsor>Sponsor from $7 a month</a>
+      <small class="fine">Your logo stays in this browser. Nothing is uploaded until you sponsor.</small>
+      <b class="thanks" id="thanks" hidden>Thank you! Your logo goes up within a few days.</b>
     </div>
   </section>
 
-  <section class="turn" data-who="Receipts" data-bot="8" data-c="#FF8126" style="--bg:#FF8126;--fg:#1e0d02">
-    <p class="who"><i data-bot style="--c:#FF8126"><img src="bots/8.svg" alt=""></i><b>Receipts</b></p>
-    <p class="say">I only see the folder you give me. And before I change a single file in it, I ask you first.</p>
-    <div class="ask" id="ask">
-      <p class="ask-title">Rename 3 receipts?</p>
-      <ol>
-        <li><s>scan(3).pdf</s> March/studio-north.pdf</li>
-        <li><s>IMG_2207.jpg</s> March/acme.jpg</li>
-        <li><s>doc1.pdf</s> April/northwind.pdf</li>
-      </ol>
-      <div class="ask-buttons"><button type="button" id="ask-no">Don't</button><button type="button" id="ask-yes" class="strong">Make 3 changes</button></div>
-      <p class="ask-done" id="ask-done" hidden></p>
+  <section class="team-section" id="team">
+    <div class="head">
+      <h2>What your team does</h2>
+      <p><b>One app, many bots.</b> They read your files, plan the work, and wait for you before changing anything.</p>
     </div>
-    <p class="aside">A spoken “yes” never counts. It takes a click. And any change can be undone, even if Numo closes halfway through, unless you've edited that file since.</p>
-    <a class="source" href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md#what-a-bot-can-do">What a bot can do ↗</a>
-  </section>
-
-  <section class="turn" data-who="Researcher" data-bot="2" data-c="#7A4DFF" style="--bg:#7A4DFF;--fg:#fff">
-    <p class="who"><i data-bot style="--c:#7A4DFF"><img src="bots/2.svg" alt=""></i><b>Researcher</b></p>
-    <p class="say">I read PDFs, Word files, scans and photos, up to 50 MB each. Whatever I tell you comes with the quote, so you can check me.</p>
-    <figure class="quote">
-      <blockquote>“Monthly fee from 1 March: $1,240.00”</blockquote>
-      <figcaption>northwind-contract.pdf, page 2</figcaption>
-    </figure>
-    <a class="source" href="https://github.com/ManasDasri/numo/blob/main/crates/core/src/read.rs">The reader ↗</a>
-  </section>
-
-  <section class="turn" data-who="Code fixer" data-bot="7" data-c="#0FA8A0" style="--bg:#0FA8A0;--fg:#02201d">
-    <p class="who"><i data-bot style="--c:#0FA8A0"><img src="bots/7.svg" alt=""></i><b>Code fixer</b></p>
-    <p class="say">I think with ChatGPT, through OpenAI's Codex. My teammates think with Claude, through your own Claude Code or an API key. You pick, bot by bot.</p>
-    <ul class="brains">
-      <li><i data-bot style="--c:#FF8126"><img src="bots/8.svg" alt=""></i>Receipts <span>Claude Haiku</span></li>
-      <li><i data-bot style="--c:#7A4DFF"><img src="bots/2.svg" alt=""></i>Researcher <span>Claude Opus</span></li>
-      <li><i data-bot style="--c:#0FA8A0"><img src="bots/7.svg" alt=""></i>Code fixer <span>ChatGPT</span></li>
-    </ul>
-    <p class="aside">Numo can send quick tasks, research and code to different AIs, and asks before switching when a plan is nearly used up.</p>
-    <a class="source" href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md#what-leaves-your-mac-and-where-it-goes">Where your words go ↗</a>
-  </section>
-
-  <section class="turn job" data-who="Numo" data-bot="0" aria-labelledby="job-title">
-    <p class="who"><i data-bot><img src="bots/0.svg" alt=""></i><b>Numo</b></p>
-    <h2 class="say" id="job-title">Want to watch me work? Pick a job, and I'll do it while we talk.</h2>
-    <div class="jobs" role="group" aria-label="Jobs">
-      <button type="button" data-job="0">Fix a bug</button>
-      <button type="button" data-job="1">Sort my receipts</button>
-      <button type="button" data-job="2">Compare papers</button>
+    <div class="bento">
+      <article class="card wide" style="--glow:#7A4DFF">
+        <h3>Numo runs the team</h3>
+        <p>Talk to one bot. It brings in the right helper, checks every quote against your files, and gives you one answer.</p>
+        <div class="mini thread">
+          <span class="you">Which supplier fees went up this year?</span>
+          <span class="row"><i data-bot style="--c:#7A4DFF"><img src="bots/2.svg" alt=""></i><b>Researcher</b><small>Done, 4 quotes checked</small></span>
+          <span class="said">Two did. Northwind went from $1,100 to $1,240 a month, and Acme Print by 6%.</span>
+        </div>
+        <a class="source" href="https://github.com/ManasDasri/numo#readme">How the main bot works ↗</a>
+      </article>
+      <article class="card" style="--glow:#E14FBF">
+        <h3>Nothing changes without you</h3>
+        <p>A bot sees only the folder you give it, and shows you each change before it saves.</p>
+        <div class="mini ask">
+          <span class="ask-row"><i data-bot style="--c:#FF8126"><img src="bots/8.svg" alt=""></i>Rename 3 receipts?</span>
+          <span class="ask-buttons"><span class="pill">Don't</span><span class="pill dark">Make 3 changes</span></span>
+        </div>
+        <a class="source" href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md#what-a-bot-can-do">What a bot can do ↗</a>
+      </article>
+      <article class="card" style="--glow:#2E6BFF">
+        <h3>Reads your files</h3>
+        <p>PDFs, Word files, scans, photos, text and code, up to 50 MB a file.</p>
+        <div class="mini files">
+          <span>contract.pdf</span><span>notes.docx</span><span>scan(3).jpg</span><span>total.js</span><span>IMG_2207.heic</span><span>fees.csv</span>
+        </div>
+        <a class="source" href="https://github.com/ManasDasri/numo/blob/main/crates/core/src/read.rs">The reader ↗</a>
+      </article>
+      <article class="card wide" style="--glow:#FF8126">
+        <h3>Undo, even after a crash</h3>
+        <p>Changes can be undone, unless you've edited those files since. While a bot changes files it keeps an encrypted journal, so if Numo closes halfway it shows you what really changed, with its Undo.</p>
+        <ol class="mini journal">
+          <li class="done">Renamed scan(3).pdf</li>
+          <li class="done">Renamed IMG_2207.jpg</li>
+          <li class="cut">Numo closed here</li>
+          <li class="back">2 of 3 changed. <span class="pill">Undo 2 changes</span></li>
+        </ol>
+        <a class="source" href="https://github.com/ManasDasri/numo/blob/main/crates/core/src/changes.rs">The journal ↗</a>
+      </article>
     </div>
-    <ol class="log" id="log" aria-live="polite"></ol>
-    <p class="aside">The job is made up and plays on this page. <a href="https://github.com/ManasDasri/numo">The real thing</a> works on your own folders.</p>
   </section>
 
-  <section class="turn" data-who="Numo" data-bot="0">
-    <p class="who"><i data-bot><img src="bots/0.svg" alt=""></i><b>Numo</b></p>
-    <p class="say">In the app, this is a real call. Press the phone in a bot's header and just talk. Cut in whenever you like, and I'll tell you each step as I go.</p>
-    <p class="aside">Your voice turns into text on your Mac and is never recorded. Replies use your Mac's voice, or ElevenLabs with your own key, and then each reply's text goes to ElevenLabs.</p>
-    <a class="source" href="https://github.com/ManasDasri/numo/blob/main/crates/app/src/call.rs">The call code ↗</a>
+  <section class="call-section" id="call" aria-labelledby="call-title">
+    <div class="call-card">
+      <div class="call-text">
+        <h2 id="call-title">Call your bot.</h2>
+        <p>Press the phone in a bot's header and just talk. It starts answering as soon as its first sentence is ready. Talk over it to cut in, type if that's easier, and it tells you each new step while it works.</p>
+        <p class="aside">Your voice turns into text on your Mac and is never recorded. Replies use your Mac's voice, or ElevenLabs with your own key, and then each reply's text goes to ElevenLabs. A spoken “yes” never approves a change; that still takes a click.</p>
+        <p class="sources"><a href="https://github.com/ManasDasri/numo/blob/main/crates/app/src/call.rs">The call code ↗</a> <a href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md#what-leaves-your-mac-and-where-it-goes">Where your voice goes ↗</a></p>
+      </div>
+      <div class="phone" id="phone" style="--c:#7A4DFF">
+        <div class="who"><b>Researcher</b><span id="clock">0:00</span></div>
+        <div class="glow"><div class="rings" aria-hidden="true"></div><i data-bot id="caller"><img src="bots/2.svg" alt=""></i></div>
+        <div class="said-now" aria-live="polite"><b id="call-status">Listening</b><p id="call-caption">Go ahead.</p></div>
+        <div class="call-buttons">
+          <button type="button" class="round" id="mute" aria-pressed="false" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+          <button type="button" class="round" aria-label="Show the chat" id="show-chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="round end" id="hang-up" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3.5-1.5v-3a10 10 0 0 0-6 0v3l-3.5 1.5Z"/></svg></button>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <section class="turn" data-who="Numo" data-bot="0">
-    <p class="who"><i data-bot><img src="bots/0.svg" alt=""></i><b>Numo</b></p>
-    <p class="say">A few things none of us will ever do.</p>
-    <ul class="never">
-      <li>Run programs</li>
-      <li>Open websites</li>
-      <li>Send email or messages</li>
-      <li>Delete your files</li>
-      <li>Leave our folder</li>
-    </ul>
-    <p class="aside">We remember what matters between chats, and you can see, change or forget every memory. Your chats stay in one encrypted database on your Mac. And all of us fit in a 9.5 MB download.</p>
-    <a class="source" href="https://github.com/ManasDasri/numo/blob/main/docs/measurements.md">Measured on 20 December 2026 ↗</a>
+  <section class="facts" aria-label="More about Numo">
+    <article class="card" style="--glow:#0FA8A0">
+      <h3>Claude or ChatGPT, bot by bot</h3>
+      <p>Each bot thinks with Claude, through your own Claude Code or an API key, or with ChatGPT through OpenAI's Codex, kept in Numo's own folder. Pick a model and effort for each, and which AI your main bot's helpers use for quick tasks, research and code.</p>
+      <ul class="mini models">
+        <li><i data-bot style="--c:#FF8126"><img src="bots/8.svg" alt=""></i>Receipts<span>Claude Haiku</span></li>
+        <li><i data-bot style="--c:#0FA8A0"><img src="bots/7.svg" alt=""></i>Code fixer<span>Claude Opus</span></li>
+        <li><i data-bot style="--c:#E14FBF"><img src="bots/6.svg" alt=""></i>Reviewer<span>ChatGPT</span></li>
+      </ul>
+      <a class="source" href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md#what-leaves-your-mac-and-where-it-goes">Where your words go ↗</a>
+    </article>
+    <article class="card" style="--glow:#2BAF59">
+      <h3>Stays on your Mac</h3>
+      <p>No server, no account, no analytics. Your chats and undo copies are encrypted, with the key in your keychain. What a bot reads goes only to the AI it thinks with.</p>
+      <dl class="mini ledger">
+        <dt>Numo server</dt><dd>None</dd>
+        <dt>Account</dt><dd>None</dd>
+        <dt>Analytics</dt><dd>None</dd>
+        <dt>Your chats</dt><dd class="on">Encrypted, AES-256</dd>
+        <dt>The key</dt><dd class="on">In your keychain</dd>
+      </dl>
+      <a class="source" href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md">Security and privacy ↗</a>
+    </article>
+    <article class="card" style="--glow:#E9A100">
+      <h3>Small and quiet</h3>
+      <p>Native Rust with no web browser packed inside, and no processor use while it waits for you. The downloads, drawn to scale. OpenMausBot does more, so size isn't the whole story.</p>
+      <div class="mini sizes" style="--ratio:6.04">
+        <span><i class="box"></i><b>347 MB</b>OpenMausBot</span>
+        <span><i class="box numo-box"></i><b>9.5 MB</b>Numo</span>
+      </div>
+      <a class="source" href="https://github.com/ManasDasri/numo/blob/main/docs/measurements.md">Measured 20 Dec 2026 ↗</a>
+    </article>
   </section>
 
-  <section class="after" id="after" aria-labelledby="after-title">
-    <p class="ended">Call ended <span id="ended-clock"></span></p>
-    <h2 id="after-title">Call Numo yourself.</h2>
-    <p class="after-what">There's no signed download yet, so for now you build it. You need a Mac, <a href="https://rustup.rs">Rust</a> and <a href="https://code.claude.com/docs/en/setup">Claude Code</a>.</p>
+  <section class="make" id="make" aria-labelledby="make-title">
+    <div class="head">
+      <h2 id="make-title">Pick a shape and a colour</h2>
+      <p><b>Every bot has one.</b> Pick a shape and a colour, name it, and say how it should behave. Any of them can be the main bot.</p>
+    </div>
+    <div class="tray maker">
+      <div class="card made">
+        <i data-bot id="made"><img src="bots/7.svg" alt=""></i>
+        <output id="made-name">Code fixer</output>
+      </div>
+      <div class="card controls">
+        <span class="label">Shape</span>
+        <div class="row" id="shapes" role="group" aria-label="Shape"></div>
+        <span class="label">Colour</span>
+        <div class="row" id="colors" role="group" aria-label="Colour"></div>
+        <label class="label" for="bot-name">Name</label>
+        <input id="bot-name" value="Code fixer" maxlength="18" autocomplete="off" spellcheck="false">
+        <span class="label" id="behaviours-label">How it behaves</span>
+        <div class="row" id="behaviours" role="group" aria-labelledby="behaviours-label"></div>
+        <p class="role" id="role"></p>
+        <p class="fine">Its soul is plain Markdown, so an OpenClaw <code>SOUL.md</code> pastes straight in.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="steps" aria-labelledby="steps-title">
+    <div class="head">
+      <h2 id="steps-title">How a job goes</h2>
+    </div>
+    <div class="path" aria-hidden="true">
+      <span class="pill">“sort my receipts by month”</span>
+      <span class="pill"><i data-bot style="--c:#FF8126"><img src="bots/8.svg" alt=""></i>Receipts is on it</span>
+      <span class="pill dark">Make 4 changes?</span>
+    </div>
+    <ol class="three">
+      <li><b>Ask in plain words</b><span>Type it, or call the bot and say it.</span></li>
+      <li><b>It plans and reads</b><span>You see the plan. It reads only the folder you picked.</span></li>
+      <li><b>You say yes, or no</b><span>Nothing changes until you click. Undo puts it back.</span></li>
+    </ol>
+    <div class="cant">
+      <b>What they can't do</b>
+      <ul>
+        <li>Run programs</li><li>Open websites</li><li>Send anything</li><li>Delete files</li><li>Leave their folder</li>
+      </ul>
+      <p>These limits are code with tests, not a polite request to the model. <a href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md#what-a-bot-can-do">Read them ↗</a></p>
+    </div>
+  </section>
+
+  <section class="build" id="build" aria-labelledby="build-title">
+    <div class="text">
+      <h2 id="build-title">At home in your repo</h2>
+      <p>Bots skip hidden files, <code>node_modules</code> and whatever <code>.gitignore</code> names. They make small edits and show you the diff first. Code fixer, Reviewer and Docs writer come ready to pick, with <a href="https://github.com/DietrichGebert/ponytail">Ponytail</a> skills to write the least code that works.</p>
+      <p>There's no signed download yet, so for now you build it. You need a Mac, <a href="https://rustup.rs">Rust</a> and <a href="https://code.claude.com/docs/en/setup">Claude Code</a>.</p>
+    </div>
     <div class="terminal">
-      <button type="button" id="copy">Copy</button>
-      <pre><code>git clone https://github.com/ManasDasri/numo
+      <button class="pill" type="button" id="copy">Copy</button>
+      <pre><code><span># Build it</span>
+git clone https://github.com/ManasDasri/numo
 cd numo &amp;&amp; scripts/bundle.sh
-open target/Numo.app</code></pre>
-    </div>
+open target/Numo.app
 
-    <div class="questions" id="questions">
-      <h2>Questions after the call</h2>
-      <div class="qgroup">
-        <h3>Numo</h3>
-        <details><summary>What is Numo?</summary><p>A Mac app for a team of bots you make yourself: a researcher, a code fixer, one for receipts. Message any of them, or ask your main bot, which brings in the right one and gives you one answer.</p></details>
-        <details><summary>Which AI does it use?</summary><p>Each bot thinks with Claude or ChatGPT, picked in its settings, with its own model and effort. Claude runs through the Claude Code on your Mac, or an Anthropic API key. ChatGPT runs through OpenAI's Codex, which Numo keeps in its own folder, away from your own Codex setup. In the main bot's settings you can send each kind of helper task to its own AI, and when one is near its plan limit, Numo asks before using the other.</p></details>
-        <details><summary>Does it remember things?</summary><p>Yes. A bot keeps what's worth knowing in later chats, like how you like replies or how your files are sorted, for every bot, just itself or one folder. Each memory shows in the chat when it's kept and in the bot's details, where you can change it or forget it. If a bot is told something another bot kept, it asks before changing any file.</p></details>
-        <details><summary>Does it cost anything?</summary><p>Numo is free, with no paid version. Replies count towards your Claude or ChatGPT plan. With an API key, each run stops at $5, plus $1 for each helper. A ring at the top of the sidebar shows how much of your plan you've used.</p></details>
-        <details><summary>Does it work on Windows or Linux?</summary><p>Not yet. Numo is Mac only, and early.</p></details>
+<span># Or run one job without the window.
+# This says yes to every change.</span>
+cargo run -p numo-core --example run -- \
+  ~/cart "Fix the NaN total"</code></pre>
+    </div>
+  </section>
+
+
+  <section class="faq" id="faq" aria-labelledby="faq-title">
+    <div class="head split">
+      <div>
+        <h2 id="faq-title">Questions</h2>
+        <p>What Numo is, what it keeps private, calls, and building it.</p>
       </div>
-      <div class="qgroup">
-        <h3>Privacy</h3>
-        <details><summary>What leaves my Mac?</summary><p>Your messages and what a bot reads go to the AI it thinks with: Anthropic for Claude bots, OpenAI for ChatGPT bots. On a call with an ElevenLabs key, each reply's text goes to ElevenLabs. Nothing else leaves your Mac. <a href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md">The details</a>.</p></details>
-        <details><summary>Where are my chats kept?</summary><p>In one database on your Mac, encrypted with SQLCipher (AES-256). The key is made on your Mac and kept in your keychain.</p></details>
-        <details><summary>Can a bot change files without asking?</summary><p>Not unless you turn asking off, and it's on again as soon as the bot gets another folder. A bot sees only its own folder, and nothing written in a file can answer for you: only a click or a message from you counts as a yes.</p></details>
-      </div>
-      <div class="qgroup">
-        <h3>Calls</h3>
-        <details><summary>How do I call a bot?</summary><p>Press the phone in the bot's header. The call fills the window: the bot in a glow of its own colour, live captions, mute, a clock and a red button to hang up. The chat is a tap away, and you can type during the call.</p></details>
-        <details><summary>Is my voice recorded?</summary><p>No. macOS turns it into text on your Mac, and Numo asks it to do that on the device.</p></details>
-        <details><summary>Can I say yes to a change out loud?</summary><p>No. A spoken “yes” never approves a change. That still takes a click.</p></details>
-      </div>
-      <div class="qgroup">
-        <h3>Building</h3>
-        <details><summary>Is there a download?</summary><p>Not a signed one yet, so for now you build it with <code>scripts/bundle.sh</code>. You need a Mac, Rust and Claude Code. Full Xcode isn't needed, only the command line tools.</p></details>
-        <details><summary>Can I read the code?</summary><p>All of it, on <a href="https://github.com/ManasDasri/numo">GitHub</a>, under Apache-2.0.</p></details>
-        <details><summary>I found a security problem.</summary><p>Please report it privately through <a href="https://github.com/ManasDasri/numo/security/advisories/new">GitHub's form</a>, not in a public issue.</p></details>
-      </div>
+    </div>
+    <div class="qgroup"><h3>Numo</h3>
+      <details><summary>What is Numo?</summary><p>A Mac app for a team of bots you make yourself: a researcher, a code fixer, one for receipts. Message any of them, or ask your main bot, which brings in the right one and gives you one answer.</p></details>
+      <details><summary>Which AI does it use?</summary><p>Each bot thinks with Claude or ChatGPT, picked in its settings, with its own model and effort. Claude runs through the Claude Code on your Mac, or an Anthropic API key. ChatGPT runs through OpenAI's Codex, which Numo keeps in its own folder, away from your own Codex setup. In the main bot's settings you can send each kind of helper task to its own AI, and when one is near its plan limit, Numo asks before using the other.</p></details>
+      <details><summary>Does it remember things?</summary><p>Yes. A bot keeps what's worth knowing in later chats, like how you like replies or how your files are sorted, for every bot, just itself or one folder. Each memory shows in the chat when it's kept and in the bot's details, where you can change it or forget it. If a bot is told something another bot kept, it asks before changing any file.</p></details>
+      <details><summary>Does it cost anything?</summary><p>Numo is free, with no paid version. Replies count towards your Claude or ChatGPT plan. With an API key, each run stops at $5, plus $1 for each helper. A ring at the top of the sidebar shows how much of your plan you've used.</p></details>
+      <details><summary>Does it work on Windows or Linux?</summary><p>Not yet. Numo is Mac only, and early.</p></details>
+    </div>
+    <div class="qgroup"><h3>Privacy</h3>
+      <details><summary>What leaves my Mac?</summary><p>Your messages and what a bot reads go to the AI it thinks with: Anthropic for Claude bots, OpenAI for ChatGPT bots. On a call with an ElevenLabs key, each reply's text goes to ElevenLabs. Nothing else leaves your Mac. <a href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md">The details</a>.</p></details>
+      <details><summary>Where are my chats kept?</summary><p>In one database on your Mac, encrypted with SQLCipher (AES-256). The key is made on your Mac and kept in your keychain.</p></details>
+      <details><summary>Can a bot change files without asking?</summary><p>Not unless you turn asking off, and it's on again as soon as the bot gets another folder. A bot sees only its own folder, and nothing written in a file can answer for you: only a click or a message from you counts as a yes.</p></details>
+    </div>
+    <div class="qgroup"><h3>Calls</h3>
+      <details><summary>How do I call a bot?</summary><p>Press the phone in the bot's header. The call fills the window: the bot in a glow of its own colour, live captions, mute, a clock and a red button to hang up. The chat is a tap away, and you can type during the call.</p></details>
+      <details><summary>Is my voice recorded?</summary><p>No. macOS turns it into text on your Mac, and Numo asks it to do that on the device.</p></details>
+      <details><summary>Can I say yes to a change out loud?</summary><p>No. A spoken “yes” never approves a change. That still takes a click.</p></details>
+    </div>
+    <div class="qgroup"><h3>Building</h3>
+      <details><summary>Is there a download?</summary><p>Not a signed one yet, so for now you build it with <code>scripts/bundle.sh</code>. You need a Mac, Rust and Claude Code. Full Xcode isn't needed, only the command line tools.</p></details>
+      <details><summary>Can I read the code?</summary><p>All of it, on <a href="https://github.com/ManasDasri/numo">GitHub</a>, under Apache-2.0.</p></details>
+      <details><summary>I found a security problem.</summary><p>Please report it privately through <a href="https://github.com/ManasDasri/numo/security/advisories/new">GitHub's form</a>, not in a public issue.</p></details>
     </div>
   </section>
 </main>
 
 <footer>
-  <p>Built by <a href="https://github.com/ManasDasri">ManasDasri</a>. Set in <a href="mona-sans-license.txt">Mona Sans</a>. <a href="https://github.com/ManasDasri/numo/blob/main/LICENSE">Apache-2.0</a>. <a href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md">Security</a>. Numo is independent, and isn't affiliated with or endorsed by Anthropic or OpenAI.</p>
+  <div class="foot-card">
+    <div class="foot-brand">
+      <a class="logo" href="#top" aria-label="Numo"><i data-bot><img src="bots/0.svg" alt=""></i><b>Numo</b></a>
+      <p>A team of bots for your Mac. Open source, private and simple.</p>
+    </div>
+    <nav aria-label="Numo"><b>Numo</b><a href="#team">Features</a><a href="#call">Calls</a><a href="#make">Make a bot</a><a href="#sponsors">Sponsors</a><a href="#faq">FAQ</a></nav>
+    <nav aria-label="Project"><b>Project</b><a href="https://github.com/ManasDasri/numo">GitHub</a><a href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md">Security</a><a href="https://github.com/ManasDasri/numo/blob/main/docs/measurements.md">Measurements</a><a href="https://github.com/ManasDasri/numo/blob/main/LICENSE">Apache-2.0</a></nav>
+    <nav aria-label="Support"><b>Support</b><a href="https://github.com/sponsors/ManasDasri">Sponsor</a><a href="https://github.com/ManasDasri/numo/security/advisories/new">Report a problem</a></nav>
+    <p class="foot-fine">Built by <a href="https://github.com/ManasDasri">ManasDasri</a>. Set in <a href="mona-sans-license.txt">Mona Sans</a>. Numo is independent, and isn't affiliated with or endorsed by Anthropic or OpenAI.</p>
+  </div>
+  <a class="calling" href="#build">
+    <span class="calling-face"><i data-bot><img src="bots/0.svg" alt=""></i></span>
+    <span class="calling-text"><b>Numo is calling</b><small>Build it and pick up</small></span>
+    <span class="calling-answer" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1Z"/></svg></span>
+  </a>
 </footer>
 </body>
 </html>
