@@ -988,11 +988,20 @@ pub fn voices(key: &str) -> io::Result<Vec<(String, String)>> {
         .into_iter()
         .flatten()
         .filter_map(|voice| {
-            Some((voice["voice_id"].as_str()?.to_owned(), voice["name"].as_str()?.to_owned()))
+            Some((voice["voice_id"].as_str()?.to_owned(), voice_name(voice["name"].as_str()?)))
         })
         .collect();
     voices.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(voices)
+}
+
+// A voice's name without the description some voices carry in it, as in "Nick - Clear, Upbeat".
+// A hyphen inside a name, as in "Mary-Jane", stays.
+fn voice_name(full: &str) -> String {
+    let cut =
+        [" - ", "- ", " -", " – ", " | ", " ("].iter().filter_map(|mark| full.find(mark)).min();
+    let name = cut.map_or(full, |cut| &full[..cut]).trim();
+    if name.is_empty() { full.trim() } else { name }.to_owned()
 }
 
 // curl's settings, read from stdin: the key, and what's sent, so neither touches the disk.
@@ -1116,7 +1125,7 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ready, refusal, samples, spoken, wave};
+    use super::{ready, refusal, samples, spoken, voice_name, wave};
 
     // Cuts a streaming reply into pieces the way a call reads it out.
     fn pieces(reply: &str) -> Vec<String> {
@@ -1177,6 +1186,20 @@ mod tests {
         file.extend(b"FLLR\x01\0\0\0x\0data\x04\0\0\0\x00\x40\x00\xc0");
         assert_eq!(samples(wave(&file)), [0.5, -0.5]);
         assert!(wave(b"RIFF\0\0\0\0WAVE").is_empty());
+    }
+
+    #[test]
+    fn a_voice_is_shown_by_its_name_alone() {
+        for full in [
+            "Nick- Clear,Upbeat,Marketing",
+            "Nick - Clear, Upbeat",
+            "Nick (British)",
+            "Nick | Narration",
+        ] {
+            assert_eq!(voice_name(full), "Nick", "{full}");
+        }
+        assert_eq!(voice_name("Mary-Jane"), "Mary-Jane");
+        assert_eq!(voice_name("- Clear"), "- Clear");
     }
 
     #[test]
