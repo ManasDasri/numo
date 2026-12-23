@@ -25,6 +25,7 @@ use crate::{
     AddFolder, NewBot, Stop, UseKey, UsePlan,
     call::{Call, VOICE, VOICE_KEY},
     face::{COLORS, SHAPES},
+    library::Entry,
 };
 
 // The names of Numo's entries in the Mac's keychain.
@@ -84,6 +85,9 @@ pub struct Chat {
     pub open: HashMap<i64, OpenBot>,
     pub current: Option<i64>,
     pub editing: Option<Editing>,
+    // The library of ready-made bots, open on one kind.
+    pub library: Option<usize>,
+    pub find: Entity<InputState>,
     pub details: bool,
     pub scroller: Entity<MessageScrollerState>,
     pub composer: Entity<TextareaState>,
@@ -123,7 +127,7 @@ pub struct Chat {
     pub turning: f32,
     pub turned: f32,
     pub _settle: Option<Task<()>>,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
     _routes: Vec<Subscription>,
 }
 
@@ -154,6 +158,7 @@ impl Chat {
         });
         let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("sk-ant-…"));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search bots"));
         let voice_input =
             cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("ElevenLabs key"));
         let role = cx.new(|cx| {
@@ -204,6 +209,7 @@ impl Chat {
                 },
             ),
             cx.observe(&name, |_, _, cx| cx.notify()),
+            cx.observe(&find, |_, _, cx| cx.notify()),
             cx.subscribe(&model, |chat, _, SelectEvent::Confirm(name), cx| {
                 let Some(editing) = &chat.editing else { return };
                 let models = chat.models(editing.provider, &editing.model);
@@ -252,6 +258,8 @@ impl Chat {
             open: HashMap::new(),
             current: None,
             editing: None,
+            library: None,
+            find,
             details: false,
             scroller,
             composer,
@@ -702,9 +710,42 @@ impl Chat {
         }
         // The new bot form hides the call, so the call ends rather than listening unseen.
         self.end_call(cx);
+        self.open_library(window, cx);
+    }
+
+    pub fn open_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.editing, self.problem, self.library) = (None, None, Some(0));
+        self.started = true;
+        self.find.update(cx, |find, cx| {
+            find.set_value("", window, cx);
+            find.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    // From the library, or a blank one when there's none.
+    pub fn start_bot(
+        &mut self,
+        entry: Option<&Entry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.library = None;
         let made = self.bots.len() as u8;
         let look = Look { shape: 1 + made % (SHAPES - 1), color: 1 + (made * 4) % (COLORS - 1) };
-        self.edit(None, &Bot { look, ..Bot::default() }, window, cx);
+        let bot = match entry {
+            Some(entry) => Bot {
+                name: entry.name.into(),
+                role: entry.role.into(),
+                soul: entry.soul.into(),
+                skills: entry.skills.iter().map(|skill| skill.to_string()).collect(),
+                model: entry.model.into(),
+                look: entry.look,
+                ..Bot::default()
+            },
+            None => Bot { look, ..Bot::default() },
+        };
+        self.edit(None, &bot, window, cx);
     }
 
     // The settings panel beside the chat, which edits the bot on screen.
@@ -842,7 +883,7 @@ impl Chat {
     }
 
     pub fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.editing, self.problem) = (None, None);
+        (self.editing, self.problem, self.library) = (None, None, None);
         self.composer.update(cx, |composer, cx| composer.focus(window, cx));
         cx.notify();
     }
@@ -918,7 +959,7 @@ impl Chat {
     }
 
     pub fn open_bot(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        (self.problem, self.editing) = (None, None);
+        (self.problem, self.editing, self.library) = (None, None, None);
         // A call only listens while its bot is on screen.
         if self.call.as_ref().is_some_and(|call| call.bot != id) {
             self.end_call(cx);
