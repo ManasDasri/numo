@@ -529,3 +529,17 @@ fn an_ai_that_cant_start_ends_the_run_as_failed() {
     assert!(matches!(ended, Update::Ended(Ended::Failed(_))), "{ended:?}");
     wait_for(&updates, |update| matches!(update, Update::Problem(_)));
 }
+
+#[test]
+fn a_file_edited_while_the_card_is_open_is_left_alone() {
+    let bench = Bench::new("stale-card");
+    let (job, updates) = bench.open();
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    fs::write(bench.file("acme.txt"), "ACME\nTotal: USD 999.00").unwrap();
+    job.answer(1, Answer::Yes);
+    finish(&updates);
+    assert!(last_reply(&job).contains("acme.txt changed"), "{}", last_reply(&job));
+    assert_eq!(fs::read_to_string(bench.file("acme.txt")).unwrap(), "ACME\nTotal: USD 999.00");
+    assert!(!bench.file("totals.csv").exists());
+}
