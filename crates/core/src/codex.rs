@@ -279,9 +279,12 @@ impl Session {
         Ok(Self { server, turn })
     }
 
-    pub fn send(&mut self, text: &str) -> io::Result<()> {
-        let message = self.turn.lock().unwrap().send(text);
-        message.map_or(Ok(()), |message| self.server.write(message))
+    // Whether this started a new turn, rather than steering the one that's running.
+    pub fn send(&mut self, text: &str) -> io::Result<bool> {
+        let Some(message) = self.turn.lock().unwrap().send(text) else { return Ok(false) };
+        let opened = message["method"] == "turn/start";
+        self.server.write(message)?;
+        Ok(opened)
     }
 }
 

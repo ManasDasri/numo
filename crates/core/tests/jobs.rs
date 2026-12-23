@@ -16,6 +16,7 @@ struct Bench {
     record: Arc<Record>,
     id: i64,
     api_key: Option<String>,
+    claude: PathBuf,
 }
 
 impl Bench {
@@ -28,7 +29,8 @@ impl Bench {
         fs::write(base.join("Receipts/acme.txt"), "ACME\nTotal: USD 120.00").unwrap();
         fs::write(base.join("Receipts/studio.txt"), "Studio North\nTotal: USD 480.00").unwrap();
         let record = Arc::new(Record::open(&base.join("home/numo.db"), &"ab".repeat(32)).unwrap());
-        let mut bench = Self { base, record, id: 0, api_key: None };
+        let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py");
+        let mut bench = Self { base, record, id: 0, api_key: None, claude };
         bench.id = bench.add_bot("Receipts");
         bench
     }
@@ -48,7 +50,7 @@ impl Bench {
         let places = Places {
             home: self.base.join("home"),
             numo: "unused".into(),
-            claude: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py"),
+            claude: self.claude.clone(),
             codex: None,
             api_key: self.api_key.clone(),
         };
@@ -486,6 +488,46 @@ fn a_run_ends_once_and_says_how() {
 
     job.send("hello").unwrap();
     assert_eq!(ended(&updates), Ended::Done);
+}
+
+#[test]
+fn a_slow_start_never_holds_anything_up() {
+    use std::{os::unix::fs::PermissionsExt, time::Instant};
+    let mut bench = Bench::new("slow");
+    let slow = bench.base.join("slow_claude.sh");
+    let fake = bench.claude.display().to_string();
+    fs::write(&slow, format!("#!/bin/sh\nsleep 2\nexec python3 {fake} \"$@\"\n")).unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    bench.claude = slow;
+    let (job, updates) = bench.open();
+
+    let asked = Instant::now();
+    job.send("first").unwrap();
+    job.send("second").unwrap();
+    assert!(asked.elapsed() < Duration::from_millis(500), "sending waited for the start");
+    finish(&updates);
+    assert!(updates.try_iter().all(|update| !matches!(update, Update::Ended(_))), "one run");
+    let replies: Vec<_> =
+        job.lines().into_iter().filter(|line| matches!(line, Line::Reply(_))).collect();
+    assert_eq!(replies.len(), 2, "both were answered: {replies:?}");
+
+    let (job, updates) = Bench::open(&bench);
+    job.send("third").unwrap();
+    job.stop();
+    wait_for(&updates, |update| *update == Update::Ended(Ended::Stopped));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(updates.try_iter().all(|update| !matches!(update, Update::Added(Line::Reply(_)))));
+}
+
+#[test]
+fn an_ai_that_cant_start_ends_the_run_as_failed() {
+    let mut bench = Bench::new("missing");
+    bench.claude = bench.base.join("no-such-claude");
+    let (job, updates) = bench.open();
+    job.send("hello").unwrap();
+    let ended = wait_for(&updates, |update| matches!(update, Update::Ended(_)));
+    assert!(matches!(ended, Update::Ended(Ended::Failed(_))), "{ended:?}");
+    wait_for(&updates, |update| matches!(update, Update::Problem(_)));
 }
 
 #[test]
