@@ -507,7 +507,8 @@ impl Chat {
             .relative()
             .size_full()
             .child(header(open, self.details, self.settings().is_some(), cx))
-            .child(div().flex_1().min_h_0().child(messages))
+            // The call floats over the top of the chat, so the messages start below it.
+            .child(div().flex_1().min_h_0().when(on_call, |area| area.pt(px(72.))).child(messages))
             .when(!tasks.is_empty(), |pane| {
                 pane.child(centered(
                     v_flex()
