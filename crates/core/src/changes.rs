@@ -1,6 +1,7 @@
 use std::{
-    fs, io,
-    os::unix::fs::MetadataExt,
+    fs,
+    io::{self, Write as _},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -180,8 +181,9 @@ fn make(folder: &Folder, backups: &Backups, number: usize, change: &Change) -> i
             if target.exists() {
                 return Err(io::Error::other(format!("{to} already exists")));
             }
+            direct(&target)?;
             let made_folders = make_parents(&target)?;
-            if let Err(error) = fs::rename(&source, &target) {
+            if let Err(error) = direct(&target).and_then(|()| fs::rename(&source, &target)) {
                 remove_empty(&made_folders);
                 return Err(error);
             }
@@ -208,8 +210,12 @@ fn make(folder: &Folder, backups: &Backups, number: usize, change: &Change) -> i
             if replaces {
                 backups.keep(number, &fs::read(&target)?)?;
             }
+            direct(&target)?;
             let made_folders = make_parents(&target)?;
-            fs::write(&target, content)?;
+            if let Err(error) = replace(&target, content.as_bytes()) {
+                remove_empty(&made_folders);
+                return Err(error);
+            }
             let fingerprint = fingerprint(&target)?;
             let backup = replaces.then_some(number);
             Ok(Applied { now_at: target, was_at: None, backup, made_folders, fingerprint })
@@ -224,6 +230,10 @@ pub fn undo(batch: &mut Batch, backups: &Backups) -> io::Result<()> {
     // Look at everything first, so a refusal never leaves the job half undone.
     for applied in &batch.applied {
         let name = applied.now_at.file_name().unwrap_or_default().to_string_lossy();
+        direct(&applied.now_at)?;
+        if let Some(was_at) = &applied.was_at {
+            direct(was_at)?;
+        }
         if fingerprint(&applied.now_at).ok().as_ref() != Some(&applied.fingerprint) {
             return Err(io::Error::other(format!(
                 "{name} has changed since, so nothing was undone"
@@ -242,7 +252,7 @@ pub fn undo(batch: &mut Batch, backups: &Backups) -> io::Result<()> {
                 fs::create_dir_all(was_at.parent().unwrap_or(was_at))?;
                 fs::rename(&applied.now_at, was_at)?;
             }
-            (None, Some(number)) => fs::write(&applied.now_at, backups.get(*number)?)?,
+            (None, Some(number)) => replace(&applied.now_at, &backups.get(*number)?)?,
             (None, None) => {
                 // A new file is kept in backups rather than deleted for good.
                 backups.keep(index, &fs::read(&applied.now_at)?)?;
@@ -253,6 +263,36 @@ pub fn undo(batch: &mut Batch, backups: &Backups) -> io::Result<()> {
     }
     batch.undone = true;
     Ok(())
+}
+
+// Every folder on the way is a real one. A link swapped in could lead the change somewhere else.
+fn direct(path: &Path) -> io::Result<()> {
+    let parent = path.ancestors().skip(1).find(|parent| parent.exists()).unwrap_or(path);
+    if parent.canonicalize()? != parent {
+        return Err(refuse(
+            "a folder on the way is a link, and Numo doesn't follow links to change files",
+        ));
+    }
+    Ok(())
+}
+
+// Writes beside the file and swaps it in, so a crash leaves the old file or the new one, never
+// half of each. A swap replaces a link rather than writing through it.
+fn replace(target: &Path, content: &[u8]) -> io::Result<()> {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let temp = target.with_file_name(format!(".{name}.numo-{}", std::process::id()));
+    let mode = fs::metadata(target).map_or(0o644, |old| old.permissions().mode());
+    let written = (|| {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        file.write_all(content)?;
+        file.set_permissions(fs::Permissions::from_mode(mode))?;
+        file.sync_all()?;
+        fs::rename(&temp, target)
+    })();
+    if written.is_err() {
+        _ = fs::remove_file(&temp);
+    }
+    written
 }
 
 fn make_parents(target: &Path) -> io::Result<Vec<PathBuf>> {
@@ -434,6 +474,39 @@ mod tests {
         let seen = check(&folder, &changes).unwrap();
         apply(&folder, &backups, "", changes, &seen).unwrap();
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "new");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn changes_never_go_through_links() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("links");
+        let (root, away) = (base.join("picked"), base.join("away"));
+        fs::create_dir_all(root.join("real")).unwrap();
+        fs::create_dir_all(&away).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
+        symlink(root.join("real"), root.join("link")).unwrap();
+        fs::write(root.join("sheet.csv"), "old").unwrap();
+        fs::set_permissions(root.join("sheet.csv"), fs::Permissions::from_mode(0o600)).unwrap();
+        let folder = Folder::open(&root).unwrap();
+
+        assert!(shown(&folder, &backups, "", vec![write("link/x.txt", "x")]).is_err());
+        assert!(!root.join("real/x.txt").exists());
+
+        let changes = vec![write("sheet.csv", "new"), write("sub/made.txt", "made")];
+        let mut batch = shown(&folder, &backups, "", changes).unwrap();
+        let mode = fs::metadata(root.join("sheet.csv")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "a rewritten file keeps its permissions");
+        let names = fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name());
+        assert!(names.into_iter().all(|name| !name.to_string_lossy().contains(".numo-")));
+
+        fs::rename(root.join("sub"), base.join("moved")).unwrap();
+        fs::rename(base.join("moved"), away.join("sub")).unwrap();
+        symlink(away.join("sub"), root.join("sub")).unwrap();
+        assert!(undo(&mut batch, &backups).is_err(), "a folder became a link to elsewhere");
+        assert!(away.join("sub/made.txt").exists() && !batch.undone);
+        assert_eq!(fs::read_to_string(root.join("sheet.csv")).unwrap(), "new");
         fs::remove_dir_all(base).unwrap();
     }
 }
