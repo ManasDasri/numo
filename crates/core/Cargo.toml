@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
+encoding_rs = "0.8"
 ignore = "0.4"
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher"] }
 serde = { version = "1", features = ["derive"] }

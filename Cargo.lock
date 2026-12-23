@@ -4998,6 +4998,7 @@ name = "numo-core"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
+ "encoding_rs",
  "ignore",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
