@@ -8,6 +8,13 @@
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="Numo: a team of bots for your Mac">
 <meta property="og:description" content="Make your own bots. One runs the rest, they ask before changing a file, and you can call them.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://numobots.vercel.app/">
+<meta property="og:image" content="https://numobots.vercel.app/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Numo: a team of bots you can call on your Mac">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg">
 <link rel="preload" href="mona-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -88,8 +95,9 @@
 
 <main id="top">
   <section class="hero">
+    <div class="sky" aria-hidden="true"></div>
     <h1>A team of bots <span class="line">for your <span class="word" aria-live="polite"><i data-bot id="word-bot"><img src="bots/7.svg" alt=""></i><span class="roll"><span id="word">code</span></span></span><a class="sponsored" href="#sponsors" aria-hidden="true" tabindex="-1">Sponsored by <span><img id="sponsored-img" alt="" hidden><b id="sponsored-name">your logo?</b></span></a></span></h1>
-    <p class="lead"><b>Make a bot for each kind of work.</b> One of them runs the rest, they ask before changing a file, and you can call them.</p>
+    <p class="lead"><b>Make a bot for each kind of work.</b> Numo runs the rest, they ask before changing a file, and you can just call and talk.</p>
     <div class="actions">
       <a class="pill dark big" href="#build">Build it from GitHub <span aria-hidden="true">→</span></a>
       <a class="pill big" href="#make"><span class="stack"><i data-bot style="--c:#F7504A"><img src="bots/3.svg" alt=""></i><i data-bot><img src="bots/4.svg" alt=""></i><i data-bot><img src="bots/2.svg" alt=""></i></span>Make your own bot</a>
@@ -118,7 +126,10 @@
   <section class="sponsors" id="sponsors" aria-labelledby="sponsors-title">
     <div class="head">
       <h2 id="sponsors-title">Sponsors keep Numo open source</h2>
-      <p><b>If Numo helps you or your team, you can sponsor it from $7 a month.</b> As a thank you, your logo goes on a sign here and in the README.</p>
+      <p><b>If Numo helps you or your team, you can sponsor it from $7 a month.</b> As a thank you, your logo goes on a sign here and in the README, and one main sponsor gets the big one.</p>
+    </div>
+    <div class="tray main-tray">
+      <a class="card holder main" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="sign"><img alt="" hidden><span>Main sponsor</span></span><i data-bot><img src="bots/0.svg" alt=""></i></a>
     </div>
     <div class="tray parade">
       <a class="card holder" href="https://github.com/sponsors/ManasDasri" data-sponsor><span class="sign"><img alt="" hidden><span>Your logo here</span></span><i data-bot><img src="bots/7.svg" alt=""></i></a>
@@ -185,20 +196,24 @@
 
   <section class="call-section" id="call" aria-labelledby="call-title">
     <div class="call-card">
+      <div class="sky" aria-hidden="true"></div>
       <div class="call-text">
         <h2 id="call-title">Call your bot.</h2>
-        <p>Press the phone in the message box and just talk. It starts answering as soon as its first sentence is ready. Talk over it to cut in, type if that's easier, and it tells you each new step while it works.</p>
+        <p>Press the phone and just talk. The call floats over the chat, so every word stays on screen. Numo hands the work to the right bot, tells you each new step, and waits while you think. Talk over it to cut in.</p>
         <p class="aside">Your voice turns into text on your Mac and is never recorded. Replies use your Mac's voice, or ElevenLabs with your own key, and then each reply's text goes to ElevenLabs. A spoken “yes” never approves a change; that still takes a click.</p>
         <p class="sources"><a href="https://github.com/ManasDasri/numo/blob/main/crates/app/src/call.rs">The call code ↗</a> <a href="https://github.com/ManasDasri/numo/blob/main/SECURITY.md#what-leaves-your-mac-and-where-it-goes">Where your voice goes ↗</a></p>
       </div>
       <div class="phone" id="phone" style="--c:#7A4DFF">
-        <div class="who"><b>Researcher</b><span id="clock">0:00</span></div>
-        <div class="glow"><div class="rings" aria-hidden="true"></div><i data-bot id="caller"><img src="bots/2.svg" alt=""></i></div>
-        <div class="said-now" aria-live="polite"><b id="call-status">Listening</b><p id="call-caption">Go ahead.</p></div>
-        <div class="call-buttons">
-          <button type="button" class="round" id="mute" aria-pressed="false" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-          <button type="button" class="round" aria-label="Show the chat" id="show-chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
-          <button type="button" class="round end" id="hang-up" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3.5-1.5v-3a10 10 0 0 0-6 0v3l-3.5 1.5Z"/></svg></button>
+        <div class="screen">
+          <div class="pill-call">
+            <i data-bot id="caller"><img src="bots/0.svg" alt=""></i>
+            <div class="said-now" aria-live="polite"><span><b id="call-status">Listening</b><span id="clock">0:00</span></span><p id="call-caption">Go ahead.</p></div>
+            <div class="call-buttons">
+              <button type="button" class="round" id="mute" aria-pressed="false" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+              <button type="button" class="round end" id="hang-up" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 13.6c4.9-4.3 12.7-4.3 17.6 0 .6.5.6 1.4.1 2l-1.5 1.6c-.4.5-1.2.5-1.7.2l-2.4-1.5c-.4-.3-.6-.7-.5-1.2l.3-1.5a12 12 0 0 0-6.2 0l.3 1.5c.1.5-.1.9-.5 1.2l-2.4 1.5c-.5.3-1.3.3-1.7-.2l-1.5-1.6c-.5-.6-.5-1.5.1-2Z"/></svg></button>
+            </div>
+          </div>
+          <div class="call-log" id="call-log" aria-hidden="true"></div>
         </div>
       </div>
     </div>
@@ -364,6 +379,7 @@ cargo run -p numo-core --example run -- \
     <p class="foot-fine">Built by <a href="https://github.com/ManasDasri">ManasDasri</a>. Set in <a href="mona-sans-license.txt">Mona Sans</a>. Numo is independent, and isn't affiliated with or endorsed by Anthropic or OpenAI.</p>
   </div>
   <a class="calling" href="#build">
+    <span class="sky" aria-hidden="true"></span>
     <span class="calling-face"><i data-bot><img src="bots/0.svg" alt=""></i></span>
     <span class="calling-text"><b>Numo is calling</b><small>Build it and pick up</small></span>
     <span class="calling-answer" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1Z"/></svg></span>
