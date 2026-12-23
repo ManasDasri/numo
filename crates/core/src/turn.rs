@@ -93,10 +93,11 @@ pub enum CutIn {
 pub fn cut_in(heard: &str, said: &str, now: &str) -> CutIn {
     let said: Vec<_> = words(said).collect();
     let asked = now.trim_end().ends_with('?');
-    let now: Vec<_> = words(now).collect();
     let heard: Vec<_> = words(heard).collect();
-    // A stop word counts unless the bot is saying that very word right now.
-    if heard.iter().any(|word| STOP.contains(&word.as_str()) && !now.contains(word)) {
+    // A stop word is the user's only if it was heard more often than the bot said it, so the
+    // bot's own "no" coming back through the mic is never taken as the user stopping it.
+    let more = |word: &String| count(&heard, word) > count(&said, word);
+    if heard.iter().any(|word| STOP.contains(&word.as_str()) && more(word)) {
         return CutIn::Stop;
     }
     let new: Vec<_> = heard.iter().filter(|word| !echoes(word, &said)).collect();
@@ -108,6 +109,10 @@ pub fn cut_in(heard: &str, said: &str, now: &str) -> CutIn {
         (_, 1) => CutIn::Unsure,
         _ => CutIn::Turn,
     }
+}
+
+fn count(all: &[String], word: &str) -> usize {
+    all.iter().filter(|other| *other == word).count()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -212,10 +217,18 @@ impl Ear {
 // Drops the bot's words from the front of what was heard, up to the user's first own word.
 fn without_echo<'a>(heard: &'a str, said: &str) -> &'a str {
     let said: Vec<_> = words(said).collect();
+    // Each stop word the bot said can be dropped as echo as many times as it said it, no more.
+    let mut stops: Vec<_> = said.iter().filter(|word| STOP.contains(&word.as_str())).collect();
     let mut rest = heard.trim_start();
     while let Some(token) = rest.split_whitespace().next() {
         let mut own = words(token);
-        let echo = own.all(|word| echoes(&word, &said) && !STOP.contains(&word.as_str()));
+        let echo = own.all(|word| {
+            if !STOP.contains(&word.as_str()) {
+                return echoes(&word, &said);
+            }
+            let at = stops.iter().position(|stop| **stop == word);
+            at.map(|at| stops.remove(at)).is_some()
+        });
         if !echo {
             break;
         }
@@ -235,8 +248,10 @@ mod tests {
         for word in ["stop", "Wait.", "no", "actually", "hold on", "hang on"] {
             assert_eq!(cut_in(word, SAID, "I found three invoices for March."), CutIn::Stop);
         }
-        // Unless the bot is saying that very word.
-        assert_eq!(cut_in("no", "No, it's not there.", "No, it's not there."), CutIn::Echo);
+        // Unless it's the bot's own "no" coming back, but a second one is the user's.
+        let said = "No, it's not there.";
+        assert_eq!(cut_in("no", said, said), CutIn::Echo);
+        assert_eq!(cut_in("no it's not there no", said, ""), CutIn::Stop);
     }
 
     #[test]
@@ -328,6 +343,23 @@ mod tests {
         assert!(!ear.speech_ended("a spreadsheet", SAID));
         assert!(ear.speech_ended("a spreadsheet yes please", SAID));
         assert_eq!(ear.take("a spreadsheet yes please").as_deref(), Some("yes please"));
+    }
+
+    #[test]
+    fn the_bots_own_stop_word_is_never_sent_back_to_it() {
+        let said = "No, it's not there.";
+        let mut ear = Ear::default();
+        ear.started();
+        assert!(!ear.speech_ended("no it's not there", said));
+        ear.started();
+        assert_eq!(ear.partial("no it's not there wait", Some(Speech { said, now: "" })), Act::Cut);
+        assert_eq!(ear.take("No, it's not there. Wait, stop."), None);
+        ear.started();
+        ear.partial("no it's not there wait", Some(Speech { said, now: "" }));
+        assert_eq!(
+            ear.take("No, it's not there. Wait, use March").as_deref(),
+            Some("Wait, use March")
+        );
     }
 
     #[test]
