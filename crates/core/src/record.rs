@@ -103,7 +103,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 8] = [
+const HISTORY: [&str; 9] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -145,6 +145,11 @@ const HISTORY: [&str; 8] = [
      ALTER TABLE bots ADD COLUMN effort TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE bots ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude';",
     "CREATE TABLE usage (provider TEXT PRIMARY KEY, limits TEXT NOT NULL);",
+    "CREATE TABLE journal (
+         bot INTEGER PRIMARY KEY REFERENCES bots ON DELETE CASCADE,
+         line INTEGER NOT NULL,
+         body TEXT NOT NULL
+     );",
 ];
 // What an unencrypted database starts with.
 const PLAIN: &[u8] = b"SQLite format 3\0";
@@ -325,6 +330,44 @@ impl Record {
              ON CONFLICT (bot, position) DO UPDATE SET body = excluded.body",
             params![bot, position as i64, json(line)],
         )?;
+        Ok(())
+    }
+}
+
+// The batch a bot is in the middle of making, until it's safely in the chat.
+impl Record {
+    pub(crate) fn save_journal(&self, bot: i64, line: usize, batch: &Batch) -> io::Result<()> {
+        let saved = self.database.lock().unwrap().execute(
+            "INSERT OR REPLACE INTO journal (bot, line, body) VALUES (?1, ?2, ?3)",
+            params![bot, line as i64, json(batch)],
+        );
+        saved.map(|_| ()).map_err(io::Error::other)
+    }
+
+    pub(crate) fn journal(&self, bot: i64) -> Result<Option<(usize, Batch)>> {
+        let database = self.database.lock().unwrap();
+        let found =
+            database.query_row("SELECT line, body FROM journal WHERE bot = ?1", [bot], |row| {
+                Ok((row.get::<_, i64>(0)? as usize, from_json(&row.get::<_, String>(1)?)?))
+            });
+        match found {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            found => found.map(Some),
+        }
+    }
+
+    pub(crate) fn has_line(&self, bot: i64, position: usize) -> bool {
+        let database = self.database.lock().unwrap();
+        let found = database.query_row(
+            "SELECT 1 FROM lines WHERE bot = ?1 AND position = ?2",
+            params![bot, position as i64],
+            |_| Ok(()),
+        );
+        found.is_ok()
+    }
+
+    pub(crate) fn end_journal(&self, bot: i64) -> Result<()> {
+        self.database.lock().unwrap().execute("DELETE FROM journal WHERE bot = ?1", [bot])?;
         Ok(())
     }
 }
