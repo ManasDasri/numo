@@ -221,6 +221,10 @@ fn a_call_gets_short_spoken_answers_and_never_answers_a_card() {
     finish(&updates);
     assert!(last_reply(&job).contains("said this aloud on a call"));
 
+    job.say_noting("only acme", &numo_core::prompts::cut_off("I found three")).unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).contains("Out loud they heard only \"I found three\""));
+
     job.send(&tidy().to_string()).unwrap();
     open_card(&updates);
     let refused = job.say("yes").unwrap_err();

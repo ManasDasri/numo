@@ -75,6 +75,40 @@ pub fn pause_for(heard: &str) -> Duration {
     }
 }
 
+// Asking for the work to stop, not just the talking. Only a short request counts, so "never mind
+// the March ones" stays a correction and "stop" alone only quiets the bot.
+pub fn cancels_work(heard: &str) -> bool {
+    const ASKS: &[&str] = &[
+        "cancel the job",
+        "cancel that",
+        "cancel it",
+        "cancel everything",
+        "cancel the task",
+        "stop the job",
+        "stop working",
+        "stop everything",
+        "stop the task",
+        "stop what you're doing",
+        "abort",
+        "never mind",
+    ];
+    let all: Vec<_> = words(heard).collect();
+    let said = format!(" {} ", all.join(" "));
+    all.len() <= 6 && ASKS.iter().any(|ask| said.contains(&format!(" {ask} ")))
+}
+
+// What the user heard of an answer they cut off: the sentences that finished, and about as much
+// of the one playing as had played.
+pub fn heard_of(told: &str, now: &str, played: f32) -> String {
+    let now: Vec<_> = now.split_whitespace().collect();
+    let part = (played.clamp(0., 1.) * now.len() as f32) as usize;
+    let mut heard = told.trim().to_owned();
+    if part > 0 {
+        heard = format!("{heard} {}…", now[..part].join(" ")).trim_start().to_owned();
+    }
+    heard
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CutIn {
     // Only the bot's own words, coming back through the mic.
@@ -157,11 +191,6 @@ impl Ear {
 
     pub fn held(&self) -> bool {
         self.held
-    }
-
-    // Whether a timer set in this session may still end it.
-    pub fn due(&self, session: u64) -> bool {
-        session == self.session && !self.taken
     }
 
     pub fn partial(&mut self, heard: &str, speaking: Option<Speech>) -> Act {
@@ -363,6 +392,27 @@ mod tests {
     }
 
     #[test]
+    fn only_a_short_clear_ask_cancels_the_work() {
+        for heard in
+            ["Cancel the job.", "stop working", "OK, never mind", "abort", "cancel that please"]
+        {
+            assert!(cancels_work(heard), "{heard}");
+        }
+        for heard in ["stop", "stop talking", "never mind the March ones, do April", "cancel items"]
+        {
+            assert!(!cancels_work(heard), "{heard}");
+        }
+    }
+
+    #[test]
+    fn what_was_heard_of_a_cut_off_answer() {
+        let now = "Should I put them in a spreadsheet?";
+        assert_eq!(heard_of("I found three.", now, 0.5), "I found three. Should I put…");
+        assert_eq!(heard_of("", now, 0.), "");
+        assert_eq!(heard_of("", now, 2.), "Should I put them in a spreadsheet?…");
+    }
+
+    #[test]
     fn hesitations_names_and_code_survive() {
         let mut ear = Ear::default();
         ear.started();
@@ -371,9 +421,9 @@ mod tests {
     }
 
     // Many turns with events in a shuffled order: each session's words are taken at most once,
-    // a timer from an old session never ends a newer one, and nothing panics.
+    // and nothing panics. floor.rs has the same for when a turn ends.
     #[test]
-    fn shuffled_events_never_send_twice_or_end_the_wrong_session() {
+    fn shuffled_events_never_take_a_session_twice() {
         let mut seed = 7u64;
         let mut roll = |n: u64| {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -382,32 +432,22 @@ mod tests {
         let lines = ["stop", "check the auth module", "mm-hm", "", "found three", "and um"];
         let mut ear = Ear::default();
         let mut sent = std::collections::HashMap::new();
-        let mut timers = Vec::new();
         for _ in 0..2000 {
             let heard = lines[roll(lines.len() as u64) as usize];
             let speaking = roll(2) == 0;
             match roll(5) {
                 0 => _ = ear.started(),
-                1 => {
+                1 | 2 => {
                     let speech = speaking.then_some(Speech { said: SAID, now: "" });
-                    if let Act::Wait(wait) = ear.partial(heard, speech) {
-                        assert!(wait <= LONG);
-                        timers.push(ear.session());
-                    }
-                }
-                2 if !timers.is_empty() => {
-                    let session = timers.remove(roll(timers.len() as u64) as usize);
-                    assert!(!ear.due(session) || session == ear.session());
+                    _ = ear.partial(heard, speech);
                 }
                 3 => {
                     if ear.take(heard).is_some() {
                         *sent.entry(ear.session()).or_insert(0) += 1;
                     }
-                    assert!(!ear.due(ear.session()));
                 }
                 _ => _ = ear.unhold(ear.session()),
             }
-            timers.truncate(64);
         }
         assert!(sent.len() > 50, "too few turns were exercised");
         assert!(sent.values().all(|&times| times == 1));
