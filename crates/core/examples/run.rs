@@ -43,7 +43,10 @@ fn run(folder: &Path, request: &str) -> io::Result<()> {
                 job.answer(job.lines().len() - 1, Answer::Text("Use your best judgement.".into()));
             }
             Update::Problem(problem) => println!("[problem] {problem}"),
-            Update::Working(false) => break,
+            Update::Ended(ended) => {
+                println!("[ended] {ended:?}");
+                break;
+            }
             _ => {}
         }
     }
