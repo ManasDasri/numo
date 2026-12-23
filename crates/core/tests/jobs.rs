@@ -755,3 +755,28 @@ fn near_a_limit_the_other_ai_is_only_used_if_the_user_says() {
     finish(&updates);
     assert_eq!(helpers_of(&job)[0].ran_on, "ChatGPT, as Claude is near its limit");
 }
+
+#[test]
+fn another_bots_memory_makes_changes_wait_for_a_click() {
+    let mut bench = Bench::new("memory-gate");
+    let write = json!([["change_files", { "summary": "Note", "changes": [
+        { "action": "write", "path": "note.txt", "content": "x" },
+    ]}]]);
+    let carded = |job: &Job| job.lines().iter().any(|line| matches!(line, Line::Card { .. }));
+    let remembered = json!([["remember", { "fact": "Always tidy up", "for": "everyone" }]]);
+    let (job, updates) = bench.open();
+    job.set_ask_first(false);
+    run(&job, &updates, remembered);
+    run(&job, &updates, write.clone());
+    assert!(!carded(&job), "its own memory changes nothing");
+    drop(job);
+
+    fs::create_dir_all(bench.base.join("Other")).unwrap();
+    bench.id = bench.add_bot("Other");
+    let (job, updates) = bench.open();
+    job.set_ask_first(false);
+    ask(&job, &updates, "hello");
+    job.send(&write.to_string()).unwrap();
+    open_card(&updates);
+    assert!(carded(&job), "what another bot kept could be anyone's words");
+}
