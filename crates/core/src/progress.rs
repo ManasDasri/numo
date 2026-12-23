@@ -21,9 +21,11 @@ pub fn asks_progress(heard: &str) -> bool {
         "are you finished",
         "is it done",
     ];
-    let all: Vec<_> = crate::turn::words(heard).collect();
+    let all: Vec<_> = crate::turn::words(&heard.replace('’', "'")).collect();
     let said = format!(" {} ", all.join(" "));
-    all.len() <= 8 && ASKS.iter().any(|ask| said.contains(&format!(" {ask} ")))
+    // The question alone, give or take a word or two. Anything more may be a request for the bot.
+    let alone = |ask: &str| all.len() <= ask.split(' ').count() + 2;
+    ASKS.iter().any(|ask| alone(ask) && said.contains(&format!(" {ask} ")))
 }
 
 // What's really going on, in a sentence or two to be spoken: the step, the helpers, and whether
@@ -96,15 +98,21 @@ mod tests {
 
     #[test]
     fn status_questions_are_caught_and_requests_are_not() {
-        for asked in
-            ["What are you doing?", "hey, how's it going", "Are you done yet?", "Status update."]
-        {
+        for asked in [
+            "What are you doing?",
+            "hey, how's it going",
+            "Are you done yet?",
+            "Status update.",
+            "How’s it going?",
+        ] {
             assert!(asks_progress(asked), "{asked}");
         }
         for request in [
             "What are you doing with the March receipts, just total them",
             "Do the April ones too",
             "how is it going to handle duplicates in the folder then",
+            "Are you done? Then do April too.",
+            "Where are we? Add the May receipts too.",
         ] {
             assert!(!asks_progress(request), "{request}");
         }
