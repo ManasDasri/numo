@@ -8,7 +8,9 @@ use std::{
     time::Duration,
 };
 
-use numo_core::{Answer, Bot, Card, Ended, HelperState, Job, Limit, Line, Places, Record, Update};
+use numo_core::{
+    Answer, Bot, CHATGPT, Card, Ended, HelperState, Job, Limit, Line, Places, Record, Update,
+};
 use serde_json::{Value, json};
 
 struct Bench {
@@ -17,11 +19,15 @@ struct Bench {
     id: i64,
     api_key: Option<String>,
     claude: PathBuf,
+    codex: Option<PathBuf>,
 }
 
 impl Bench {
-    fn new(name: &str) -> Self {
-        let base = std::env::temp_dir().join(format!("numo-job-{name}-{}", std::process::id()));
+    fn new(_name: &str) -> Self {
+        // Short, because the tool socket lives inside and macOS caps its path at 104 bytes.
+        static BENCHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = BENCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base = std::env::temp_dir().join(format!("nj{}-{number}", std::process::id()));
         _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("home")).unwrap();
         fs::create_dir_all(base.join("Receipts")).unwrap();
@@ -30,7 +36,7 @@ impl Bench {
         fs::write(base.join("Receipts/studio.txt"), "Studio North\nTotal: USD 480.00").unwrap();
         let record = Arc::new(Record::open(&base.join("home/numo.db"), &"ab".repeat(32)).unwrap());
         let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py");
-        let mut bench = Self { base, record, id: 0, api_key: None, claude };
+        let mut bench = Self { base, record, id: 0, api_key: None, claude, codex: None };
         bench.id = bench.add_bot("Receipts");
         bench
     }
@@ -51,11 +57,21 @@ impl Bench {
             home: self.base.join("home"),
             numo: "unused".into(),
             claude: self.claude.clone(),
-            codex: None,
+            codex: self.codex.clone(),
             api_key: self.api_key.clone(),
         };
         let notify = move |update| _ = sender.send(update);
         (Job::open(self.record.clone(), self.id, places, notify).unwrap(), updates)
+    }
+
+    // The bot thinks with ChatGPT, through the fake Codex.
+    fn chatgpt(name: &str) -> Self {
+        let mut bench = Self::new(name);
+        let mut bot = bench.record.bot(bench.id).unwrap();
+        bot.provider = CHATGPT.into();
+        bench.record.save(&mut bot).unwrap();
+        bench.codex = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_codex.py"));
+        bench
     }
 
     fn file(&self, path: &str) -> PathBuf {
@@ -542,4 +558,68 @@ fn a_file_edited_while_the_card_is_open_is_left_alone() {
     assert!(last_reply(&job).contains("acme.txt changed"), "{}", last_reply(&job));
     assert_eq!(fs::read_to_string(bench.file("acme.txt")).unwrap(), "ACME\nTotal: USD 999.00");
     assert!(!bench.file("totals.csv").exists());
+}
+
+// Ends after the run it's waiting for, and says no other run ended meanwhile.
+fn only_end(updates: &Receiver<Update>) -> Ended {
+    let Update::Ended(ended) = wait_for(updates, |update| matches!(update, Update::Ended(_)))
+    else {
+        unreachable!()
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(updates.try_iter().all(|update| !matches!(update, Update::Ended(_))), "ended twice");
+    ended
+}
+
+#[test]
+fn a_chatgpt_bot_answers_and_ignores_turns_already_over() {
+    let bench = Bench::chatgpt("codex");
+    let (job, updates) = bench.open();
+    job.send("hello").unwrap();
+    assert_eq!(only_end(&updates), Ended::Done);
+    assert!(last_reply(&job).ends_with("hello"), "{}", last_reply(&job));
+    // Codex says the first turn finished again before the second starts. That's old news.
+    job.send("again").unwrap();
+    assert_eq!(only_end(&updates), Ended::Done);
+    assert!(last_reply(&job).ends_with("again"), "{}", last_reply(&job));
+}
+
+#[test]
+fn what_is_said_mid_turn_joins_the_chatgpt_turn() {
+    let bench = Bench::chatgpt("codex-steer");
+    let (job, updates) = bench.open();
+    job.send("count the receipts slow").unwrap();
+    wait_for(&updates, |update| matches!(update, Update::Added(Line::Reply(_))));
+    job.send("and the invoices").unwrap();
+    assert_eq!(only_end(&updates), Ended::Done);
+    // The same turn carries on, under what the user added.
+    let lines = job.lines();
+    let tail: Vec<_> = lines.iter().rev().take(3).rev().collect();
+    assert!(matches!(tail[0], Line::Reply(text) if text.ends_with("slow")), "{tail:?}");
+    assert_eq!(*tail[1], Line::Ask("and the invoices".into()));
+    assert_eq!(*tail[2], Line::Reply(" and: and the invoices".into()));
+}
+
+#[test]
+fn a_chatgpt_turn_that_fails_or_crashes_says_so() {
+    let bench = Bench::chatgpt("codex-fail");
+    let (job, updates) = bench.open();
+    job.send("please fail").unwrap();
+    let ended = only_end(&updates);
+    assert!(matches!(&ended, Ended::Failed(why) if why.contains("fake turn failed")), "{ended:?}");
+    job.send("crash now").unwrap();
+    assert!(matches!(only_end(&updates), Ended::Failed(_)));
+    // A crash isn't the end: the next message starts Codex again.
+    job.send("back?").unwrap();
+    assert_eq!(only_end(&updates), Ended::Done);
+    assert!(last_reply(&job).ends_with("back?"), "{}", last_reply(&job));
+}
+
+#[test]
+fn a_chatgpt_bot_without_codex_says_what_to_do() {
+    let mut bench = Bench::chatgpt("no-codex");
+    bench.codex = None;
+    let (job, updates) = bench.open();
+    job.send("hello").unwrap();
+    assert!(matches!(only_end(&updates), Ended::Failed(why) if why.contains("need Codex")));
 }
