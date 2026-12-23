@@ -17,6 +17,26 @@ use gpui_kit::*;
 
 actions!(numo, [NewBot, AddFolder, Stop, UsePlan, UseKey, Quit]);
 
+assets::icon_assets!(CallIcons, [Phone, PhoneOff, MicOff, MessageSquare]);
+
+// gpui-kit's own icons, plus the few Numo adds for calls.
+struct Icons;
+
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match CallIcons.load(path)? {
+            Some(icon) => Ok(Some(icon)),
+            None => assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut all = assets::Assets.list(path)?;
+        all.extend(CallIcons.list(path)?);
+        Ok(all)
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -35,7 +55,7 @@ fn main() -> ExitCode {
 }
 
 fn open_app(start: Start) -> ExitCode {
-    application().with_assets(assets::Assets).run(move |cx| {
+    application().with_assets(Icons).run(move |cx| {
         gpui_kit::init(cx);
         look::apply(cx);
         cx.set_quit_mode(QuitMode::LastWindowClosed);
