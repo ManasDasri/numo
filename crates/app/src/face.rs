@@ -107,10 +107,12 @@ pub struct Face {
     scale: f32,
     follows: bool,
     hops: bool,
+    // How brightly the core glows, from dark to full.
+    lit: f32,
 }
 
 pub fn face(look: Look, size: Pixels) -> Face {
-    Face { look, size, scale: 1., follows: false, hops: false }
+    Face { look, size, scale: 1., follows: false, hops: false, lit: 1. }
 }
 
 pub fn shape_name(shape: u8) -> &'static str {
@@ -163,6 +165,31 @@ impl Face {
         self
     }
 
+    // The core lights up after `after` milliseconds, then stays lit.
+    pub fn lighting(self, id: impl Into<ElementId>, after: u64) -> AnyElement {
+        let whole = 900 + after;
+        let light = move |time: f32| {
+            let time = ((time * whole as f32 - after as f32) / 900.).clamp(0., 1.);
+            1. - (1. - time).powi(3)
+        };
+        let light = Animation::new(Duration::from_millis(whole)).with_easing(light);
+        self.with_animation(id, light, |mut face, lit| {
+            face.lit = 0.08 + 0.92 * lit;
+            face
+        })
+        .into_any_element()
+    }
+
+    // The core brightens and dims while the bot thinks or works.
+    pub fn thinking(self, id: impl Into<ElementId>) -> AnyElement {
+        let breath = Animation::new(Duration::from_millis(1600)).repeat();
+        self.with_animation(id, breath, |mut face, time| {
+            face.lit = 0.45 + 0.55 * (1. - (time * 2. - 1.).abs());
+            face
+        })
+        .into_any_element()
+    }
+
     pub fn arriving(self, id: impl Into<ElementId>, after: u64) -> AnyElement {
         let whole = 420 + after;
         let pop = move |time: f32| {
@@ -180,8 +207,9 @@ impl Face {
 
 impl RenderOnce for Face {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let core = glow(self.look);
-        let colors = [rgb(RIM).into(), rgb(SHELL).into(), core, white(), rgb(EYES).into()];
+        let core = glow(self.look).opacity(self.lit);
+        let colors =
+            [rgb(RIM).into(), rgb(SHELL).into(), core, white().opacity(self.lit), rgb(EYES).into()];
         let layers = &LAYERS[self.look.shape as usize % ALL.len()];
         let shape = &ALL[self.look.shape as usize % ALL.len()];
         let spot = div().relative().flex_none().size(self.size);
