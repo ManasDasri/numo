@@ -901,6 +901,10 @@ impl Chat {
         let Some(job) = &open.job else { return false };
         let sent = job.send(text);
         open.problem = sent.as_ref().err().map(|error| error.to_string().into());
+        let bot = open.bot.id;
+        if sent.is_ok() {
+            self.typed_on_call(bot);
+        }
         self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         cx.notify();
         sent.is_ok()

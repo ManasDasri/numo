@@ -504,6 +504,10 @@ impl Chat {
         } else {
             messages.into_any_element()
         };
+        let call = self.call.as_ref().filter(|call| call.bot == open.bot.id);
+        if let Some(call) = call.filter(|call| call.full) {
+            return self.call_screen(call, open, cx).into_any_element();
+        }
         let footer = v_flex()
             .gap_2()
             .pb_4()
@@ -511,11 +515,8 @@ impl Chat {
                 open.problem.clone().or(self.problem.clone().filter(|_| self.settings().is_none())),
                 cx,
             ))
+            .children(call.map(|call| self.call_bar(call, open, cx)))
             .child(self.composer(open, cx));
-        let call = self.call.as_ref().filter(|call| call.bot == open.bot.id);
-        if let Some(call) = call.filter(|call| call.full) {
-            return self.call_screen(call, open, cx).into_any_element();
-        }
         // On a call the call bar shows what the bot is doing, so it isn't shown twice.
         let on_call = call.is_some();
         v_flex()
@@ -558,7 +559,13 @@ impl Chat {
         } else if !heard.is_empty() {
             ("Listening".into(), latest(&heard))
         } else if call.waiting {
-            (open.doing(), "Talk to add to the job.".into())
+            let steps = &open.bot.plan.steps;
+            let at = steps.iter().position(|step| step.status == Status::Doing);
+            let caption = match at {
+                Some(at) => format!("Step {} of {}. Talk to add to the job.", at + 1, steps.len()),
+                None => "Talk to add to the job.".into(),
+            };
+            (open.doing(), caption)
         } else {
             ("Listening".into(), "Go ahead.".into())
         };
@@ -688,10 +695,8 @@ impl Chat {
     }
 
     fn composer(&self, open: &OpenBot, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(call) = self.call.as_ref().filter(|call| call.bot == open.bot.id) {
-            return self.call_bar(call, open, cx).into_any_element();
-        }
         let empty = self.composer.read(cx).value().trim().is_empty();
+        let on_call = self.call.as_ref().is_some_and(|call| call.bot == open.bot.id);
         let button = Button::new("send").primary().rounded(PILL);
         let button = if open.working && empty {
             button
@@ -732,7 +737,7 @@ impl Chat {
                     .min_w_0()
                     .child(Textarea::new(&self.composer).appearance(false).aria_label(label)),
             )
-            .when(empty, |bar| bar.child(level(talk)))
+            .when(empty && !on_call, |bar| bar.child(level(talk)))
             .child(level(button))
             .into_any_element()
     }
@@ -759,17 +764,17 @@ impl Chat {
             ),
         };
         let busy = call.waiting || matches!(call.phase(), Phase::Speaking);
-        let bot = face(open.bot.look, px(30.));
+        let bot = face(open.bot.look, px(26.));
         let bot = if busy { bot.hopping().into_any_element() } else { bot.into_any_element() };
+        // A slim filled strip, so it reads as the call and not a second message box.
         h_flex()
             .id("call")
             .gap_3()
-            .p(px(6.))
+            .p(px(4.))
             .pl_3()
-            .min_h(px(49.))
-            .rounded(px(24.))
-            .border_1()
-            .border_color(cx.theme().border)
+            .min_h(px(44.))
+            .rounded(px(22.))
+            .bg(cx.theme().muted)
             .child(
                 div()
                     .id("call-bot")
