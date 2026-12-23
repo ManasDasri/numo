@@ -187,6 +187,7 @@ impl Job {
                 record.save_line(id, index, line).map_err(io::Error::other)?;
             }
         }
+        recover(&record, id, &mut lines).map_err(io::Error::other)?;
         let folder = match folder_of(&places, &bot) {
             Ok(folder) => folder,
             // It was moved or deleted, but the chat should still open.
@@ -665,10 +666,35 @@ impl Inner {
         if state.run != run {
             return Err("The user stopped this job.".into());
         }
-        let backups = self.backups(&state, state.lines.len());
-        let batch = changes::apply(folder, &backups, &summary, changes, &seen)
-            .map_err(|error| format!("Nothing was changed: {error}."))?;
+        let (bot, line) = (state.bot.id, state.lines.len());
+        let backups = self.backups(&state, line);
+        let journal = |batch: &Batch| self.record.save_journal(bot, line, batch);
+        let applied = changes::apply(folder, &backups, &summary, changes, &seen, &journal);
+        let batch = match applied {
+            Ok(batch) => batch,
+            Err(error) => {
+                // Putting things back failed too: what's really left is shown, with its Undo.
+                let mut left = self.record.journal(bot).ok().flatten().map(|(_, batch)| batch);
+                left.iter_mut().for_each(changes::recover);
+                let Some(batch) = left.filter(|batch| batch.made() > 0) else {
+                    _ = self.record.end_journal(bot);
+                    return Err(format!("Nothing was changed: {error}."));
+                };
+                let made = batch.made();
+                self.add(&mut state, Line::Changed(batch));
+                // The journal goes only once the chat holds what it knew.
+                if self.record.has_line(bot, line) {
+                    _ = self.record.end_journal(bot);
+                }
+                return Err(format!(
+                    "This stopped partway: {error}. {made} of the changes were made and couldn't be put back. The user can see them, with Undo."
+                ));
+            }
+        };
         self.add(&mut state, Line::Changed(batch));
+        if self.record.has_line(bot, line) {
+            _ = self.record.end_journal(bot);
+        }
         Ok(Content::Text("Done. The user can undo this.".into()))
     }
 
@@ -900,6 +926,38 @@ fn check_quotes(folder: &Folder, evidence: &[Quote]) -> Result<usize, String> {
     Ok(found)
 }
 
+// Numo closed while a bot was changing files: what really changed goes in the chat, with Undo.
+fn recover(record: &Record, bot: i64, lines: &mut Vec<Line>) -> rusqlite::Result<()> {
+    let Some((line, mut batch)) = record.journal(bot)? else { return Ok(()) };
+    if !matches!(lines.get(line), Some(Line::Changed(_))) {
+        changes::recover(&mut batch);
+        let made = batch.made();
+        let note = match made {
+            0 => None,
+            _ if line != lines.len() => Some(
+                "Numo closed while changing files, and some of the changes may have been made."
+                    .into(),
+            ),
+            1 => Some(
+                "Numo closed while making these changes. One was made, and Undo puts it back."
+                    .into(),
+            ),
+            _ => Some(format!(
+                "Numo closed while making these changes. {made} were made, and Undo puts them back."
+            )),
+        };
+        if made > 0 && line == lines.len() {
+            record.save_line(bot, line, &Line::Changed(batch.clone()))?;
+            lines.push(Line::Changed(batch));
+        }
+        if let Some(note) = note {
+            record.save_line(bot, lines.len(), &Line::Note(note.clone()))?;
+            lines.push(Line::Note(note));
+        }
+    }
+    record.end_journal(bot)
+}
+
 fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
     let Some(job) = job.upgrade() else { return };
     let mut state = job.state();
@@ -990,4 +1048,37 @@ fn skills(bot: &Bot) -> Vec<&'static Skill> {
 
 fn texts(skills: &[&Skill]) -> String {
     skills.iter().map(|(_, _, text)| format!("<skill>\n{text}</skill>\n\n")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::{changes::Change, folder::tests::scratch};
+
+    #[test]
+    fn a_crash_mid_batch_shows_up_with_its_undo() {
+        let base = scratch("journal");
+        let root = base.join("picked");
+        fs::create_dir_all(&root).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let folder = Folder::open(&root).unwrap();
+        let changes = vec![Change::Write { path: "note.md".into(), content: "hi".into() }];
+        let seen = changes::check(&folder, &changes).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
+        let keep = |batch: &Batch| record.save_journal(0, 0, batch);
+        changes::apply(&folder, &backups, "Notes", changes, &seen, &keep).unwrap();
+
+        let mut lines = Vec::new();
+        recover(&record, 0, &mut lines).unwrap();
+        assert!(matches!(&lines[0], Line::Changed(batch) if batch.made() == 1));
+        assert!(matches!(&lines[1], Line::Note(note) if note.contains("Undo puts it back")));
+        assert_eq!(record.lines(0).unwrap(), lines);
+        assert!(record.journal(0).unwrap().is_none());
+
+        recover(&record, 0, &mut lines).unwrap();
+        assert_eq!(lines.len(), 2, "nothing is recovered twice");
+        fs::remove_dir_all(base).unwrap();
+    }
 }
