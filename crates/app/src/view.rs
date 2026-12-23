@@ -42,16 +42,16 @@ const CODE_IDEAS: [&str; 3] = [
     "Find a bug and show me the fix",
     "What's missing from the README?",
 ];
-// Where each bot sits on the welcome screen, as a share of the window, and its size.
-const CROWD: [(f32, f32, f32, Look); 8] = [
-    (0.09, 0.15, 104., Look { shape: 1, color: 4 }),
-    (0.80, 0.10, 112., Look { shape: 2, color: 2 }),
-    (0.04, 0.56, 124., Look { shape: 3, color: 7 }),
-    (0.86, 0.46, 120., Look { shape: 4, color: 1 }),
-    (0.20, 0.80, 100., Look { shape: 5, color: 6 }),
-    (0.74, 0.80, 108., Look { shape: 8, color: 5 }),
-    (0.32, 0.04, 78., Look { shape: 7, color: 8 }),
-    (0.60, 0.03, 72., Look { shape: 6, color: 3 }),
+// The team that lights up along the bottom of the welcome screen, after Numo.
+const TEAM: [Look; 8] = [
+    Look { shape: 1, color: 4 },
+    Look { shape: 2, color: 2 },
+    Look { shape: 3, color: 7 },
+    Look { shape: 4, color: 1 },
+    Look { shape: 5, color: 6 },
+    Look { shape: 8, color: 5 },
+    Look { shape: 7, color: 8 },
+    Look { shape: 6, color: 3 },
 ];
 
 impl Render for Chat {
@@ -175,17 +175,52 @@ impl Chat {
             Stage::Ready => "You're already signed in.",
             _ => "",
         };
-        let crowd = CROWD.iter().enumerate().map(|(index, &(x, y, size, look))| {
-            let bot = face(look, px(size)).follow_mouse();
-            let bot = bot.arriving(("crowd", index), 60 * index as u64);
-            div().absolute().left(relative(x)).top(relative(y)).child(bot)
+        // Numo's core lights up, then its team's do, one after another. While Numo checks the
+        // sign-in its core breathes instead.
+        let still = cx.reduce_motion();
+        let numo = face(Look::default(), px(96.)).follow_mouse();
+        let numo = match self.stage {
+            _ if still => numo.into_any_element(),
+            Stage::Checking => numo.thinking("numo-checking"),
+            _ => numo.lighting("numo-lights", 0),
+        };
+        let team = TEAM.iter().enumerate().map(|(index, &look)| {
+            let bot = face(look, px(38.)).follow_mouse();
+            if still {
+                bot.into_any_element()
+            } else {
+                bot.lighting(("team", index), 650 + 110 * index as u64)
+            }
         });
+        let team = h_flex()
+            .absolute()
+            .bottom(px(56.))
+            .w_full()
+            .justify_center()
+            .gap(px(22.))
+            .when(self.stage != Stage::Checking, |row| row.children(team));
+        // A soft light behind Numo, from its own glow.
+        let light = div().absolute().size(px(200.)).rounded_full().shadow(vec![BoxShadow {
+            color: cx.theme().foreground.opacity(0.07),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(120.),
+            spread_radius: px(40.),
+            inset: false,
+        }]);
         let muted = cx.theme().muted_foreground;
         let card = v_flex()
             .w(px(360.))
             .items_center()
             .text_center()
-            .child(face(Look::default(), px(88.)).follow_mouse())
+            .child(
+                div()
+                    .size(px(120.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(light)
+                    .child(numo),
+            )
             .child(div().pt_5().text_size(px(34.)).font_semibold().child("Numo"))
             .child(div().pt_1().pb_6().text_color(muted).child(body))
             .when(self.stage == Stage::EnterKey, |card| {
@@ -201,8 +236,8 @@ impl Chat {
             .size_full()
             .overflow_hidden()
             .on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
-            .children(crowd)
             .child(v_flex().size_full().items_center().justify_center().child(card))
+            .child(team)
     }
 
     fn sidebar(&self, helpers: &[Assignment], cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -525,7 +560,12 @@ impl Chat {
         let busy = call.waiting || speaking;
         let quiet = call.muted || call.trouble.is_some() || open.job.is_none();
         let bot = face(open.bot.look, px(128.));
-        let bot = if busy { bot.hopping().into_any_element() } else { bot.into_any_element() };
+        // The core breathes while the bot works or talks, unless the Mac is set to reduce motion.
+        let bot = if busy && !cx.reduce_motion() {
+            bot.thinking(("call-bot", open.bot.id as usize))
+        } else {
+            bot.into_any_element()
+        };
         // The glow breathes slowly while listening, quicker while the bot works or talks.
         let breath = Duration::from_millis(if busy { 1300 } else { 2600 });
         let aura =
@@ -718,7 +758,12 @@ impl Chat {
         };
         let busy = call.waiting || matches!(call.phase(), Phase::Speaking);
         let bot = face(open.bot.look, px(26.));
-        let bot = if busy { bot.hopping().into_any_element() } else { bot.into_any_element() };
+        // The core breathes while the bot works or talks, unless the Mac is set to reduce motion.
+        let bot = if busy && !cx.reduce_motion() {
+            bot.thinking(("call-bot", open.bot.id as usize))
+        } else {
+            bot.into_any_element()
+        };
         // A slim filled strip, so it reads as the call and not a second message box.
         h_flex()
             .id("call")

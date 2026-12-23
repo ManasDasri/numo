@@ -132,7 +132,8 @@ impl Chat {
             memory(2, "Invoices are filed by month", About::Bot(0)),
             memory(3, "scan(3).pdf is the Studio North invoice", About::Folder("/Invoices".into())),
         ];
-        (self.stage, self.started) = (Stage::Ready, true);
+        // NUMO_WELCOME=1 stops on the welcome screen, to look at it.
+        (self.stage, self.started) = (Stage::Ready, std::env::var_os("NUMO_WELCOME").is_none());
         let open = OpenBot {
             job: None,
             bot,
