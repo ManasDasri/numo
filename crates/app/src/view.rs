@@ -520,12 +520,16 @@ impl Chat {
             };
             (open.doing(), caption)
         } else {
-            let hint = if call.audio.echo_cancelled() {
-                "Go ahead."
+            let mut hint = if call.audio.echo_cancelled() {
+                "Go ahead.".to_owned()
             } else {
                 "Go ahead. This mic can't cancel the bot's voice, so headphones work best."
+                    .to_owned()
             };
-            ("Listening".into(), hint.into())
+            if call.by_words.is_some() {
+                hint += " Pauses are judged by your words alone right now, so it waits longer.";
+            }
+            ("Listening".into(), hint)
         };
         let busy = call.waiting || speaking;
         let quiet = call.muted || call.trouble.is_some() || open.job.is_none();

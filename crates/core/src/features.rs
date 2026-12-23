@@ -5,6 +5,8 @@
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
+use rustfft::{FftPlanner, num_complex::Complex};
+
 pub const SAMPLES: usize = 8 * 16_000;
 pub const MELS: usize = 80;
 pub const FRAMES: usize = 800;
@@ -43,7 +45,6 @@ fn filters() -> &'static Vec<[f64; BINS]> {
 }
 
 // The spectrogram, mel-major: value [mel * FRAMES + frame].
-// ponytail: a plain DFT, ~130M multiply-adds a call, tens of ms off the main thread; an FFT if it shows.
 pub fn features(audio: &[f32]) -> Vec<f32> {
     let audio = &audio[audio.len().saturating_sub(SAMPLES)..];
     // Short turns are padded with silence at the start, as the model was trained.
@@ -68,24 +69,18 @@ pub fn features(audio: &[f32]) -> Vec<f32> {
     };
     let window: Vec<f64> =
         (0..N_FFT).map(|n| 0.5 - 0.5 * (2. * PI * n as f64 / N_FFT as f64).cos()).collect();
-    let (cos, sin): (Vec<f64>, Vec<f64>) =
-        (0..N_FFT).map(|k| 2. * PI * k as f64 / N_FFT as f64).map(|a| (a.cos(), a.sin())).unzip();
+    let fft = FftPlanner::<f64>::new().plan_fft_forward(N_FFT);
     let filters = filters();
     let mut out = vec![0f64; MELS * FRAMES];
-    let mut frame = [0f64; N_FFT];
+    let mut frame = vec![Complex::default(); N_FFT];
     let mut power = [0f64; BINS];
     for t in 0..FRAMES {
         for (n, sample) in frame.iter_mut().enumerate() {
-            *sample = at((t * HOP + n) as isize - half as isize) * window[n];
+            *sample = Complex::new(at((t * HOP + n) as isize - half as isize) * window[n], 0.);
         }
-        for (k, bin) in power.iter_mut().enumerate() {
-            let (mut re, mut im) = (0., 0.);
-            for (n, sample) in frame.iter().enumerate() {
-                let turn = k * n % N_FFT;
-                re += sample * cos[turn];
-                im -= sample * sin[turn];
-            }
-            *bin = re * re + im * im;
+        fft.process(&mut frame);
+        for (bin, value) in power.iter_mut().zip(&frame) {
+            *bin = value.norm_sqr();
         }
         for (m, row) in filters.iter().enumerate() {
             let mel: f64 = row.iter().zip(&power).map(|(w, p)| w * p).sum();
