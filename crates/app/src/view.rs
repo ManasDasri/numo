@@ -18,8 +18,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use numo_core::{
-    Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, Limit, Line, Look, PROVIDERS,
-    SKILLS, Status, claude_code::Account, now,
+    Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, KINDS, Limit, Line, Look,
+    PROVIDERS, SKILLS, Status, claude_code::Account, now,
 };
 
 use crate::{
@@ -918,7 +918,8 @@ impl Chat {
                             div().text_sm().text_color(muted).child("Main bot, runs your team"),
                         )
                     }),
-            );
+            )
+            .when(leads, |work| work.child(self.routing(cx)));
         let body = v_flex()
             .id("settings-body")
             .flex_1()
@@ -954,7 +955,24 @@ impl Chat {
             .child(footer)
     }
 
-    // Which Claude model the bot thinks with, and how hard.
+    // Which AI the main bot's helpers think with, for each kind of task it hands out.
+    fn routing(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = KINDS.iter().zip(&self.routes).map(|((_, label), pick)| {
+            h_flex().gap_3().child(div().w(px(84.)).flex_none().text_sm().child(*label)).child(
+                div().flex_1().min_w_0().child(Select::new(pick).accessibility_label(*label)),
+            )
+        });
+        v_flex()
+            .gap_2()
+            .child(div().text_sm().font_medium().child("Helpers think with"))
+            .child(
+                div().text_xs().text_color(cx.theme().muted_foreground).child(
+                    "When this bot hands out a task, it goes to the AI picked for its kind.",
+                ),
+            )
+            .children(rows)
+    }
+
     // Which AI the bot thinks with, which of its models, and how hard. Codex runs ChatGPT.
     fn brain(&self, editing: &Editing, cx: &mut Context<Self>) -> impl IntoElement {
         let providers = PROVIDERS.map(|(id, name)| {
@@ -1710,7 +1728,16 @@ fn team(helpers: &[Helper], moving: bool, cx: &App) -> Div {
             v_flex()
                 .min_w_0()
                 .text_sm()
-                .child(div().font_medium().child(helper.name.clone()))
+                .child(
+                    h_flex().gap_2().child(div().font_medium().child(helper.name.clone())).when(
+                        !helper.ran_on.is_empty(),
+                        |row| {
+                            row.child(
+                                div().text_xs().text_color(muted).child(helper.ran_on.clone()),
+                            )
+                        },
+                    ),
+                )
                 .child(div().text_color(color).child(state)),
         )
     });
@@ -1912,6 +1939,7 @@ mod tests {
             bot_id,
             look: None,
             state,
+            ran_on: String::new(),
         };
         let lines = [
             Line::Helpers(vec![
