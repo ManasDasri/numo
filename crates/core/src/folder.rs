@@ -95,9 +95,12 @@ impl Folder {
         Ok(path)
     }
 
-    pub fn list(&self, path: &str) -> io::Result<String> {
+    // A thousand at a time. Part 1 is the first thousand.
+    pub fn list(&self, path: &str, part: usize) -> io::Result<String> {
+        let part = part.max(1);
         let mut files: Vec<String> = self
             .walk(path)?
+            .skip((part - 1) * MAX_LISTED)
             .take(MAX_LISTED + 1)
             .map(|(path, name)| match path.metadata() {
                 Ok(found) if found.is_file() => format!("{name} ({} bytes)", found.len()),
@@ -105,11 +108,15 @@ impl Folder {
             })
             .collect();
         if files.is_empty() {
-            return Ok("This folder is empty.".into());
+            return Ok(if part == 1 {
+                "This folder is empty.".into()
+            } else {
+                format!("There's no part {part}.")
+            });
         }
         if files.len() > MAX_LISTED {
             files[MAX_LISTED] =
-                format!("Only the first {MAX_LISTED} are shown. List a subfolder for more.");
+                format!("There are more. List part {} for the next {MAX_LISTED}.", part + 1);
         }
         Ok(files.join("\n"))
     }
@@ -215,7 +222,7 @@ pub mod tests {
 
         assert!(folder.existing("notes.txt").is_err() && folder.existing("code").is_err());
         assert!(folder.target("code/config").is_err());
-        assert_eq!(folder.list("").unwrap(), "a.txt (2 bytes)\nbills/");
+        assert_eq!(folder.list("", 1).unwrap(), "a.txt (2 bytes)\nbills/");
         for bad in
             ["..", "bills/../../secret.txt", "/etc/hosts", "escape/secret.txt", "link.txt", ".env"]
         {
@@ -242,7 +249,7 @@ pub mod tests {
             fs::write(root.join(path), text).unwrap();
         }
         let folder = Folder::open(&root).unwrap();
-        assert_eq!(folder.list("").unwrap(), "src/\nsrc/main.rs (28 bytes)");
+        assert_eq!(folder.list("", 1).unwrap(), "src/\nsrc/main.rs (28 bytes)");
         assert_eq!(folder.search("find_me", "").unwrap(), "src/main.rs:2: Find_Me();");
         assert_eq!(folder.search("KEY", "").unwrap(), "Nothing found.");
         fs::write(root.join("src/old.txt"), b"M\xfcller find_me").unwrap();
@@ -265,7 +272,7 @@ pub mod tests {
         assert_eq!(folder.existing(&full(&own, "a.txt")).unwrap(), own.join("a.txt"));
         assert_eq!(folder.existing("a.txt").unwrap(), own.join("a.txt"));
         assert_eq!(folder.target(&full(&other, "new.md")).unwrap(), other.join("new.md"));
-        assert!(folder.list(&other.to_string_lossy()).unwrap().contains("a.txt"));
+        assert!(folder.list(&other.to_string_lossy(), 1).unwrap().contains("a.txt"));
         for outside in
             [full(&not_given, "a.txt"), full(&other, "../no/a.txt"), full(&other, ".env")]
         {
@@ -280,5 +287,28 @@ pub mod tests {
         for wide in [PathBuf::from("/"), home.clone(), home.join("Library")] {
             assert!(Folder::open(&wide).is_err(), "{}", wide.display());
         }
+    }
+
+    #[test]
+    fn a_big_folder_is_listed_a_thousand_at_a_time() {
+        let base = scratch("big");
+        for number in 0..2500 {
+            fs::write(base.join(format!("{number:04}.pdf")), "").unwrap();
+        }
+        let folder = Folder::open(&base).unwrap();
+        let parts: Vec<_> = (1..=4).map(|part| folder.list("", part).unwrap()).collect();
+        assert!(
+            parts[0].starts_with("0000.pdf")
+                && parts[0].ends_with("List part 2 for the next 1000.")
+        );
+        assert!(
+            parts[1].starts_with("1000.pdf")
+                && parts[1].ends_with("List part 3 for the next 1000.")
+        );
+        assert!(parts[2].starts_with("2000.pdf") && parts[2].ends_with("2499.pdf (0 bytes)"));
+        assert_eq!(parts[2].lines().count(), 500);
+        assert_eq!(parts[3], "There's no part 4.");
+        assert_eq!(folder.list("", 0).unwrap(), parts[0]);
+        fs::remove_dir_all(base).unwrap();
     }
 }

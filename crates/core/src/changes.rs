@@ -447,7 +447,7 @@ mod tests {
         fs::write(root.join("a.txt"), "a").unwrap();
         fs::write(root.join("totals.csv"), "old").unwrap();
         let folder = Folder::open(&root).unwrap();
-        let before = folder.list("").unwrap();
+        let before = folder.list("", 1).unwrap();
 
         let changes = vec![
             mv("a.txt", "2026/march/a.txt"),
@@ -460,7 +460,7 @@ mod tests {
 
         undo(&mut batch, &backups).unwrap();
         assert!(batch.undone);
-        assert_eq!(folder.list("").unwrap(), before);
+        assert_eq!(folder.list("", 1).unwrap(), before);
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "old");
         fs::remove_dir_all(base).unwrap();
     }
@@ -507,21 +507,21 @@ mod tests {
         fs::write(root.join("a.txt"), "a").unwrap();
         fs::write(root.join("b.txt"), "b").unwrap();
         let folder = Folder::open(&root).unwrap();
-        let before = folder.list("").unwrap();
+        let before = folder.list("", 1).unwrap();
 
         let gone = vec![mv("a.txt", "new/a.txt"), mv("missing.txt", "new/b.txt")];
         let twice = vec![mv("a.txt", "new/a.txt"), mv("b.txt", "new/a.txt")];
         let taken = vec![write("c.txt", "c"), mv("a.txt", "b.txt")];
         for batch in [gone, twice, taken, vec![]] {
             assert!(shown(&folder, &backups, "", batch).is_err());
-            assert_eq!(folder.list("").unwrap(), before);
+            assert_eq!(folder.list("", 1).unwrap(), before);
         }
 
         for bad in ["../out.txt", "/tmp/out.txt", ".zshrc"] {
             assert!(
                 shown(&folder, &backups, "", vec![mv("a.txt", "c.txt"), write(bad, "x")]).is_err()
             );
-            assert_eq!(folder.list("").unwrap(), before);
+            assert_eq!(folder.list("", 1).unwrap(), before);
         }
         fs::remove_dir_all(base).unwrap();
     }
@@ -628,7 +628,7 @@ mod tests {
         fs::write(root.join("a.txt"), "a").unwrap();
         fs::write(root.join("totals.csv"), "old").unwrap();
         let folder = Folder::open(&root).unwrap();
-        let before = folder.list("").unwrap();
+        let before = folder.list("", 1).unwrap();
 
         let changes = vec![mv("a.txt", "march/a.txt"), write("totals.csv", "new")];
         let seen = check(&folder, &changes).unwrap();
@@ -655,7 +655,7 @@ mod tests {
         recover(&mut early);
         assert_eq!(early.made(), 1, "a write that never landed isn't counted");
         undo(&mut early, &backups).unwrap();
-        assert_eq!(folder.list("").unwrap(), before);
+        assert_eq!(folder.list("", 1).unwrap(), before);
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "old");
         assert_ne!(new, b"old");
 
