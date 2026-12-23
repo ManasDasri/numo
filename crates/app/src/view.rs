@@ -556,6 +556,14 @@ impl Chat {
             .tooltip(if call.muted { "Unmute" } else { "Mute" })
             .disabled(open.job.is_none())
             .on_click(cx.listener(|chat, _, _, cx| chat.toggle_mute(cx)));
+        // Sends what's been said without waiting for a pause, for anyone who pauses a lot.
+        let send = (!heard.is_empty() && !speaking && !quiet).then(|| {
+            round(Button::new("send-now"))
+                .primary()
+                .icon(IconName::ArrowUp)
+                .tooltip("Send now")
+                .on_click(cx.listener(|chat, _, _, cx| chat.send_now(cx)))
+        });
         let chat = round(Button::new("show-chat"))
             .outline()
             .icon(assets::IconName::MessageSquare)
@@ -642,6 +650,7 @@ impl Chat {
                     .pb_8()
                     .pt_4()
                     .child(mute)
+                    .children(send)
                     .child(chat)
                     .child(end),
             )

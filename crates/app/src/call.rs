@@ -11,12 +11,11 @@ use std::{
 
 use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
+use numo_core::turn::{self, Act, Ear, Speech};
 use numo_core::{Bot, Ended, Line, Status, Update};
 
 use crate::chat::{Chat, Stage, home};
 
-// How long the user can pause before what they said is sent.
-const PAUSE: Duration = Duration::from_millis(1300);
 // A job still going after this long gets an "On it", so the user knows it's in hand.
 const ACK: Duration = Duration::from_secs(3);
 // The keychain entry for the user's ElevenLabs key.
@@ -52,7 +51,12 @@ pub struct Call {
     spoke: bool,
     // Fetching the reply's sound from ElevenLabs.
     preparing: bool,
+    // When the user has finished, and what words heard over the bot mean.
+    ear: Ear,
+    // The voice is paused while it's unclear whether the user is cutting in.
+    paused: bool,
     _pause: Option<Task<()>>,
+    _hold: Option<Task<()>>,
     _ack: Option<Task<()>>,
     _voice: Option<Task<()>>,
     _tick: Option<Task<()>>,
@@ -80,10 +84,21 @@ impl Call {
         if let Some(mut voice) = self.voice.take() {
             _ = voice.kill();
         }
-        (self.preparing, self._voice) = (false, None);
+        (self.preparing, self.paused, self._voice, self._hold) = (false, false, None, None);
         self.queue.clear();
         self.now.clear();
         clear_voice();
+    }
+
+    // Pauses or carries on the voice where it is, rather than stopping it.
+    fn pause(&mut self, on: bool) {
+        if let Some(voice) = &self.voice
+            && self.paused != on
+        {
+            let signal = if on { "-STOP" } else { "-CONT" };
+            _ = Command::new("/bin/kill").args([signal, &voice.id().to_string()]).status();
+        }
+        self.paused = on && self.voice.is_some();
     }
 }
 
@@ -118,18 +133,6 @@ fn ready(reply: &str, from: usize, done: bool) -> Option<(usize, String)> {
     Some((cut, spoken(&reply[from..cut])))
 }
 
-fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-}
-
-// Speakers play into the mic, so words the bot is saying count as its echo, not the user.
-fn echo(heard: &str, saying: &str) -> bool {
-    let saying: Vec<_> = words(saying).collect();
-    words(heard).filter(|word| !saying.contains(word)).count() < 2
-}
-
 impl Drop for Call {
     fn drop(&mut self) {
         if let Some(voice) = &mut self.voice {
@@ -150,6 +153,12 @@ impl Chat {
         let hearing = cx.new(SpeechState::new);
         // Leave the live captions in SpeechState exactly as heard.
         let heard = cx.subscribe(&hearing, |chat, _, event: &SpeechEvent, cx| match event {
+            SpeechEvent::Started => {
+                if let Some(call) = &mut chat.call {
+                    call.ear.started();
+                    call.pause(false);
+                }
+            }
             SpeechEvent::Final(text) => chat.heard(&SpeechEvent::Final(clean(text).into()), cx),
             _ => chat.heard(event, cx),
         });
@@ -169,7 +178,10 @@ impl Chat {
             cut: false,
             spoke: false,
             preparing: false,
+            ear: Ear::default(),
+            paused: false,
             _pause: None,
+            _hold: None,
             _ack: None,
             _voice: None,
             _tick: None,
@@ -217,7 +229,8 @@ impl Chat {
         let Some(call) = &mut self.call else { return };
         call.muted = !call.muted;
         if call.muted {
-            call._pause = None;
+            (call._pause, call._hold) = (None, None);
+            call.pause(false);
             call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
         } else {
             self.listen(cx);
@@ -287,30 +300,38 @@ impl Chat {
         }
         let Some(call) = &mut self.call else { return };
         match event {
-            SpeechEvent::Partial(_) => {
-                // Talking over the bot cuts it off, but hearing its own voice doesn't. What was
-                // heard over the bot is never sent: listening starts afresh for the user's words.
-                if matches!(call.phase(), Phase::Speaking) {
-                    if !echo(&call.hearing.read(cx).transcript(), &call.saying) {
-                        call.cut = true;
-                        call.hush();
-                        call.saying.clear();
-                        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
-                        self.listen(cx);
-                        cx.notify();
-                    }
-                    return;
+            SpeechEvent::Partial(heard) => {
+                let speaking = matches!(call.phase(), Phase::Speaking);
+                let speech = speaking.then_some(Speech { said: &call.saying, now: &call.now });
+                let mut act = call.ear.partial(heard, speech);
+                // A cut-in stops the voice at once, and the user's words so far are kept.
+                if act == Act::Cut {
+                    call.cut = true;
+                    call.hush();
+                    call.saying.clear();
+                    act = call.ear.partial(heard, None);
                 }
-                let hearing = call.hearing.clone();
-                call._pause = Some(cx.spawn(async move |_, cx| {
-                    cx.background_executor().timer(PAUSE).await;
-                    hearing.update(cx, |hearing, cx| hearing.stop(cx));
-                }));
+                match act {
+                    Act::Wait(wait) => self.end_after(wait, cx),
+                    Act::Hold => {
+                        call.pause(true);
+                        let session = call.ear.session();
+                        call._hold = Some(cx.spawn(async move |chat, cx| {
+                            cx.background_executor().timer(turn::HOLD).await;
+                            _ = chat.update(cx, |chat, cx| chat.unhold(session, cx));
+                        }));
+                    }
+                    Act::Resume => {
+                        call.pause(false);
+                        call._hold = None;
+                    }
+                    Act::Nothing | Act::Cut => {}
+                }
             }
             SpeechEvent::Final(_) if matches!(call.phase(), Phase::Speaking) => self.listen(cx),
-            SpeechEvent::Final(text) if text.trim().is_empty() => self.listen(cx),
             SpeechEvent::Final(text) => {
-                let text = text.trim().to_owned();
+                call._pause = None;
+                let Some(text) = call.ear.take(text) else { return self.listen(cx) };
                 let said = self
                     .open
                     .get(&call.bot)
@@ -323,6 +344,8 @@ impl Chat {
                             cx.background_executor().timer(ACK).await;
                             _ = chat.update(cx, |chat, cx| chat.acknowledge(cx));
                         }));
+                        // Listening goes on while the bot works, so the user can add to the job.
+                        self.listen(cx);
                     }
                     Some(Err(error)) => self.speak(&error.to_string(), cx),
                     None => self.speak("This bot is only a demo, so it can't answer.", cx),
@@ -333,6 +356,38 @@ impl Chat {
             _ => {}
         }
         cx.notify();
+    }
+
+    // Sends what was heard once the user has paused this long, unless they go on or it's already
+    // been sent. A timer from an earlier session never ends this one.
+    fn end_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        let (hearing, session) = (call.hearing.clone(), call.ear.session());
+        call._pause = Some(cx.spawn(async move |chat, cx| {
+            cx.background_executor().timer(wait).await;
+            _ = chat.update(cx, |chat, cx| {
+                if chat.call.as_ref().is_some_and(|call| call.ear.due(session)) {
+                    hearing.update(cx, |hearing, cx| hearing.stop(cx));
+                }
+            });
+        }));
+    }
+
+    // The unclear word came to nothing, so the voice carries on and listening starts afresh.
+    fn unhold(&mut self, session: u64, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        if call.ear.unhold(session) {
+            call.pause(false);
+            call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+            self.listen(cx);
+        }
+    }
+
+    // Sends what's been heard so far without waiting for a pause.
+    pub fn send_now(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.call {
+            call.hearing.update(cx, |hearing, cx| hearing.stop(cx));
+        }
     }
 
     pub fn call_heard(&mut self, id: i64, update: &Update, cx: &mut Context<Self>) {
@@ -457,12 +512,21 @@ impl Chat {
     fn say_first(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         let Some(said) = call.queue.pop_front() else {
+            // Words heard over the bot are only its echo, unless the user started talking as it
+            // finished: then they're kept and sent after a pause.
+            let heard = call.hearing.read(cx).transcript();
+            let kept = call.ear.speech_ended(&heard, &call.saying);
             call.saying.clear();
             call.now.clear();
-            // What the mic heard while the bot talked was only its echo, so start afresh.
-            call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+            if !kept {
+                call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+            }
             // It keeps listening while the bot works, so the user can add to the job.
-            return self.listen(cx);
+            self.listen(cx);
+            if kept {
+                self.end_after(turn::pause_for(&heard), cx);
+            }
+            return;
         };
         call.now = said.text.clone();
         let text = said.text;
@@ -503,6 +567,10 @@ impl Chat {
             return self.say_first(cx);
         };
         call.voice = Some(voice);
+        // A sound that arrives while the user may be cutting in waits paused.
+        if call.ear.held() {
+            call.pause(true);
+        }
         self.fetch_next(cx);
         let Some(call) = &mut self.call else { return };
         call._voice = Some(cx.spawn(async move |chat, cx| {
@@ -817,7 +885,7 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{echo, ready, refusal, spoken};
+    use super::{ready, refusal, spoken};
 
     // Cuts a streaming reply into pieces the way a call reads it out.
     fn pieces(reply: &str) -> Vec<String> {
@@ -869,15 +937,6 @@ mod tests {
         let lines: Vec<&str> = settings.lines().collect();
         assert_eq!(unquote(lines[0]), "xi-api-key: k_1");
         assert_eq!(unquote(lines[2]), body);
-    }
-
-    #[test]
-    fn the_bots_own_voice_is_not_the_user_cutting_in() {
-        let saying = "I renamed twelve files in Receipts. Want me to sort them by month?";
-        assert!(echo("I renamed twelve files", saying));
-        assert!(echo("I renamed twelve fails", saying));
-        assert!(!echo("I renamed stop wait", saying));
-        assert!(!echo("Hold on, use the year", saying));
     }
 
     #[test]

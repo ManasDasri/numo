@@ -8,6 +8,7 @@ mod mcp;
 mod prompts;
 mod read;
 mod record;
+pub mod turn;
 
 pub use changes::{Batch, Change, Swap};
 pub use claude_code::{CHATGPT, CLAUDE, EFFORTS, Limit, MODELS, PROVIDERS, Places};
