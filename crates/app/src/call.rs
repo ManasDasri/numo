@@ -1,8 +1,10 @@
 use std::{
     fs,
     io::{self, Write as _},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -251,7 +253,7 @@ impl Chat {
         let Some(call) = &mut self.call else { return };
         let voice = self.voice.clone();
         let (Some(key), Ok(folder)) = (self.voice_key.clone(), voice_folder()) else {
-            return self.play(mac_voice(text), cx);
+            return self.play(mac_voice(text), None, cx);
         };
         call.preparing = true;
         let text = text.to_owned();
@@ -262,13 +264,16 @@ impl Chat {
                 let Some(call) = &mut chat.call else { return };
                 call.preparing = false;
                 match audio {
-                    Ok(audio) => chat.play(Command::new("/usr/bin/afplay").arg(audio).spawn(), cx),
+                    Ok(audio) => {
+                        let playing = Command::new("/usr/bin/afplay").arg(&audio).spawn();
+                        chat.play(playing, Some(audio), cx)
+                    }
                     Err(error) => {
                         let bot = call.bot;
                         if let Some(open) = chat.open.get_mut(&bot) {
                             open.problem = Some(format!("ElevenLabs didn't answer ({error}), so the Mac's voice read that.").into());
                         }
-                        chat.play(mac_voice(&text), cx);
+                        chat.play(mac_voice(&text), None, cx);
                     }
                 }
             });
@@ -276,9 +281,14 @@ impl Chat {
         cx.notify();
     }
 
-    fn play(&mut self, voice: io::Result<Child>, cx: &mut Context<Self>) {
+    // Plays the voice, then deletes its own sound file, and only that one.
+    fn play(&mut self, voice: io::Result<Child>, sound: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
-        let Ok(voice) = voice else { return self.listen(cx) };
+        let gone = move || _ = sound.as_ref().map(fs::remove_file);
+        let Ok(voice) = voice else {
+            gone();
+            return self.listen(cx);
+        };
         call.voice = Some(voice);
         call._voice = Some(cx.spawn(async move |chat, cx| {
             loop {
@@ -302,7 +312,7 @@ impl Chat {
                     break;
                 }
             }
-            clear_voice();
+            gone();
         }));
         cx.notify();
     }
@@ -432,8 +442,8 @@ fn mac_voice(text: &str) -> io::Result<Child> {
     Ok(voice)
 }
 
-// A reply is already in the encrypted record, so its text and sound aren't kept anywhere else.
-// ponytail: a request still running when this clears can leave its file until the next clear.
+// A reply is already in the encrypted record, so its sound isn't kept anywhere else. A request
+// still running when this clears leaves its file until the next clear, the call's end or a restart.
 pub fn clear_voice() {
     _ = home().map(|home| fs::remove_dir_all(home.join("voice")));
 }
@@ -441,19 +451,21 @@ pub fn clear_voice() {
 fn voice_folder() -> io::Result<PathBuf> {
     let folder = home()?.join("voice");
     fs::create_dir_all(&folder)?;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
     Ok(folder)
 }
 
-// Turns a reply into speech with ElevenLabs and returns where the sound was saved.
+// Turns a reply into speech with ElevenLabs and returns where the sound was saved: a file of
+// its own, readable only by the user, so two replies can't trip over each other.
 fn eleven(key: &str, voice: &str, text: &str, folder: &Path) -> io::Result<PathBuf> {
-    let (body, audio) = (folder.join("reply.json"), folder.join("reply.mp3"));
-    clear_voice();
-    fs::create_dir_all(folder)?;
-    fs::write(&body, serde_json::json!({ "text": text, "model_id": MODEL }).to_string())?;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let body = serde_json::json!({ "text": text, "model_id": MODEL }).to_string();
     let path = format!("text-to-speech/{voice}?output_format=mp3_44100_128");
-    let sound = ask_eleven(key, &path, Some(&body));
-    _ = fs::remove_file(&body);
-    fs::write(&audio, sound?)?;
+    let sound = ask_eleven(key, &path, Some(&body))?;
+    fs::create_dir_all(folder)?;
+    let audio = folder.join(format!("reply-{}.mp3", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&audio)?;
+    file.write_all(&sound)?;
     Ok(audio)
 }
 
@@ -472,14 +484,21 @@ pub fn voices(key: &str) -> io::Result<Vec<(String, String)>> {
     Ok(voices)
 }
 
-fn ask_eleven(key: &str, path: &str, body: Option<&Path>) -> io::Result<Vec<u8>> {
+// curl's settings, read from stdin: the key, and what's sent, so neither touches the disk.
+fn settings(key: &str, body: Option<&str>) -> String {
+    let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut settings = format!("header = \"xi-api-key: {}\"\n", quoted(key));
+    if let Some(body) = body {
+        settings += "header = \"Content-Type: application/json\"\n";
+        settings += &format!("data-binary = \"{}\"\n", quoted(body));
+    }
+    settings
+}
+
+fn ask_eleven(key: &str, path: &str, body: Option<&str>) -> io::Result<Vec<u8>> {
     let mut curl = Command::new("/usr/bin/curl");
     // The status comes last, after the body, so ElevenLabs' own explanation can be shown.
     curl.args(["-sS", "--max-time", "30", "-w", "\n%{http_code}", "-K", "-"]);
-    if let Some(body) = body {
-        curl.args(["-H", "Content-Type: application/json", "--data-binary"]);
-        curl.arg(format!("@{}", body.display()));
-    }
     let mut curl = curl
         .arg(format!("https://api.elevenlabs.io/v1/{path}"))
         .stdin(Stdio::piped())
@@ -488,7 +507,7 @@ fn ask_eleven(key: &str, path: &str, body: Option<&Path>) -> io::Result<Vec<u8>>
         .spawn()?;
     // The key goes in on stdin, so it never shows in the list of running programs.
     if let Some(mut stdin) = curl.stdin.take() {
-        stdin.write_all(format!("header = \"xi-api-key: {key}\"\n").as_bytes())?;
+        stdin.write_all(settings(key, body).as_bytes())?;
     }
     let done = curl.wait_with_output()?;
     if !done.status.success() {
@@ -596,6 +615,25 @@ mod tests {
         assert_eq!(refusal(b"<html>", 502), "it answered 502");
         let wrong = br#"{"detail":{"message":"API key must be exactly 51 characters, got 49."}}"#;
         assert_eq!(refusal(wrong, 400), "API key must be exactly 51 characters, got 49");
+    }
+
+    #[test]
+    fn what_is_sent_to_elevenlabs_never_touches_the_disk() {
+        // Reads a quoted setting back the way curl does.
+        let unquote = |line: &str| {
+            let quoted = line.split_once(" = \"").unwrap().1.strip_suffix('"').unwrap();
+            let mut chars = quoted.chars();
+            let mut text = String::new();
+            while let Some(c) = chars.next() {
+                text.push(if c == '\\' { chars.next().unwrap() } else { c });
+            }
+            text
+        };
+        let body = r#"{"text":"She said \"hi\" in C:\\x"}"#;
+        let settings = super::settings("k_1", Some(body));
+        let lines: Vec<&str> = settings.lines().collect();
+        assert_eq!(unquote(lines[0]), "xi-api-key: k_1");
+        assert_eq!(unquote(lines[2]), body);
     }
 
     #[test]

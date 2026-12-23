@@ -39,7 +39,9 @@ Numo runs the Claude Code already on your computer. If you aren't signed in, it 
 - Numo has no server, no account and no analytics.
 - Your chats and undo copies stay on your Mac, encrypted, with the key in your keychain.
 - A bot sees only the folder you give it, and asks before it changes a file. You can undo its changes, unless you've edited those files since.
-- **What a bot reads goes to Anthropic**, because Claude does the thinking. Nothing else in Numo leaves your Mac.
+- **What a bot reads goes to the AI it thinks with**: Anthropic for Claude bots, OpenAI for ChatGPT bots. Your messages go there too.
+- On a call, your voice is turned into text on your Mac. Replies are read by your Mac's voice, or by ElevenLabs if you add a key, and then each reply's text goes to ElevenLabs.
+- Nothing else in Numo leaves your Mac.
 
 [SECURITY.md](SECURITY.md) has the details and the limits.
 
