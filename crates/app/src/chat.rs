@@ -203,7 +203,10 @@ impl Chat {
                 if chat.stage == Stage::NoClaudeCode {
                     chat.check_account(window, cx);
                 }
-                if chat.record.is_some() && chat.chatgpt != Account::SignedIn {
+                // Numo's Codex only signs in through Numo, so there's nothing new to find otherwise.
+                if chat.record.is_some()
+                    && (chat.chatgpt == Account::NotInstalled || chat.chatgpt_signing_in())
+                {
                     chat.check_chatgpt(window, cx);
                 }
             }),
