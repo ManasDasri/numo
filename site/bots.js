@@ -408,23 +408,33 @@ function words() {
   }, 2600);
 }
 
+// [phase, status, caption, wait, line for the chat: "you", "bot" or "step"]
 const CALL = [
   ["listen", "Listening", "Go ahead.", 1800],
-  ["listen", "Listening", "Find every invoice over $500 from March.", 2600],
-  ["busy", "Reading 12 files", "Step 1 of 3. Talk to add to the job.", 2600],
-  ["speak", "Speaking", "On it. Next: add up the totals.", 2400],
-  ["speak", "Speaking", "I found four. The biggest is from Northwind, at $1,240, and then", 1900],
-  ["listen", "Listening", "Just the total, please.", 2000],
-  ["speak", "Speaking", "$3,870, across four invoices.", 3200],
+  ["listen", "Listening", "Find every invoice over $500 from March, and check them against the bank.", 3000, "you"],
+  ["busy", "Receipts is reading 12 files", "Step 1 of 3. Talk to add to the job.", 2400, "step"],
+  ["speak", "Speaking", "On it. Receipts has the invoices, and Bank is pulling March.", 2800, "bot"],
+  ["busy", "Bank is matching 4 payments", "Step 2 of 3.", 2400, "step"],
+  ["speak", "Speaking", "Four invoices, all paid. The biggest is Northwind, at $1,240, and", 2200, "bot"],
+  ["listen", "Listening", "Just the total, please.", 2000, "you"],
+  ["speak", "Speaking", "$3,870, across four invoices.", 3600, "bot"],
 ];
 function call() {
-  const phone = $("#phone"), status = $("#call-status"), caption = $("#call-caption"), clock = $("#clock");
+  const phone = $("#phone"), status = $("#call-status"), caption = $("#call-caption"), clock = $("#clock"), log = $("#call-log");
   let step = 0, seconds = 0, live = false, muted = false, ended = false, next, started = false;
   const say = () => {
-    const [phase, words, line, wait] = CALL[step];
+    const [phase, words, line, wait, who] = CALL[step];
+    if (step === 0) log.replaceChildren();
     phone.classList.toggle("busy", phase !== "listen");
     status.textContent = words;
     caption.textContent = line;
+    if (who) {
+      const said = document.createElement("p");
+      said.className = who;
+      said.textContent = who === "step" ? words : line;
+      log.append(said);
+      while (log.children.length > 5) log.firstChild.remove();
+    }
     step = (step + 1) % CALL.length;
     next = setTimeout(say, wait);
   };
@@ -460,7 +470,6 @@ function call() {
       say();
     }
   });
-  $("#show-chat").addEventListener("click", () => $("#play").scrollIntoView());
   new IntersectionObserver(([seen]) => {
     live = seen.isIntersecting;
     if (live && !started) say((started = true));
@@ -487,7 +496,10 @@ safely(() => {
   const logo = $("#sponsored-img");
   name.addEventListener("input", () => {
     const text = name.value.trim();
-    for (const sign of document.querySelectorAll(".sign > span")) sign.textContent = text || "Your logo here";
+    for (const sign of document.querySelectorAll(".sign > span")) {
+      sign.dataset.empty ??= sign.textContent;
+      sign.textContent = text || sign.dataset.empty;
+    }
     $("#sponsored-name").textContent = text || "your logo?";
     $("#sponsored-name").hidden = !text && !logo.hidden;
   });
