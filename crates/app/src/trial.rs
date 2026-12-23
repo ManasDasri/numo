@@ -36,6 +36,7 @@ impl Chat {
             task: String::new(),
             look: None,
             state,
+            ran_on: "Haiku, for a quick task".into(),
         };
         lines.extend([
             Line::Ask("Sort out this month's invoices".into()),
@@ -52,6 +53,7 @@ impl Chat {
                     task: "Match invoice payments".into(),
                     look: Some(Look { shape: 3, color: 8 }),
                     state: HelperState::Working,
+                    ran_on: "Sonnet".into(),
                 },
             ]),
             Line::Card {
@@ -121,6 +123,7 @@ impl Chat {
             text: text.into(),
             about,
             saved_by: "Numo".into(),
+            by: Some(0),
             made: now() - id * 60,
         };
         self.memories = vec![

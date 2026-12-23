@@ -9,7 +9,8 @@ use std::{
 };
 
 use numo_core::{
-    About, Answer, Bot, CHATGPT, Card, Ended, HelperState, Job, Limit, Line, Places, Record, Update,
+    About, Answer, Bot, CHATGPT, CLAUDE, Card, Ended, HelperState, Job, Limit, Line, Places,
+    Record, Route, Update,
 };
 use serde_json::{Value, json};
 
@@ -671,4 +672,86 @@ fn a_bot_remembers_for_the_right_bots_until_forgotten() {
     // The fake echoes everything, so earlier replies come back in the recap; only the new part counts.
     let new = told.rsplit("</job_so_far>").next().unwrap();
     assert!(!new.contains("<memory>"), "forgotten means never told again: {new}");
+}
+
+// A helper task that reports what acme.txt says.
+fn quick_task(name: &str) -> Value {
+    let report = json!([["report", {
+        "findings": "ACME is 120",
+        "evidence": [{ "path": "acme.txt", "quote": "USD 120.00" }],
+    }]]);
+    json!({ "name": name, "kind": "quick", "brief": report.to_string() })
+}
+
+fn helpers_of(job: &Job) -> Vec<numo_core::Helper> {
+    let lines = job.lines();
+    let found = lines.iter().rev().find_map(|line| match line {
+        Line::Helpers(helpers) => Some(helpers.clone()),
+        _ => None,
+    });
+    found.expect("helpers were brought in")
+}
+
+#[test]
+fn each_kind_of_task_goes_to_the_ai_picked_for_it() {
+    let mut bench = Bench::new("routes");
+    bench.id = 0;
+    let mut numo = bench.record.bot(0).unwrap();
+    numo.folder = Some(bench.base.join("Receipts"));
+    bench.record.save(&mut numo).unwrap();
+    let (job, updates) = bench.open();
+    run(&job, &updates, json!([["delegate", { "tasks": [quick_task("Plain")] }]]));
+    assert_eq!(helpers_of(&job)[0].ran_on, "Sonnet", "without a pick, the asking bot's AI");
+
+    let haiku = Route { provider: CLAUDE.into(), model: "haiku".into(), effort: String::new() };
+    bench.record.set_route("quick", Some(&haiku)).unwrap();
+    let reply = run(&job, &updates, json!([["delegate", { "tasks": [quick_task("Picked")] }]]));
+    let helper = &helpers_of(&job)[0];
+    assert_eq!(helper.ran_on, "Haiku, for quick tasks");
+    assert_eq!(helper.state, HelperState::Done { quotes: 1 }, "{reply}");
+
+    bench.record.set_route("quick", None).unwrap();
+    assert_eq!(bench.record.route("quick").unwrap(), None);
+}
+
+#[test]
+fn only_the_main_bots_helpers_follow_the_picks() {
+    let bench = Bench::new("routes-not-lead");
+    let chatgpt = Route { provider: CHATGPT.into(), model: String::new(), effort: String::new() };
+    bench.record.set_route("quick", Some(&chatgpt)).unwrap();
+    let (job, updates) = bench.open();
+    run(&job, &updates, json!([["delegate", { "tasks": [quick_task("Mine")] }]]));
+    let helper = &helpers_of(&job)[0];
+    assert_eq!(helper.ran_on, "Sonnet", "a bot that isn't the main one keeps its own AI");
+    assert_eq!(helper.state, HelperState::Done { quotes: 1 });
+}
+
+#[test]
+fn near_a_limit_the_other_ai_is_only_used_if_the_user_says() {
+    let mut bench = Bench::new("near-limit");
+    let full = Limit { window: "5 hours".into(), used: 0.95, resets: None };
+    bench.record.save_usage(CLAUDE, &[full]).unwrap();
+    let calls = json!([["delegate", { "tasks": [quick_task("Totals")] }]]);
+
+    // No Codex, so there's nothing to offer.
+    let (job, updates) = bench.open();
+    run(&job, &updates, calls.clone());
+    assert!(!job.lines().iter().any(|line| matches!(line, Line::Card { .. })));
+
+    bench.codex = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_codex.py"));
+    let (job, updates) = bench.open();
+    job.send(&calls.to_string()).unwrap();
+    open_card(&updates);
+    let card = job.lines().len() - 1;
+    let Line::Card { card: Card::Question { text, .. }, .. } = &job.lines()[card] else { panic!() };
+    assert!(text.contains("95%") && text.contains("OpenAI"), "{text}");
+    job.answer(card, Answer::Text("Keep Claude".into()));
+    finish(&updates);
+    assert_eq!(helpers_of(&job)[0].ran_on, "Sonnet");
+
+    job.send(&calls.to_string()).unwrap();
+    open_card(&updates);
+    job.answer(job.lines().len() - 1, Answer::Text("Use ChatGPT".into()));
+    finish(&updates);
+    assert_eq!(helpers_of(&job)[0].ran_on, "ChatGPT, as Claude is near its limit");
 }
