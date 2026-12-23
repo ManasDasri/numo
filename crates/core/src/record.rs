@@ -101,6 +101,8 @@ pub struct Bot {
     pub effort: String,
     // Without one, the bot has only a private folder for files it makes.
     pub folder: Option<PathBuf>,
+    // More folders the user let it use.
+    pub more_folders: Vec<PathBuf>,
     pub latest: String,
     pub plan: Plan,
     pub ask_first: bool,
@@ -108,7 +110,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 11] = [
+const HISTORY: [&str; 12] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -165,6 +167,7 @@ const HISTORY: [&str; 11] = [
          by_bot INTEGER,
          made INTEGER NOT NULL
      );",
+    "ALTER TABLE bots ADD COLUMN more_folders TEXT NOT NULL DEFAULT '[]';",
 ];
 
 // Kinds of task the main bot hands out, each of which the user can send to its own AI.
@@ -275,7 +278,7 @@ impl Record {
         let database = self.database.lock().unwrap();
         let mut query = database.prepare(
             "SELECT id, name, role, soul, shape, color, folder, latest, plan, ask_first, updated, skills,
-                 model, effort, provider
+                 model, effort, provider, more_folders
              FROM bots ORDER BY leads DESC, updated DESC, id DESC",
         )?;
         let bots = query.query_map([], |row| {
@@ -294,6 +297,7 @@ impl Record {
                 model: row.get(12)?,
                 effort: row.get(13)?,
                 provider: row.get(14)?,
+                more_folders: from_json(&row.get::<_, String>(15)?)?,
             })
         })?;
         bots.collect()
@@ -310,7 +314,7 @@ impl Record {
         self.database.lock().unwrap().execute(
             "UPDATE bots SET name = ?2, role = ?3, soul = ?4, shape = ?5, color = ?6, folder = ?7,
                  latest = ?8, plan = ?9, ask_first = ?10, updated = ?11, skills = ?12, model = ?13,
-                 effort = ?14, provider = ?15
+                 effort = ?14, provider = ?15, more_folders = ?16
              WHERE id = ?1",
             params![
                 bot.id,
@@ -328,6 +332,7 @@ impl Record {
                 bot.model,
                 bot.effort,
                 bot.provider,
+                json(&bot.more_folders),
             ],
         )?;
         Ok(())

@@ -3,6 +3,7 @@ use std::{path::Path, time::Duration};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    clipboard::Clipboard,
     h_flex,
     input::{Input, InputState, Textarea},
     live_region::LiveRegion,
@@ -720,8 +721,8 @@ impl Chat {
         let talk = Button::new("talk")
             .ghost()
             .rounded(PILL)
-            .icon(IconName::Mic)
-            .tooltip(format!("Talk to {}", open.bot.name))
+            .icon(assets::IconName::Phone)
+            .tooltip(format!("Call {}", open.bot.name))
             .on_click(cx.listener(|chat, _, _, cx| chat.start_call(cx)));
         let label = format!("Message {}", open.bot.name);
         h_flex()
@@ -889,6 +890,42 @@ impl Chat {
                     .child(small("change-folder").label("Change folder").on_click(
                         cx.listener(|chat, _, window, cx| chat.add_folder(&AddFolder, window, cx)),
                     )),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("It can also use these folders."),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(bot.more_folders.iter().enumerate().map(|(i, folder)| {
+                                let gone = folder.clone();
+                                Button::new(("more-folder", i))
+                                    .outline()
+                                    .small()
+                                    .rounded(PILL)
+                                    .icon(IconName::Close)
+                                    .label(name(folder))
+                                    .tooltip(format!("Stop using {}", folder.display()))
+                                    .on_click(cx.listener(move |chat, _, _, _| {
+                                        chat.remove_more_folder(&gone)
+                                    }))
+                            }))
+                            .child(
+                                small("add-more-folder")
+                                    .icon(IconName::Plus)
+                                    .label("Add a folder")
+                                    .on_click(cx.listener(|chat, _, window, cx| {
+                                        chat.add_more_folders(window, cx)
+                                    })),
+                            ),
+                    ),
             )
             .child(
                 h_flex()
@@ -1405,13 +1442,6 @@ fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> i
         .children(open.bot.folder.as_ref().map(|folder| {
             div().text_sm().text_color(cx.theme().muted_foreground).child(name(folder))
         }));
-    let call = Button::new("call")
-        .ghost()
-        .rounded(PILL)
-        .icon(assets::IconName::Phone)
-        .accessibility_label(format!("Call {}", open.bot.name))
-        .tooltip(format!("Call {}", open.bot.name))
-        .on_click(cx.listener(|chat, _, _, cx| chat.start_call(cx)));
     let gear = Button::new("settings")
         .map(|gear| if set { gear.outline() } else { gear.ghost() })
         .rounded(PILL)
@@ -1419,7 +1449,7 @@ fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> i
         .accessibility_label("Settings")
         .tooltip("Settings")
         .on_click(cx.listener(|chat, _, window, cx| chat.toggle_settings(window, cx)));
-    h_flex().h(HEADER).flex_none().justify_center().gap_1().child(pill).child(call).child(gear)
+    h_flex().h(HEADER).flex_none().justify_center().gap_1().child(pill).child(gear)
 }
 
 fn ideas(folder: &Path) -> &'static [&'static str] {
@@ -1477,13 +1507,44 @@ fn greeting(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> impl IntoEle
     centered(content).h_full()
 }
 
+// Overshoots a little before settling.
+fn ease_out_back(time: f32) -> f32 {
+    let lift = 1.4;
+    1. + (lift + 1.) * (time - 1.).powi(3) + lift * (time - 1.).powi(2)
+}
+
+// Three dots that brighten in turn, while the bot is working.
+fn typing(cx: &App) -> AnyElement {
+    let still = cx.reduce_motion();
+    let dot = |n: usize| {
+        let dot = div().size(px(7.)).rounded_full().bg(cx.theme().muted_foreground);
+        if still {
+            return dot.opacity(0.6).into_any_element();
+        }
+        let beat = Animation::new(Duration::from_millis(1200)).repeat();
+        dot.with_animation(("typing", n), beat, move |dot, time| {
+            let phase = (time - n as f32 * 0.18).rem_euclid(1.);
+            dot.opacity(0.3 + 0.7 * (1. - (phase * 3. - 1.).abs()).max(0.))
+        })
+        .into_any_element()
+    };
+    h_flex()
+        .flex_none()
+        .gap(px(5.))
+        .px(px(14.))
+        .h(px(34.))
+        .rounded(px(17.))
+        .bg(cx.theme().muted)
+        .children((0..3).map(dot))
+        .into_any_element()
+}
+
 fn status(open: &OpenBot, cx: &App) -> AnyElement {
     let text = if open.working { open.doing() } else { "".into() };
     let muted = cx.theme().muted_foreground;
-    let avatar = face(open.bot.look, px(30.));
     let avatar = open.working.then(|| match open.asking() {
-        None => avatar.shifting("working"),
-        Some(_) => avatar.into_any_element(),
+        None => typing(cx),
+        Some(_) => face(open.bot.look, px(30.)).into_any_element(),
     });
     h_flex()
         .h(if open.working { px(52.) } else { px(32.) })
@@ -1685,6 +1746,13 @@ fn reply(key: SharedString, text: String, cx: &App) -> Div {
                 .text_size(px(13.)),
         )
         .selectable(true)
+        .code_block_actions(|block, _, _| {
+            let code = block.code();
+            let mut hash = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&code, &mut hash);
+            let id = ElementId::NamedInteger("copy".into(), std::hash::Hasher::finish(&hash));
+            Clipboard::new(id).value(code).tooltip("Copy")
+        })
         .on_link_click(|url, _, window, cx| open_link(url, window, cx));
     div().w_full().min_w_0().py_3().child(reply)
 }
@@ -1702,7 +1770,16 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
         Line::Ask(text) => {
             let (back, front) = (cx.theme().foreground, cx.theme().background);
             let ask = bubble(cx).bg(back).text_color(front).child(text);
-            h_flex().w_full().pt_4().pb_1().justify_end().child(ask)
+            let row = h_flex().w_full().pt_4().pb_1().justify_end().child(ask);
+            if open.fresh != Some(index) || cx.reduce_motion() {
+                div().w_full().child(row)
+            } else {
+                // Rises out of the message box and settles, like a sent iMessage.
+                let rise = Animation::new(Duration::from_millis(420)).with_easing(ease_out_back);
+                div().w_full().child(row.with_animation(("sent", index), rise, |row, time| {
+                    row.relative().top(px(56. * (1. - time))).opacity((time * 1.4).clamp(0., 1.))
+                }))
+            }
         }
         Line::Note(text) => quiet(text),
         Line::Reply(text) => {

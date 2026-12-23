@@ -11,6 +11,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/numo "$app/Contents/MacOS/numo"
 cp assets/Numo.icns "$app/Contents/Resources/Numo.icns"
 sed "s/VERSION/$version/" assets/Info.plist > "$app/Contents/Info.plist"
-codesign --force --options runtime --sign "${SIGN_AS:--}" "$app"
+# Calls need the mic, which the hardened runtime blocks without this.
+codesign --force --options runtime --entitlements assets/Numo.entitlements --sign "${SIGN_AS:--}" "$app"
 ditto -c -k --keepParent "$app" target/Numo.zip
 echo target/Numo.zip
