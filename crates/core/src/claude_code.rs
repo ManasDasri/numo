@@ -148,6 +148,7 @@ impl Session {
         command
             .args(["-p", "--verbose", "--include-partial-messages"])
             .args(["--input-format", "stream-json", "--output-format", "stream-json"])
+            .args(["--replay-user-messages"])
             // Only Numo's tools: none of Claude Code's own, and no user settings.
             .args(["--tools", "", "--setting-sources", "", "--strict-mcp-config"])
             .args(["--disable-slash-commands", "--permission-mode", "dontAsk"])
@@ -185,10 +186,9 @@ impl Session {
             String::from_utf8_lossy(&text).trim().to_owned()
         });
         thread::spawn(move || {
+            let mut heard = 0;
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some(event) = parse(&line) {
-                    on_event(event);
-                }
+                events(&line, &mut heard).into_iter().for_each(&on_event);
             }
             let details = errors.join().unwrap_or_default();
             let stopped = if details.is_empty() { "Claude Code stopped.".into() } else { details };
@@ -208,6 +208,20 @@ impl Drop for Session {
     fn drop(&mut self) {
         _ = self.child.kill();
         _ = self.child.wait();
+    }
+}
+
+// A message sent mid-turn is folded into that turn, so one result can answer several messages.
+// Claude Code echoes each message as it takes it in, which counts them.
+fn events(line: &str, heard: &mut usize) -> Vec<Event> {
+    let replay = |line| serde_json::from_str::<Value>(line).is_ok_and(|m| m["isReplay"] == true);
+    if line.contains("isReplay") && replay(line) {
+        *heard += 1;
+        return Vec::new();
+    }
+    match parse(line) {
+        Some(Event::TurnDone) => vec![Event::TurnDone; std::mem::take(heard).max(1)],
+        event => event.into_iter().collect(),
     }
 }
 
@@ -306,5 +320,31 @@ mod tests {
         for (line, expected) in cases {
             assert_eq!(parse(line), expected, "{line}");
         }
+    }
+
+    #[test]
+    fn one_result_answers_every_message_it_took_in() {
+        let said = |text| {
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":"{text}"}},"isReplay":true}}"#
+            )
+        };
+        let done = r#"{"type":"result","is_error":false,"result":"ok"}"#;
+        let tool = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"a"}]}}"#;
+        let mut heard = 0;
+        let mut ended = |lines: &[&str]| {
+            lines
+                .iter()
+                .flat_map(|line| events(line, &mut heard))
+                .filter(|e| *e == Event::TurnDone)
+                .count()
+        };
+        // Folded in mid-turn: one result for two messages.
+        assert_eq!(ended(&[&said("sort them"), tool, &said("by name"), done]), 2);
+        // Its own turn: a result each.
+        assert_eq!(ended(&[&said("sort them"), done]), 1);
+        assert_eq!(ended(&[&said("by name"), done]), 1);
+        // A result with nothing echoed still ends its turn.
+        assert_eq!(ended(&[done]), 1);
     }
 }
