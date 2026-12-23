@@ -1238,6 +1238,7 @@ fn open_record(cx: &App) -> Task<Result<(Vec<Bot>, Record)>> {
             },
         };
         let record = Record::open(&path, &key)?;
+        record.recover_assignments()?;
         Ok((record.bots()?, record))
     })
 }

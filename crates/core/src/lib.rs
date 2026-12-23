@@ -1,3 +1,4 @@
+mod assignment;
 mod changes;
 pub mod claude_code;
 pub mod codex;
@@ -14,6 +15,7 @@ pub mod smart_turn;
 pub mod turn;
 pub mod vad;
 
+pub use assignment::{Assignment, AssignmentState, NewAssignment};
 pub use changes::{Batch, Change, Swap};
 pub use claude_code::{CHATGPT, CLAUDE, EFFORTS, Limit, MODELS, PROVIDERS, Places};
 pub use door::relay;

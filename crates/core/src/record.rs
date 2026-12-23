@@ -6,10 +6,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{Connection, ErrorCode, Result, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
+    assignment::{Assignment, AssignmentState, NewAssignment},
     changes::{Batch, Change},
     claude_code::Limit,
 };
@@ -110,7 +111,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 12] = [
+const HISTORY: [&str; 13] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -168,6 +169,21 @@ const HISTORY: [&str; 12] = [
          made INTEGER NOT NULL
      );",
     "ALTER TABLE bots ADD COLUMN more_folders TEXT NOT NULL DEFAULT '[]';",
+    "CREATE TABLE assignments (
+         id INTEGER PRIMARY KEY,
+         parent INTEGER,
+         from_bot INTEGER NOT NULL,
+         to_bot INTEGER,
+         brief TEXT NOT NULL,
+         state TEXT NOT NULL,
+         provider TEXT NOT NULL,
+         model TEXT NOT NULL,
+         effort TEXT NOT NULL,
+         created INTEGER NOT NULL,
+         updated INTEGER NOT NULL,
+         result TEXT,
+         failure TEXT
+     );",
 ];
 
 // Kinds of task the main bot hands out, each of which the user can send to its own AI.
@@ -470,6 +486,101 @@ impl Record {
         )?;
         Ok(())
     }
+}
+
+impl Record {
+    pub fn create_assignment(&self, new: &NewAssignment) -> Result<Assignment> {
+        let database = self.database.lock().unwrap();
+        database.query_row(
+            "INSERT INTO assignments (parent, from_bot, to_bot, brief, state, provider, model, effort,
+                 created, updated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9) RETURNING *",
+            params![
+                new.parent,
+                new.from_bot,
+                new.to_bot,
+                new.brief,
+                json(&AssignmentState::Proposed),
+                new.provider,
+                new.model,
+                new.effort,
+                now(),
+            ],
+            read_assignment,
+        )
+    }
+
+    pub fn assignment(&self, id: i64) -> Result<Option<Assignment>> {
+        let database = self.database.lock().unwrap();
+        database
+            .query_row("SELECT * FROM assignments WHERE id = ?1", [id], read_assignment)
+            .optional()
+    }
+
+    pub fn active_assignments(&self) -> Result<Vec<Assignment>> {
+        use AssignmentState::{Cancelled, Done, Failed};
+
+        let database = self.database.lock().unwrap();
+        let mut query = database.prepare(
+            "SELECT * FROM assignments WHERE state NOT IN (?1, ?2, ?3) ORDER BY created, id",
+        )?;
+        let rows =
+            query.query_map([json(&Done), json(&Failed), json(&Cancelled)], read_assignment)?;
+        rows.collect()
+    }
+
+    pub fn transition_assignment(
+        &self,
+        id: i64,
+        from: AssignmentState,
+        to: AssignmentState,
+        note: Option<&str>,
+    ) -> Result<bool> {
+        if !from.can_become(to) {
+            return Err(rusqlite::Error::ToSqlConversionFailure(
+                format!("Cannot transition an assignment from {from:?} to {to:?}").into(),
+            ));
+        }
+        let (result, failure) = match to {
+            AssignmentState::Done => (note, None),
+            AssignmentState::Failed => (None, note),
+            _ => (None, None),
+        };
+        let changed = self.database.lock().unwrap().execute(
+            "UPDATE assignments SET state = ?3, updated = ?4, result = ?5, failure = ?6
+             WHERE id = ?1 AND state = ?2",
+            params![id, json(&from), json(&to), now(), result, failure],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn recover_assignments(&self) -> Result<usize> {
+        use AssignmentState::{Failed, Running, WaitingForApproval};
+
+        self.database.lock().unwrap().execute(
+            "UPDATE assignments SET state = ?1, updated = ?2, failure = 'Numo closed while this was running'
+             WHERE state IN (?3, ?4)",
+            params![json(&Failed), now(), json(&Running), json(&WaitingForApproval)],
+        )
+    }
+}
+
+fn read_assignment(row: &rusqlite::Row<'_>) -> Result<Assignment> {
+    Ok(Assignment {
+        id: row.get("id")?,
+        parent: row.get("parent")?,
+        from_bot: row.get("from_bot")?,
+        to_bot: row.get("to_bot")?,
+        brief: row.get("brief")?,
+        state: from_json(&row.get::<_, String>("state")?)?,
+        provider: row.get("provider")?,
+        model: row.get("model")?,
+        effort: row.get("effort")?,
+        created: row.get("created")?,
+        updated: row.get("updated")?,
+        result: row.get("result")?,
+        failure: row.get("failure")?,
+    })
 }
 
 // The batch a bot is in the middle of making, until it's safely in the chat.
