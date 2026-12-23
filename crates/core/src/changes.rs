@@ -5,6 +5,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
     folder::{Folder, refuse},
@@ -101,8 +102,24 @@ fn edited(file: &Path, edits: &[Swap]) -> io::Result<String> {
     Ok(text)
 }
 
+// What every path held when the user was shown the changes. An approval is for exactly that.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen(Vec<(PathBuf, Option<String>)>);
+
+fn look(path: &Path) -> io::Result<Option<String>> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+        Ok(found) if found.is_file() => {
+            let sum = Sha256::digest(fs::read(path)?);
+            Ok(Some(sum.iter().map(|byte| format!("{byte:02x}")).collect()))
+        }
+        Ok(_) => fingerprint(path).map(Some),
+    }
+}
+
 // Checks every path and edit before the user is asked to approve anything.
-pub fn check(folder: &Folder, changes: &[Change]) -> io::Result<()> {
+pub fn check(folder: &Folder, changes: &[Change]) -> io::Result<Seen> {
     if changes.is_empty() {
         return Err(io::Error::other("there are no changes in this list"));
     }
@@ -119,17 +136,25 @@ pub fn check(folder: &Folder, changes: &[Change]) -> io::Result<()> {
             edited(&folder.existing(path)?, edits)?;
         }
     }
-    Ok(())
+    let looked = seen.into_iter().map(|path| look(&path).map(|held| (path, held)));
+    Ok(Seen(looked.collect::<io::Result<_>>()?))
 }
 
-// All of it happens or none of it does.
+// All of it happens or none of it does, and only to files just as the user saw them.
 pub fn apply(
     folder: &Folder,
     backups: &Backups,
     summary: &str,
     changes: Vec<Change>,
+    seen: &Seen,
 ) -> io::Result<Batch> {
-    check(folder, &changes)?;
+    let now = check(folder, &changes)?;
+    if let Some(((path, _), _)) = now.0.iter().zip(&seen.0).find(|(now, then)| now != then) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(io::Error::other(format!(
+            "{name} changed after the user was shown this, so look at it again and ask afresh"
+        )));
+    }
     let mut batch =
         Batch { summary: summary.into(), changes: Vec::new(), undone: false, applied: Vec::new() };
     for change in changes {
@@ -256,6 +281,17 @@ mod tests {
     use super::*;
     use crate::{folder::tests::scratch, record::Record};
 
+    // Applied just as shown, with nothing touched in between.
+    fn shown(
+        folder: &Folder,
+        backups: &Backups,
+        summary: &str,
+        changes: Vec<Change>,
+    ) -> io::Result<Batch> {
+        let seen = check(folder, &changes)?;
+        apply(folder, backups, summary, changes, &seen)
+    }
+
     fn mv(from: &str, to: &str) -> Change {
         Change::Move { from: from.into(), to: to.into() }
     }
@@ -281,7 +317,7 @@ mod tests {
             write("totals.csv", "new"),
             write("note.md", "hi"),
         ];
-        let mut batch = apply(&folder, &backups, "Tidy up", changes).unwrap();
+        let mut batch = shown(&folder, &backups, "Tidy up", changes).unwrap();
         assert_eq!(fs::read_to_string(root.join("2026/march/a.txt")).unwrap(), "a");
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "new");
 
@@ -316,7 +352,7 @@ mod tests {
         let good = edit(&[("fn a() {\n    1\n", "fn a() {\n    10\n"), ("2", "20")]);
         let whole_lines = [("    1", "    10"), ("    2", "    20")];
         assert_eq!(good.diff(&root), whole_lines.map(|(old, new)| (old.into(), new.into())));
-        let mut batch = apply(&folder, &backups, "", vec![good]).unwrap();
+        let mut batch = shown(&folder, &backups, "", vec![good]).unwrap();
         let now = || fs::read_to_string(root.join("lib.rs")).unwrap();
         assert_eq!(now(), "fn a() {\n    10\n}\nfn b() {\n    20\n}\n");
         undo(&mut batch, &backups).unwrap();
@@ -340,13 +376,13 @@ mod tests {
         let twice = vec![mv("a.txt", "new/a.txt"), mv("b.txt", "new/a.txt")];
         let taken = vec![write("c.txt", "c"), mv("a.txt", "b.txt")];
         for batch in [gone, twice, taken, vec![]] {
-            assert!(apply(&folder, &backups, "", batch).is_err());
+            assert!(shown(&folder, &backups, "", batch).is_err());
             assert_eq!(folder.list("").unwrap(), before);
         }
 
         for bad in ["../out.txt", "/tmp/out.txt", ".zshrc"] {
             assert!(
-                apply(&folder, &backups, "", vec![mv("a.txt", "c.txt"), write(bad, "x")]).is_err()
+                shown(&folder, &backups, "", vec![mv("a.txt", "c.txt"), write(bad, "x")]).is_err()
             );
             assert_eq!(folder.list("").unwrap(), before);
         }
@@ -364,11 +400,40 @@ mod tests {
         let folder = Folder::open(&root).unwrap();
 
         let changes = vec![mv("a.txt", "b.txt"), write("sheet.csv", "1")];
-        let mut batch = apply(&folder, &backups, "", changes).unwrap();
+        let mut batch = shown(&folder, &backups, "", changes).unwrap();
         fs::write(root.join("sheet.csv"), "edited by the user").unwrap();
         assert!(undo(&mut batch, &backups).is_err());
         assert!(root.join("b.txt").exists() && !batch.undone);
         assert_eq!(fs::read_to_string(root.join("sheet.csv")).unwrap(), "edited by the user");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_approval_is_only_for_what_was_shown() {
+        let base = scratch("shown");
+        let root = base.join("picked");
+        fs::create_dir_all(&root).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
+        fs::write(root.join("totals.csv"), "old").unwrap();
+        let folder = Folder::open(&root).unwrap();
+
+        let changes = vec![write("totals.csv", "new"), write("note.md", "hi")];
+        let seen = check(&folder, &changes).unwrap();
+        fs::write(root.join("totals.csv"), "the user's own edit").unwrap();
+        let refused = apply(&folder, &backups, "", changes.clone(), &seen).unwrap_err();
+        assert!(refused.to_string().contains("totals.csv changed"), "{refused}");
+        assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "the user's own edit");
+        assert!(!root.join("note.md").exists());
+
+        let seen = check(&folder, &changes).unwrap();
+        fs::write(root.join("note.md"), "made meanwhile").unwrap();
+        assert!(apply(&folder, &backups, "", changes.clone(), &seen).is_err(), "a file appeared");
+        assert_eq!(fs::read_to_string(root.join("note.md")).unwrap(), "made meanwhile");
+
+        let seen = check(&folder, &changes).unwrap();
+        apply(&folder, &backups, "", changes, &seen).unwrap();
+        assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "new");
         fs::remove_dir_all(base).unwrap();
     }
 }

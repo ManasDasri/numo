@@ -648,7 +648,7 @@ impl Inner {
         summary: String,
         changes: Vec<Change>,
     ) -> Outcome {
-        changes::check(folder, &changes).map_err(|error| error.to_string())?;
+        let seen = changes::check(folder, &changes).map_err(|error| error.to_string())?;
         if self.must_ask() {
             let card = Card::Changes { summary: summary.clone(), changes: changes.clone() };
             match self.ask(run, card)? {
@@ -666,7 +666,7 @@ impl Inner {
             return Err("The user stopped this job.".into());
         }
         let backups = self.backups(&state, state.lines.len());
-        let batch = changes::apply(folder, &backups, &summary, changes)
+        let batch = changes::apply(folder, &backups, &summary, changes, &seen)
             .map_err(|error| format!("Nothing was changed: {error}."))?;
         self.add(&mut state, Line::Changed(batch));
         Ok(Content::Text("Done. The user can undo this.".into()))
