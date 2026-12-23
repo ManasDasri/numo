@@ -177,7 +177,10 @@ fn list_files() -> Value {
     tool(
         "list_files",
         "List the files in the folder, including subfolders. Leaves out hidden files and whatever .gitignore names.",
-        json!({ "path": text("A subfolder to list. Leave out for everything.") }),
+        json!({
+            "path": text("A subfolder to list. Leave out for everything."),
+            "part": { "type": "integer", "description": "Which thousand, for a folder with more. Starts at 1." },
+        }),
         &[],
     )
 }

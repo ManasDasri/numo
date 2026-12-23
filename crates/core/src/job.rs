@@ -1151,12 +1151,11 @@ fn preview(text: &str) -> String {
 
 fn look(folder: &Folder, name: &str, input: &Value) -> Outcome {
     let path: String = get(input, "path").unwrap_or_default();
+    let part = input["part"].as_u64().unwrap_or(1) as usize;
     let found = match name {
-        "list_files" => folder.list(&path).map(Content::Text),
+        "list_files" => folder.list(&path, part).map(Content::Text),
         "search_files" => folder.search(&get::<String>(input, "words")?, &path).map(Content::Text),
-        _ => folder
-            .existing(&path)
-            .and_then(|full| read::read(&full, input["part"].as_u64().unwrap_or(1) as usize)),
+        _ => folder.existing(&path).and_then(|full| read::read(&full, part)),
     };
     found.map_err(|error| error.to_string())
 }
