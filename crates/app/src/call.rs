@@ -1,7 +1,8 @@
 use std::{
+    collections::VecDeque,
     fs,
     io::{self, Write as _},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -37,8 +38,18 @@ pub struct Call {
     pub muted: bool,
     pub started: Instant,
     voice: Option<Child>,
-    // What the bot is saying, so the mic can tell its echo from the user cutting in.
-    pub saying: String,
+    // Everything said in this go, so the mic can tell its echo from the user cutting in.
+    saying: String,
+    // The sentence being said, for the caption.
+    pub now: String,
+    // Sentences ready to be said, each with its sound once that's been asked for.
+    queue: VecDeque<Said>,
+    // The reply being read out as it streams in: its line, and how far has been queued.
+    reading: Option<(usize, usize)>,
+    // The user cut in, so the rest of this reply is skipped until they speak again.
+    cut: bool,
+    // Something of this job was said out loud, so it doesn't end on a bare "Done".
+    spoke: bool,
     // Fetching the reply's sound from ElevenLabs.
     preparing: bool,
     _pause: Option<Task<()>>,
@@ -46,6 +57,11 @@ pub struct Call {
     _voice: Option<Task<()>>,
     _tick: Option<Task<()>>,
     _heard: Subscription,
+}
+
+struct Said {
+    text: String,
+    sound: Option<Task<io::Result<PathBuf>>>,
 }
 
 pub enum Phase {
@@ -65,8 +81,41 @@ impl Call {
             _ = voice.kill();
         }
         (self.preparing, self._voice) = (false, None);
+        self.queue.clear();
+        self.now.clear();
         clear_voice();
     }
+}
+
+// Where the reply can be cut so far, and what's before the cut, ready to be said. Cuts come after
+// a sentence or a line, never inside code or a table, so each piece reads well alone.
+fn ready(reply: &str, from: usize, done: bool) -> Option<(usize, String)> {
+    let rest = reply.get(from..)?;
+    let cut = if done {
+        reply.len()
+    } else {
+        let mut cut = None;
+        let mut fences = reply[..from].matches("```").count();
+        let mut line_start = reply[..from].rfind('\n').map_or(0, |at| at + 1);
+        let mut chars = rest.char_indices().peekable();
+        while let Some((at, c)) = chars.next() {
+            let at = from + at;
+            if reply[at..].starts_with("```") {
+                fences += 1;
+            }
+            let next = chars.peek().map(|&(_, next)| next);
+            let in_table = reply[line_start..].trim_start().starts_with('|');
+            let sentence = matches!(c, '.' | '!' | '?') && next.is_some_and(char::is_whitespace);
+            if fences.is_multiple_of(2) && (c == '\n' || (sentence && !in_table)) {
+                cut = Some(at + c.len_utf8());
+            }
+            if c == '\n' {
+                line_start = at + 1;
+            }
+        }
+        cut?
+    };
+    Some((cut, spoken(&reply[from..cut])))
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -114,6 +163,11 @@ impl Chat {
             started: Instant::now(),
             voice: None,
             saying: String::new(),
+            now: String::new(),
+            queue: VecDeque::new(),
+            reading: None,
+            cut: false,
+            spoke: false,
             preparing: false,
             _pause: None,
             _ack: None,
@@ -174,6 +228,7 @@ impl Chat {
     // Tapping the bot while it talks cuts it off, and after a problem tries again.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
+        call.cut |= matches!(call.phase(), Phase::Speaking);
         call.hush();
         call.saying.clear();
         call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
@@ -187,6 +242,10 @@ impl Chat {
         let talking = !call.hearing.read(cx).transcript().is_empty();
         if call.waiting && matches!(call.phase(), Phase::Listening) && !talking {
             self.speak("On it.", cx);
+            // That's not an answer, so the job still ends with one.
+            if let Some(call) = &mut self.call {
+                call.spoke = false;
+            }
         }
     }
 
@@ -219,6 +278,7 @@ impl Chat {
                 // heard over the bot is never sent: listening starts afresh for the user's words.
                 if matches!(call.phase(), Phase::Speaking) {
                     if !echo(&call.hearing.read(cx).transcript(), &call.saying) {
+                        call.cut = true;
                         call.hush();
                         call.saying.clear();
                         call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
@@ -244,7 +304,7 @@ impl Chat {
                     .map(|job| job.say(&text));
                 match said {
                     Some(Ok(())) => {
-                        call.waiting = true;
+                        (call.waiting, call.cut, call.spoke) = (true, false, false);
                         call._ack = Some(cx.spawn(async move |chat, cx| {
                             cx.background_executor().timer(ACK).await;
                             _ = chat.update(cx, |chat, cx| chat.acknowledge(cx));
@@ -267,17 +327,26 @@ impl Chat {
             return;
         }
         match update {
+            // Replies are read a sentence at a time as they stream in, so the bot starts talking
+            // as soon as it has something to say.
+            Update::Added(Line::Reply(text)) if call.waiting => {
+                let index = self.open.get(&id).map_or(0, |open| open.lines.len());
+                self.read(index, text, false, cx);
+            }
+            Update::Changed(index, Line::Reply(text)) if call.waiting => {
+                self.read(*index, text, false, cx)
+            }
             Update::Ended(Ended::Done) if call.waiting => {
                 call.waiting = false;
-                let lines = self.open.get(&id).map(|open| &open.lines[..]).unwrap_or_default();
-                let reply =
-                    lines.iter().rev().take_while(|line| !matches!(line, Line::Ask(_))).find_map(
-                        |line| match line {
-                            Line::Reply(text) => Some(spoken(text)),
-                            _ => None,
-                        },
-                    );
-                self.speak(reply.as_deref().unwrap_or("Done."), cx);
+                if let Some((index, _)) = call.reading
+                    && let Some(Line::Reply(text)) =
+                        self.open.get(&id).and_then(|open| open.lines.get(index)).cloned()
+                {
+                    self.read(index, &text, true, cx);
+                }
+                if self.call.as_ref().is_some_and(|call| !call.spoke && !call.cut) {
+                    self.say_next("Done.".into(), cx);
+                }
             }
             // A failure is said as one, never as "Done", and a stop the user made needs no words.
             Update::Ended(Ended::Failed(reason)) if call.waiting => {
@@ -287,29 +356,100 @@ impl Chat {
             }
             Update::Ended(Ended::Stopped) => call.waiting = false,
             Update::Added(Line::Card { .. }) => {
-                self.speak("There's something on your screen for you to answer.", cx)
+                self.say_next("There's something on your screen for you to answer.".into(), cx)
             }
             _ => {}
         }
     }
 
-    // Reads the text out with ElevenLabs if the user gave a key, else with the Mac's own voice,
-    // listening all the while so the user can talk over it.
+    // Queues what's new in a streaming reply. After the user cuts in it's skipped, not queued.
+    fn read(&mut self, index: usize, text: &str, done: bool, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        // A new reply line means the one before it is finished.
+        if let Some((old, from)) = call.reading.filter(|(old, _)| *old != index) {
+            let earlier = self.open.get(&call.bot).and_then(|open| open.lines.get(old));
+            if let Some(Line::Reply(earlier)) = earlier.cloned() {
+                call.reading = Some((old, earlier.len()));
+                if let Some((_, rest)) = ready(&earlier, from, true).filter(|_| !call.cut) {
+                    self.say_next(rest, cx);
+                }
+            }
+        }
+        let Some(call) = &mut self.call else { return };
+        let from = call.reading.filter(|(at, _)| *at == index).map_or(0, |(_, from)| from);
+        let Some((to, piece)) = ready(text, from, done) else { return };
+        call.reading = Some((index, to));
+        if !call.cut {
+            self.say_next(piece, cx);
+        }
+    }
+
+    // Says this straight away, cutting off anything still being said.
     fn speak(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         call.hush();
-        call.saying = text.to_owned();
-        self.listen(cx);
+        call.saying.clear();
+        self.say_next(text.to_owned(), cx);
+    }
+
+    // Says this once what's ahead of it has been said, listening all the while so the user can
+    // talk over it.
+    fn say_next(&mut self, text: String, cx: &mut Context<Self>) {
+        let text = text.trim().to_owned();
         let Some(call) = &mut self.call else { return };
-        let voice = self.voice.clone();
-        let (Some(key), Ok(folder)) = (self.voice_key.clone(), voice_folder()) else {
-            return self.play(mac_voice(text), None, cx);
+        if text.is_empty() {
+            return;
+        }
+        call.spoke = true;
+        call.saying += &format!("{text} ");
+        call.queue.push_back(Said { text, sound: None });
+        if matches!(call.phase(), Phase::Listening) {
+            self.listen(cx);
+            self.say_first(cx);
+        } else {
+            self.fetch_next(cx);
+        }
+        cx.notify();
+    }
+
+    // ElevenLabs' sound for the text, if the user gave a key.
+    fn fetch(&self, text: &str, cx: &mut Context<Self>) -> Option<Task<io::Result<PathBuf>>> {
+        let (key, voice, text) = (self.voice_key.clone()?, self.voice.clone(), text.to_owned());
+        let folder = voice_folder().ok()?;
+        Some(cx.background_spawn(async move { eleven(&key, &voice, &text, &folder) }))
+    }
+
+    // Asks for the next sentence's sound while this one plays, so there's no gap between them.
+    fn fetch_next(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &self.call else { return };
+        let Some(next) = call.queue.front().filter(|said| said.sound.is_none()) else { return };
+        let sound = self.fetch(&next.text.clone(), cx);
+        if let Some(next) = self.call.as_mut().and_then(|call| call.queue.front_mut()) {
+            next.sound = sound;
+        }
+    }
+
+    // Says the first sentence in the queue, with ElevenLabs if the user gave a key, else with the
+    // Mac's own voice. With nothing left, goes back to just listening.
+    fn say_first(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        let Some(said) = call.queue.pop_front() else {
+            call.saying.clear();
+            call.now.clear();
+            // What the mic heard while the bot talked was only its echo, so start afresh.
+            call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+            // It keeps listening while the bot works, so the user can add to the job.
+            return self.listen(cx);
         };
+        call.now = said.text.clone();
+        let text = said.text;
+        let Some(sound) = said.sound.or_else(|| self.fetch(&text, cx)) else {
+            return self.play(mac_voice(&text), None, cx);
+        };
+        let Some(call) = &mut self.call else { return };
         call.preparing = true;
-        let text = text.to_owned();
         call._voice = Some(cx.spawn(async move |chat, cx| {
-            let said = text.clone();
-            let audio = cx.background_spawn(async move { eleven(&key, &voice, &said, &folder) }).await;
+            let audio = sound.await;
             _ = chat.update(cx, |chat, cx| {
                 let Some(call) = &mut chat.call else { return };
                 call.preparing = false;
@@ -337,9 +477,11 @@ impl Chat {
         let gone = move || _ = sound.as_ref().map(fs::remove_file);
         let Ok(voice) = voice else {
             gone();
-            return self.listen(cx);
+            return self.say_first(cx);
         };
         call.voice = Some(voice);
+        self.fetch_next(cx);
+        let Some(call) = &mut self.call else { return };
         call._voice = Some(cx.spawn(async move |chat, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
@@ -350,11 +492,7 @@ impl Chat {
                         return false;
                     }
                     call.voice = None;
-                    // What the mic heard while the bot talked was only its echo, so start afresh.
-                    call.saying.clear();
-                    call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
-                    // It keeps listening while the bot works, so the user can add to the job.
-                    chat.listen(cx);
+                    chat.say_first(cx);
                     cx.notify();
                     true
                 });
@@ -512,7 +650,8 @@ fn eleven(key: &str, voice: &str, text: &str, folder: &Path) -> io::Result<PathB
     let body = serde_json::json!({ "text": text, "model_id": MODEL }).to_string();
     let path = format!("text-to-speech/{voice}?output_format=mp3_44100_128");
     let sound = ask_eleven(key, &path, Some(&body))?;
-    fs::create_dir_all(folder)?;
+    // Cutting in may have cleared the folder meanwhile, so it's made private again.
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     let audio = folder.join(format!("reply-{}.mp3", NEXT.fetch_add(1, Ordering::Relaxed)));
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&audio)?;
     file.write_all(&sound)?;
@@ -655,7 +794,30 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{echo, refusal, spoken};
+    use super::{echo, ready, refusal, spoken};
+
+    // Cuts a streaming reply into pieces the way a call reads it out.
+    fn pieces(reply: &str) -> Vec<String> {
+        let (mut from, mut said) = (0, Vec::new());
+        for end in 1..=reply.len() {
+            let Some(sofar) = reply.get(..end) else { continue };
+            if let Some((to, piece)) = ready(sofar, from, false) {
+                (from, _) = (to, said.push(piece));
+            }
+        }
+        said.extend(ready(reply, from, true).map(|(_, piece)| piece));
+        said.into_iter().filter(|piece| !piece.trim().is_empty()).collect()
+    }
+
+    #[test]
+    fn replies_are_read_a_sentence_at_a_time() {
+        assert_eq!(pieces("Found three. Moving them now"), ["Found three.", "Moving them now"]);
+        assert_eq!(pieces("It costs 3.5 dollars! Right?"), ["It costs 3.5 dollars!", "Right?"]);
+        let code = "Run this:\n```\nls. -la\n```\nDone.";
+        assert_eq!(pieces(code), ["Run this:", "Done."]);
+        let table = "| a. b | c |\n|---|---|\nThat's all.";
+        assert_eq!(pieces(table), ["That's all."]);
+    }
 
     #[test]
     fn elevenlabs_says_why_it_refused() {

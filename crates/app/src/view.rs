@@ -554,7 +554,7 @@ impl Chat {
         } else if call.muted {
             ("Muted".into(), "Unmute when you want to talk.".into())
         } else if speaking {
-            ("Speaking".into(), latest(&call.saying))
+            ("Speaking".into(), call.now.clone())
         } else if !heard.is_empty() {
             ("Listening".into(), latest(&heard))
         } else if call.waiting {
