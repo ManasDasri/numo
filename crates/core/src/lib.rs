@@ -16,5 +16,6 @@ pub use folder::Folder;
 pub use job::{Answer, Ended, Job, ON_SCREEN, Update};
 pub use prompts::SKILLS;
 pub use record::{
-    Bot, Card, Helper, HelperState, Line, Look, Plan, Record, Status, Step, is_plain, new_key, now,
+    About, Bot, Card, Helper, HelperState, Line, Look, Memory, Plan, Record, Status, Step,
+    is_plain, new_key, now,
 };

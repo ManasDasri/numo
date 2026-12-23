@@ -4,7 +4,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
-    input::{Input, Textarea},
+    input::{Input, InputState, Textarea},
     live_region::LiveRegion,
     message_scroller::MessageScroller,
     popover::Popover,
@@ -18,8 +18,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use numo_core::{
-    Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, Limit, Line, Look, PROVIDERS,
-    SKILLS, Status, claude_code::Account, now,
+    About, Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, Limit, Line, Look,
+    Memory, PROVIDERS, SKILLS, Status, claude_code::Account, now,
 };
 
 use crate::{
@@ -130,7 +130,8 @@ impl Render for Chat {
             let side = match (self.settings(), self.current()) {
                 (Some(editing), Some(open)) => Some(self.settings_panel(editing, open, cx)),
                 (None, Some(open)) if self.details => {
-                    Some(details_panel(open, open.bot.id == self.lead, cx))
+                    let editing = self.memory_edit.as_ref();
+                    Some(details_panel(open, open.bot.id == self.lead, &self.memories, editing, cx))
                 }
                 _ => None,
             };
@@ -1475,9 +1476,21 @@ fn status(open: &OpenBot, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Stateful<Div> {
+fn details_panel(
+    open: &OpenBot,
+    leads: bool,
+    memories: &[Memory],
+    editing: Option<&(i64, Entity<InputState>, About)>,
+    cx: &mut Context<Chat>,
+) -> Stateful<Div> {
     let muted = cx.theme().muted_foreground;
     let bot = &open.bot;
+    // Memories for every bot show with the main bot, which runs the team.
+    let kept = memories.iter().filter(|memory| match &memory.about {
+        About::Everyone => leads,
+        _ => memory.for_bot(bot),
+    });
+    let kept: Vec<_> = kept.map(|memory| remembers(memory, bot, editing, cx)).collect();
     let steps = bot.plan.steps.iter().map(|step| {
         let mark = div().size(px(9.)).mt(px(6.)).flex_none().rounded_full().border_2();
         let mark = match step.status {
@@ -1531,6 +1544,91 @@ fn details_panel(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> Statefu
                     .child("Its plan shows here once it has a job with several steps."),
             )
         })
+        .child(div().pt_4().font_semibold().child("Remembers"))
+        .when(kept.is_empty(), |panel| {
+            panel.child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("Nothing yet. What it keeps for later chats shows here."),
+            )
+        })
+        .children(kept)
+}
+
+// One memory: what it says, who it's for and who kept it, or the words being changed.
+fn remembers(
+    memory: &Memory,
+    bot: &Bot,
+    editing: Option<&(i64, Entity<InputState>, About)>,
+    cx: &mut Context<Chat>,
+) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let id = memory.id;
+    let small =
+        |name: &'static str| Button::new((name, id as usize)).ghost().xsmall().rounded(PILL);
+    if let Some((_, input, about)) = editing.filter(|(editing, ..)| *editing == id) {
+        let mut choices = vec![(About::Everyone, "Every bot"), (About::Bot(bot.id), "This bot")];
+        choices.extend(bot.folder.clone().map(|folder| (About::Folder(folder), "This folder")));
+        let choices = choices.into_iter().enumerate().map(|(number, (choice, label))| {
+            let chosen = *about == choice;
+            Button::new(("memory-for", number))
+                .xsmall()
+                .rounded(PILL)
+                .label(label)
+                .map(|button| if chosen { button.primary() } else { button.ghost() })
+                .on_click(cx.listener(move |chat, _, _, cx| chat.memory_for(choice.clone(), cx)))
+        });
+        return v_flex()
+            .gap_2()
+            .child(Input::new(input).aria_label("Memory"))
+            .child(h_flex().flex_wrap().gap_1().children(choices))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new(("save-memory", id as usize))
+                            .primary()
+                            .xsmall()
+                            .rounded(PILL)
+                            .label("Save")
+                            .on_click(cx.listener(|chat, _, _, cx| chat.save_memory(cx))),
+                    )
+                    .child(
+                        small("cancel-memory")
+                            .label("Cancel")
+                            .on_click(cx.listener(|chat, _, _, cx| chat.cancel_memory(cx))),
+                    ),
+            )
+            .into_any_element();
+    }
+    let about = match &memory.about {
+        About::Everyone => "For every bot".to_owned(),
+        About::Bot(_) => "For this bot".to_owned(),
+        About::Folder(folder) => format!("For {}", name(folder)),
+    };
+    v_flex()
+        .gap_1()
+        .text_sm()
+        .child(div().child(memory.text.clone()))
+        .child(
+            h_flex()
+                .gap_1()
+                .text_xs()
+                .text_color(muted)
+                .child(
+                    div().flex_1().min_w_0().child(format!("{about}, kept by {}", memory.saved_by)),
+                )
+                .child(small("edit-memory").label("Edit").on_click(
+                    cx.listener(move |chat, _, window, cx| chat.edit_memory(id, window, cx)),
+                ))
+                .child(
+                    small("forget-memory")
+                        .label("Forget")
+                        .on_click(cx.listener(move |chat, _, _, cx| chat.forget_memory(id, cx))),
+                ),
+        )
+        .into_any_element()
 }
 
 fn reply(key: SharedString, text: String, cx: &App) -> Div {
@@ -1610,6 +1708,31 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
         }
         Line::Card { card, answer: None } => open_card(chat, index, card, &folder, cx),
         Line::Changed(batch) => changed(chat, index, batch, cx),
+        Line::Remembered { id: memory, text } => {
+            let kept = chat.read(cx).memories.iter().any(|kept| kept.id == memory);
+            let forget = chat.clone();
+            h_flex()
+                .min_w_0()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .text_color(muted)
+                .child(div().min_w_0().child(format!("Remembered: {text}")))
+                .child(if kept {
+                    Button::new(("forget", index))
+                        .ghost()
+                        .xsmall()
+                        .rounded(PILL)
+                        .label("Forget")
+                        .on_click(move |_, _, cx| {
+                            forget.update(cx, |chat, cx| chat.forget_memory(memory, cx))
+                        })
+                        .into_any_element()
+                } else {
+                    div().flex_none().child("Forgotten").into_any_element()
+                })
+        }
     };
     centered(h_flex().w_full().py(px(2.)).child(content)).into_any_element()
 }

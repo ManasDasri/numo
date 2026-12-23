@@ -57,6 +57,7 @@ fn run(folder: &Path, request: &str) -> io::Result<()> {
             Line::Note(text) => println!("[{text}]"),
             Line::Helpers(helpers) => println!("{helpers:#?}"),
             Line::Changed(batch) => println!("[changed] {}: {:?}", batch.summary, batch.changes),
+            Line::Remembered { text, .. } => println!("[remembered] {text}"),
             Line::Card { .. } => {}
         }
     }

@@ -60,9 +60,15 @@ pub fn lead_tools() -> Value {
         ),
         tool(
             "remember",
-            "Keep a decision or fact for the rest of this job, even after a restart.",
-            json!({ "fact": text("One sentence.") }),
-            &["fact"],
+            "Keep something worth knowing in later chats: a preference, a decision, a fact about the user's work. The user sees it and can change or forget it. Never keep secrets, passwords or keys.",
+            json!({
+                "fact": text("One sentence that makes sense on its own."),
+                "for": {
+                    "enum": ["everyone", "me", "folder"],
+                    "description": "Who needs it: everyone for something about the user that every bot should know, me for your own work, folder for anything about the files in your folder.",
+                },
+            }),
+            &["fact", "for"],
         ),
         tool(
             "delegate",

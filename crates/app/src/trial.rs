@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use gpui_kit::Context;
 use numo_core::{
-    Bot, Card, Change, Helper, HelperState, Limit, Line, Look, Plan, Status, Step, Update, now,
+    About, Bot, Card, Change, Helper, HelperState, Limit, Line, Look, Memory, Plan, Status, Step,
+    Update, now,
 };
 
 use crate::chat::{Chat, OpenBot, Stage};
@@ -39,6 +40,7 @@ impl Chat {
         lines.extend([
             Line::Ask("Sort out this month's invoices".into()),
             Line::Note("Looked through the folder".into()),
+            Line::Remembered { id: 2, text: "Invoices are filed by month".into() },
         ]);
         let late = [
             Line::Helpers(vec![
@@ -113,6 +115,18 @@ impl Chat {
             other(1, "Bank", "The March statement is in", Look { shape: 3, color: 8 }),
             other(2, "Contracts", "Two renewals end in April", Look { shape: 2, color: 2 }),
             other(3, "Photos", "All 214 are sorted by trip", Look { shape: 4, color: 5 }),
+        ];
+        let memory = |id, text: &str, about| Memory {
+            id,
+            text: text.into(),
+            about,
+            saved_by: "Numo".into(),
+            made: now() - id * 60,
+        };
+        self.memories = vec![
+            memory(1, "Manas likes short replies with a table", About::Everyone),
+            memory(2, "Invoices are filed by month", About::Bot(0)),
+            memory(3, "scan(3).pdf is the Studio North invoice", About::Folder("/Invoices".into())),
         ];
         (self.stage, self.started) = (Stage::Ready, true);
         let open =
