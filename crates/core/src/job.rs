@@ -673,17 +673,28 @@ impl Inner {
         let batch = match applied {
             Ok(batch) => batch,
             Err(error) => {
-                // Putting things back failed too, so what's left is shown, with its Undo.
-                let left = self.record.journal(bot).ok().flatten().filter(|(_, b)| b.made() > 0);
-                if let Some((_, batch)) = left {
-                    self.add(&mut state, Line::Changed(batch));
+                // Putting things back failed too: what's really left is shown, with its Undo.
+                let mut left = self.record.journal(bot).ok().flatten().map(|(_, batch)| batch);
+                left.iter_mut().for_each(changes::recover);
+                let Some(batch) = left.filter(|batch| batch.made() > 0) else {
+                    _ = self.record.end_journal(bot);
+                    return Err(format!("Nothing was changed: {error}."));
+                };
+                let made = batch.made();
+                self.add(&mut state, Line::Changed(batch));
+                // The journal goes only once the chat holds what it knew.
+                if self.record.has_line(bot, line) {
+                    _ = self.record.end_journal(bot);
                 }
-                _ = self.record.end_journal(bot);
-                return Err(format!("Nothing was changed: {error}."));
+                return Err(format!(
+                    "This stopped partway: {error}. {made} of the changes were made and couldn't be put back. The user can see them, with Undo."
+                ));
             }
         };
         self.add(&mut state, Line::Changed(batch));
-        _ = self.record.end_journal(bot);
+        if self.record.has_line(bot, line) {
+            _ = self.record.end_journal(bot);
+        }
         Ok(Content::Text("Done. The user can undo this.".into()))
     }
 

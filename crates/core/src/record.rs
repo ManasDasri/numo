@@ -356,6 +356,16 @@ impl Record {
         }
     }
 
+    pub(crate) fn has_line(&self, bot: i64, position: usize) -> bool {
+        let database = self.database.lock().unwrap();
+        let found = database.query_row(
+            "SELECT 1 FROM lines WHERE bot = ?1 AND position = ?2",
+            params![bot, position as i64],
+            |_| Ok(()),
+        );
+        found.is_ok()
+    }
+
     pub(crate) fn end_journal(&self, bot: i64) -> Result<()> {
         self.database.lock().unwrap().execute("DELETE FROM journal WHERE bot = ?1", [bot])?;
         Ok(())

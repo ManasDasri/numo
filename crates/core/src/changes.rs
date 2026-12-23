@@ -251,7 +251,9 @@ fn make(
                 expect: None,
             };
             let (source, target) = (applied.was_at.as_ref().unwrap(), &applied.now_at);
-            let moved = direct(target).and_then(|()| about_to(&applied));
+            // Journal first and check last, right before the move.
+            let moved =
+                about_to(&applied).and_then(|()| direct(source)).and_then(|()| direct(target));
             if let Err(error) = moved.and_then(|()| fs::rename(source, target)) {
                 remove_empty(&applied.made_folders);
                 return Err(error);
