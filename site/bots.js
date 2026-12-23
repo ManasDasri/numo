@@ -11,7 +11,7 @@ const BEHAVIOURS = {
 };
 
 const bots = [];
-const draw = (spot, drawing, color) => {
+const draw = (spot, drawing, color = spot.style.getPropertyValue("--c") || undefined) => {
   spot.innerHTML = drawing;
   if (color !== undefined) {
     const body = spot.querySelector("path");
@@ -90,25 +90,6 @@ function maker(drawings) {
   $("#bot-name").addEventListener("input", rename);
   show();
 }
-
-// Numo's face fills the screen, then shrinks into Numo as you scroll.
-const hero = $(".hero");
-function shrink() {
-  const box = hero.getBoundingClientRect();
-  if (box.bottom < 0) return;
-  const scrolled = Math.min(1, Math.max(0, -box.top / (box.height - innerHeight)));
-  const left = calm ? Number(scrolled < 0.3) : (1 - Math.min(1, scrolled / 0.7)) ** 2;
-  const size = $(".face").clientWidth;
-  const cover = (1.3 * Math.max(innerWidth, innerHeight)) / size;
-  $(".face path").style.transform = `scale(${1 + cover * left ** 1.4})`;
-  $(".face .eyes").style.transform = `translateY(${(-innerHeight * 0.32 * 200 * left) / size}px) scale(${1 + 1.5 * left})`;
-  $(".words").style.opacity = Math.max(0, left * 2.4 - 1.4);
-  $(".words").inert = left < 0.6;
-  hero.classList.toggle("shrunk", left < 0.06);
-}
-addEventListener("scroll", shrink, { passive: true });
-addEventListener("resize", shrink);
-shrink();
 
 const JOBS = {
   "Fix a bug": {
@@ -194,7 +175,7 @@ function play(drawings) {
     const tick = (done) => [...plan.querySelectorAll("li")].forEach((step, number) => (step.className = number < done ? "done" : number === done ? "doing" : ""));
     const answer = (...choices) => new Promise((go) => {
       const buttons = make("div", "actions", ...choices.map((choice, number) => {
-        const button = make("button", number ? "button quiet" : "button", choice);
+        const button = make("button", number ? "pill" : "pill dark", choice);
         button.type = "button";
         button.addEventListener("click", () => {
           buttons.remove();
@@ -236,7 +217,7 @@ function play(drawings) {
         if (lines) row.append(make("pre", "", ...lines.map((line, number) => make("span", number ? "new" : "old", line))));
         return row;
       });
-      const card = add(make("div", "bubble card", make("strong", "", job.card), ...changes));
+      const card = add(make("div", "bubble card-change", make("strong", "", job.card), ...changes));
       const many = `${job.changes.length} change${job.changes.length > 1 ? "s" : ""}`;
       working("");
       status.textContent = "Waiting for you";
@@ -274,23 +255,156 @@ function play(drawings) {
   }, { threshold: 0.5 }).observe($(".app"));
 }
 
-Promise.all(SHAPES.map((_, number) => fetch(`bots/${number}.svg`).then((file) => file.text()))).then((drawings) => {
-  for (const spot of document.querySelectorAll("[data-bot]")) {
-    draw(spot, drawings[spot.firstElementChild.getAttribute("src").match(/\d/)[0]]);
-    bots.push(spot);
-  }
-  for (const eyes of document.querySelectorAll(".gaze")) bots.push(Object.assign(eyes.closest("svg"), { eyes }));
-  maker(drawings);
-  play(drawings);
+// Each part starts on its own, so one failing never stops the rest.
+const safely = (part) => { try { part(); } catch (error) { console.error(error); } };
+
+// Ordered dither with the app's 4x4 Bayer pattern, drawn at the screen's own pixels so the dots stay crisp.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function dither(name, across, down, size, level) {
+  const scale = Math.ceil(devicePixelRatio || 1);
+  const canvas = Object.assign(document.createElement("canvas"), { width: across * size * scale, height: down * size * scale });
+  const pen = canvas.getContext("2d");
+  for (let y = 0; y < down; y++)
+    for (let x = 0; x < across; x++)
+      if (level((x + 0.5) / across, (y + 0.5) / down) * 16 > BAYER[(y % 4) * 4 + (x % 4)] + 0.5) pen.fillRect(x * size * scale, y * size * scale, size * scale, size * scale);
+  document.documentElement.style.setProperty(`--${name}`, `url(${canvas.toDataURL()})`);
+  document.documentElement.style.setProperty(`--${name}-size`, `${across * size}px ${down * size}px`);
+}
+const fromMiddle = (x, y) => Math.hypot(x * 2 - 1, y * 2 - 1);
+safely(() => {
+  dither("rise", 16, 40, 4, (_, y) => y ** 1.8);
+  dither("glow-fade", 16, 18, 4, (_, y) => y ** 2);
+  dither("stars", 200, 110, 4, (x, y) => Math.max(0, 1 - fromMiddle(x, y)) * 0.9);
+  dither("rings", 150, 150, 4, (x, y) => {
+    const r = fromMiddle(x, y);
+    return r < 0.4 || r > 1 ? 0 : (1 - r) * 1.4 * (0.5 + 0.5 * Math.cos((r - 0.4) * Math.PI * 12)) ** 3;
+  });
 });
 
-$("#sponsor-name").addEventListener("input", (event) => {
+safely(() => $("#theme").addEventListener("click", () => {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const now = document.documentElement.style.colorScheme || (dark ? "dark" : "light");
+  const next = now === "dark" ? "light" : "dark";
+  document.documentElement.style.colorScheme = next;
+  try { localStorage.theme = next; } catch {}
+}));
+
+let drawings = [];
+const WORDS = [["code", 7], ["receipts", 8], ["research", 2], ["docs", 4], ["reviews", 6], ["files", 3]];
+function words() {
+  if (calm) return;
+  const pill = $(".word");
+  let at = 0;
+  setInterval(() => {
+    if (document.hidden) return;
+    at = (at + 1) % WORDS.length;
+    pill.classList.remove("turn");
+    void pill.offsetWidth;
+    pill.classList.add("turn");
+    setTimeout(() => {
+      $("#word").textContent = WORDS[at][0];
+      if (drawings.length) draw($("#word-bot"), drawings[WORDS[at][1]]);
+    }, 230);
+  }, 2600);
+}
+
+const CALL = [
+  ["listen", "Listening", "Go ahead.", 1800],
+  ["listen", "Listening", "Find every invoice over $500 from March.", 2600],
+  ["busy", "Reading 12 files", "Step 1 of 3. Talk to add to the job.", 2600],
+  ["speak", "Speaking", "On it. Next: add up the totals.", 2400],
+  ["speak", "Speaking", "I found four. The biggest is from Northwind, at $1,240, and then", 1900],
+  ["listen", "Listening", "Just the total, please.", 2000],
+  ["speak", "Speaking", "$3,870, across four invoices.", 3200],
+];
+function call() {
+  const phone = $("#phone"), status = $("#call-status"), caption = $("#call-caption"), clock = $("#clock");
+  let step = 0, seconds = 0, live = false, muted = false, ended = false, next, started = false;
+  const say = () => {
+    const [phase, words, line, wait] = CALL[step];
+    phone.classList.toggle("busy", phase !== "listen");
+    status.textContent = words;
+    caption.textContent = line;
+    step = (step + 1) % CALL.length;
+    next = setTimeout(say, wait);
+  };
+  setInterval(() => {
+    if (!live || ended || document.hidden) return;
+    seconds++;
+    clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  }, 1000);
+  const pause = () => { clearTimeout(next); phone.classList.remove("busy"); };
+  $("#mute").addEventListener("click", () => {
+    if (ended) return;
+    muted = !muted;
+    $("#mute").setAttribute("aria-pressed", muted);
+    $("#mute").setAttribute("aria-label", muted ? "Unmute" : "Mute");
+    phone.classList.toggle("quiet", muted);
+    if (muted) {
+      pause();
+      [status.textContent, caption.textContent] = ["Muted", "Unmute when you want to talk."];
+    } else say();
+  });
+  $("#hang-up").addEventListener("click", () => {
+    ended = !ended;
+    $("#hang-up").setAttribute("aria-label", ended ? "Call again" : "End call");
+    phone.classList.toggle("quiet", ended || muted);
+    $("#hang-up").classList.toggle("again", ended);
+    if (ended) {
+      pause();
+      [status.textContent, caption.textContent] = ["Call ended", "Press the green button to call again."];
+    } else {
+      [step, seconds, muted] = [0, 0, false];
+      $("#mute").setAttribute("aria-pressed", false);
+      phone.classList.remove("quiet");
+      say();
+    }
+  });
+  $("#show-chat").addEventListener("click", () => $("#play").scrollIntoView());
+  new IntersectionObserver(([seen]) => {
+    live = seen.isIntersecting;
+    if (live && !started) say((started = true));
+  }, { threshold: 0.3 }).observe(phone);
+}
+
+function tabs() {
+  const all = [...document.querySelectorAll('[role="tab"]')];
+  const pick = (tab) => {
+    for (const other of all) {
+      const on = other === tab;
+      other.setAttribute("aria-selected", on);
+      other.tabIndex = on ? 0 : -1;
+      $(`#${other.getAttribute("aria-controls")}`).hidden = !on;
+    }
+  };
+  for (const [number, tab] of all.entries()) {
+    tab.addEventListener("click", () => pick(tab));
+    tab.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (step) (pick(all[(number + step + all.length) % all.length]), all[(number + step + all.length) % all.length].focus());
+    });
+  }
+  pick(all[0]);
+}
+
+safely(words);
+safely(call);
+safely(tabs);
+safely(() => $("#sponsor-name").addEventListener("input", (event) => {
   for (const sign of document.querySelectorAll(".sign")) sign.textContent = event.target.value.trim() || "Your logo here";
-});
-// The sponsors' own section has signs enough.
-new IntersectionObserver(([seen]) => $(".side").classList.toggle("away", seen.isIntersecting)).observe($("#sponsors"));
-$("#copy").addEventListener("click", async () => {
+}));
+safely(() => $("#copy").addEventListener("click", async () => {
   await navigator.clipboard.writeText($(".terminal code").textContent);
   $("#copy").textContent = "Copied";
   setTimeout(() => ($("#copy").textContent = "Copy"), 1600);
+}));
+
+Promise.all(SHAPES.map((_, number) => fetch(`bots/${number}.svg`).then((file) => file.text()))).then((files) => {
+  drawings = files.map((file) => file.replace(/<style>.*?<\/style>/, ""));
+  for (const spot of document.querySelectorAll("[data-bot]")) {
+    safely(() => draw(spot, drawings[spot.firstElementChild.getAttribute("src").match(/\d/)[0]]));
+    bots.push(spot);
+  }
+  safely(() => maker(drawings));
+  safely(() => play(drawings));
 });
