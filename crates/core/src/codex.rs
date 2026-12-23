@@ -1,11 +1,15 @@
 use std::{
     fs, io,
-    io::{BufRead, BufReader, Lines, Write},
+    io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{Arc, Mutex},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
     thread,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -32,6 +36,9 @@ const OFF: [&str; 14] = [
     "goals",
     "memories",
 ];
+
+// How long Codex gets to answer a request before Numo gives up on it.
+const DEADLINE: Duration = Duration::from_secs(30);
 
 pub const SIGNED_OUT: &str = "Numo isn't signed in to ChatGPT. Sign in from this bot's settings.";
 
@@ -122,8 +129,98 @@ impl SignIn {
 // One running conversation. Dropping it stops Codex.
 pub struct Session {
     server: Server,
+    turn: Arc<Mutex<Turn>>,
+}
+
+// Codex runs one turn at a time. What the user adds meanwhile steers the turn that's running.
+#[derive(Default)]
+struct Turn {
     thread: String,
     effort: Option<String>,
+    active: Option<String>,
+    starting: bool,
+    // Said before Codex told us the new turn's id.
+    queued: Vec<String>,
+    // Steers sent and not yet answered, by request id, in case the turn ended first.
+    steering: Vec<(String, String)>,
+    next: u64,
+}
+
+impl Turn {
+    // The message to send `text` with: into the running turn, or as a new one.
+    fn send(&mut self, text: &str) -> Option<Value> {
+        self.next += 1;
+        let input = [json!({ "type": "text", "text": text })];
+        if let Some(turn) = &self.active {
+            let id = format!("steer-{}", self.next);
+            self.steering.push((id.clone(), text.into()));
+            let steer = json!({ "threadId": self.thread, "input": input, "expectedTurnId": turn });
+            return Some(json!({ "id": id, "method": "turn/steer", "params": steer }));
+        }
+        if self.starting {
+            self.queued.push(text.into());
+            return None;
+        }
+        self.starting = true;
+        let start = json!({ "threadId": self.thread, "input": input, "effort": self.effort });
+        Some(
+            json!({ "id": format!("start-{}", self.next), "method": "turn/start", "params": start }),
+        )
+    }
+
+    // Keeps track of turns, and says what to send back. Returns false for messages that are
+    // only bookkeeping, or about a turn that has already finished.
+    fn heard(&mut self, message: &Value, send: &dyn Fn(Value)) -> bool {
+        let id = message["id"].as_str().unwrap_or_default();
+        if message.get("method").is_none() && id.starts_with("steer-") {
+            let Some(at) = self.steering.iter().position(|(steer, _)| steer == id) else {
+                return false;
+            };
+            let (_, text) = self.steering.remove(at);
+            // The turn ended before the steer reached it, so the words start the next one.
+            if message.get("error").is_some() {
+                self.active = None;
+                if let Some(start) = self.send(&text) {
+                    send(start);
+                }
+            }
+            return false;
+        }
+        let turn = message["params"]["turn"]["id"].as_str();
+        match message["method"].as_str() {
+            Some("turn/started") => {
+                self.begun(turn, send);
+                false
+            }
+            Some("turn/completed") if turn.is_some() && turn != self.active.as_deref() => false,
+            Some("turn/completed") => {
+                self.active = None;
+                true
+            }
+            None if id.starts_with("start-") && message.get("error").is_some() => {
+                (self.starting, self.queued) = (false, Vec::new());
+                true
+            }
+            None if id.starts_with("start-") => {
+                self.begun(message["result"]["turn"]["id"].as_str(), send);
+                false
+            }
+            _ => true,
+        }
+    }
+
+    // Codex has said the new turn's id, by its answer or its notice, whichever came first.
+    fn begun(&mut self, turn: Option<&str>, send: &dyn Fn(Value)) {
+        if !self.starting {
+            return;
+        }
+        (self.active, self.starting) = (turn.map(str::to_owned), false);
+        for text in std::mem::take(&mut self.queued) {
+            if let Some(steer) = self.send(&text) {
+                send(steer);
+            }
+        }
+    }
 }
 
 impl Session {
@@ -164,24 +261,27 @@ impl Session {
             }),
         )?;
         let thread = started["thread"]["id"].as_str().unwrap_or_default().to_owned();
+        let effort = setup.effort.map(str::to_owned);
+        let turn = Arc::new(Mutex::new(Turn { thread, effort, ..Turn::default() }));
+        let turns = turn.clone();
         server.listen(move |message, reply| {
             // Codex asking leave to do something of its own: the answer is always no.
             if let (Some(id), Some(_)) = (message.get("id"), message.get("method")) {
                 let no = json!({ "code": -32601, "message": "Numo doesn't allow that." });
                 return reply(json!({ "id": id, "error": no }));
             }
-            if let Some(event) = parse(message) {
+            if turns.lock().unwrap().heard(message, reply)
+                && let Some(event) = parse(message)
+            {
                 on_event(event);
             }
         });
-        let effort = setup.effort.map(str::to_owned);
-        Ok(Self { server, thread, effort })
+        Ok(Self { server, turn })
     }
 
     pub fn send(&mut self, text: &str) -> io::Result<()> {
-        let input = [json!({ "type": "text", "text": text })];
-        let turn = json!({ "threadId": self.thread, "input": input, "effort": self.effort });
-        self.server.write(json!({ "id": "turn", "method": "turn/start", "params": turn }))
+        let message = self.turn.lock().unwrap().send(text);
+        message.map_or(Ok(()), |message| self.server.write(message))
     }
 }
 
@@ -213,7 +313,7 @@ fn parse(message: &Value) -> Option<Event> {
 struct Server {
     child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
-    lines: Option<Lines<BufReader<ChildStdout>>>,
+    messages: Option<Receiver<Value>>,
     next: u64,
 }
 
@@ -230,8 +330,18 @@ impl Server {
         let mut child =
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let stdin = Arc::new(Mutex::new(child.stdin.take().expect("stdin is piped")));
-        let lines = BufReader::new(child.stdout.take().expect("stdout is piped")).lines();
-        let mut server = Self { child, stdin, lines: Some(lines), next: 0 };
+        let stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
+        // Read on its own thread, so a request can give up on a Codex that has gone quiet.
+        let (sender, messages) = mpsc::channel();
+        thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                let message = serde_json::from_str(&line).unwrap_or_default();
+                if sender.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut server = Self { child, stdin, messages: Some(messages), next: 0 };
         let me = json!({ "name": "numo", "title": "Numo", "version": env!("CARGO_PKG_VERSION") });
         let capabilities = json!({ "experimentalApi": true });
         server.call("initialize", json!({ "clientInfo": me, "capabilities": capabilities }))?;
@@ -250,8 +360,19 @@ impl Server {
         self.next += 1;
         let id = self.next;
         self.write(json!({ "id": id, "method": method, "params": params }))?;
-        for line in self.lines.as_mut().expect("not listening yet") {
-            let mut message: Value = serde_json::from_str(&line?).unwrap_or_default();
+        let messages = self.messages.as_ref().expect("not listening yet");
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let mut message =
+                match messages.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(message) => message,
+                    Err(RecvTimeoutError::Timeout) => {
+                        return Err(io::Error::other("Codex didn't answer in time."));
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err(io::Error::other("Codex stopped."));
+                    }
+                };
             if message["id"] != id || message.get("method").is_some() {
                 continue;
             }
@@ -260,22 +381,19 @@ impl Server {
                 None => Ok(message["result"].take()),
             };
         }
-        Err(io::Error::other("Codex stopped."))
     }
 
     // Hands every later message to `on_message`, then one that says Codex has gone.
     fn listen(&mut self, on_message: impl Fn(&Value, &dyn Fn(Value)) + Send + 'static) {
-        let lines = self.lines.take().expect("listens once");
+        let messages = self.messages.take().expect("listens once");
         let stdin = self.stdin.clone();
         let reply = move |message: Value| {
             let mut stdin = stdin.lock().unwrap();
             _ = writeln!(stdin, "{message}").and_then(|()| stdin.flush());
         };
         thread::spawn(move || {
-            for line in lines.map_while(Result::ok) {
-                if let Ok(message) = serde_json::from_str::<Value>(&line) {
-                    on_message(&message, &reply);
-                }
+            for message in messages {
+                on_message(&message, &reply);
             }
             on_message(&json!({ "method": "numo/closed" }), &reply);
         });
@@ -292,6 +410,43 @@ impl Drop for Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_said_mid_turn_steers_it() {
+        let mut turn = Turn { thread: "t".into(), ..Turn::default() };
+        let sent = std::cell::RefCell::new(Vec::new());
+        let send = |message: Value| sent.borrow_mut().push(message);
+        let method = |message: &Value| message["method"].as_str().unwrap_or_default().to_owned();
+
+        let start = turn.send("sort the receipts").unwrap();
+        assert_eq!(method(&start), "turn/start");
+        assert_eq!(turn.send("only March"), None, "waits for the turn's id");
+        let started = json!({"method":"turn/started","params":{"turn":{"id":"a"}}});
+        assert!(!turn.heard(&started, &send));
+        let steer = sent.borrow_mut().remove(0);
+        assert_eq!(method(&steer), "turn/steer");
+        assert_eq!(steer["params"]["expectedTurnId"], "a");
+        assert!(!turn.heard(&json!({"id": start["id"], "result":{"turn":{"id":"a"}}}), &send));
+        assert!(sent.borrow().is_empty(), "the answer and the notice start one turn");
+
+        let late =
+            json!({"method":"turn/completed","params":{"turn":{"id":"old","status":"completed"}}});
+        assert!(!turn.heard(&late, &send), "an old turn's ending is ignored");
+        assert_eq!(turn.active.as_deref(), Some("a"));
+
+        let missed = json!({"id": steer["id"], "error":{"message":"no active turn"}});
+        assert!(!turn.heard(&missed, &send));
+        let again = sent.borrow_mut().remove(0);
+        assert_eq!(method(&again), "turn/start", "a steer that missed starts the next turn");
+        assert_eq!(again["params"]["input"][0]["text"], "only March");
+        assert_ne!(again["id"], start["id"], "every request has its own id");
+
+        let done =
+            json!({"method":"turn/completed","params":{"turn":{"id":"b","status":"completed"}}});
+        turn.heard(&json!({"method":"turn/started","params":{"turn":{"id":"b"}}}), &send);
+        assert!(turn.heard(&done, &send));
+        assert_eq!(turn.active, None);
+    }
 
     #[test]
     fn reads_the_stream() {
@@ -314,10 +469,10 @@ mod tests {
                 Some(Event::TurnFailed("Usage limit reached".into())),
             ),
             (
-                json!({"id":"turn","error":{"message":"model not found"}}),
+                json!({"id":"start-1","error":{"message":"model not found"}}),
                 Some(Event::TurnFailed("model not found".into())),
             ),
-            (json!({"id":"turn","result":{}}), None),
+            (json!({"id":"start-1","result":{}}), None),
             (
                 json!({"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":4,"windowDurationMins":43200,"resetsAt":9},"secondary":null}}}),
                 Some(Event::Usage(vec![Limit {
