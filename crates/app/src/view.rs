@@ -721,8 +721,8 @@ impl Chat {
         let talk = Button::new("talk")
             .ghost()
             .rounded(PILL)
-            .icon(IconName::Mic)
-            .tooltip(format!("Talk to {}", open.bot.name))
+            .icon(assets::IconName::Phone)
+            .tooltip(format!("Call {}", open.bot.name))
             .on_click(cx.listener(|chat, _, _, cx| chat.start_call(cx)));
         let label = format!("Message {}", open.bot.name);
         h_flex()
@@ -1442,13 +1442,6 @@ fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> i
         .children(open.bot.folder.as_ref().map(|folder| {
             div().text_sm().text_color(cx.theme().muted_foreground).child(name(folder))
         }));
-    let call = Button::new("call")
-        .ghost()
-        .rounded(PILL)
-        .icon(assets::IconName::Phone)
-        .accessibility_label(format!("Call {}", open.bot.name))
-        .tooltip(format!("Call {}", open.bot.name))
-        .on_click(cx.listener(|chat, _, _, cx| chat.start_call(cx)));
     let gear = Button::new("settings")
         .map(|gear| if set { gear.outline() } else { gear.ghost() })
         .rounded(PILL)
@@ -1456,7 +1449,7 @@ fn header(open: &OpenBot, showing: bool, set: bool, cx: &mut Context<Chat>) -> i
         .accessibility_label("Settings")
         .tooltip("Settings")
         .on_click(cx.listener(|chat, _, window, cx| chat.toggle_settings(window, cx)));
-    h_flex().h(HEADER).flex_none().justify_center().gap_1().child(pill).child(call).child(gear)
+    h_flex().h(HEADER).flex_none().justify_center().gap_1().child(pill).child(gear)
 }
 
 fn ideas(folder: &Path) -> &'static [&'static str] {
@@ -1514,13 +1507,44 @@ fn greeting(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> impl IntoEle
     centered(content).h_full()
 }
 
+// Overshoots a little before settling.
+fn ease_out_back(time: f32) -> f32 {
+    let lift = 1.4;
+    1. + (lift + 1.) * (time - 1.).powi(3) + lift * (time - 1.).powi(2)
+}
+
+// Three dots that brighten in turn, while the bot is working.
+fn typing(cx: &App) -> AnyElement {
+    let still = cx.reduce_motion();
+    let dot = |n: usize| {
+        let dot = div().size(px(7.)).rounded_full().bg(cx.theme().muted_foreground);
+        if still {
+            return dot.opacity(0.6).into_any_element();
+        }
+        let beat = Animation::new(Duration::from_millis(1200)).repeat();
+        dot.with_animation(("typing", n), beat, move |dot, time| {
+            let phase = (time - n as f32 * 0.18).rem_euclid(1.);
+            dot.opacity(0.3 + 0.7 * (1. - (phase * 3. - 1.).abs()).max(0.))
+        })
+        .into_any_element()
+    };
+    h_flex()
+        .flex_none()
+        .gap(px(5.))
+        .px(px(14.))
+        .h(px(34.))
+        .rounded(px(17.))
+        .bg(cx.theme().muted)
+        .children((0..3).map(dot))
+        .into_any_element()
+}
+
 fn status(open: &OpenBot, cx: &App) -> AnyElement {
     let text = if open.working { open.doing() } else { "".into() };
     let muted = cx.theme().muted_foreground;
-    let avatar = face(open.bot.look, px(30.));
     let avatar = open.working.then(|| match open.asking() {
-        None => avatar.shifting("working"),
-        Some(_) => avatar.into_any_element(),
+        None => typing(cx),
+        Some(_) => face(open.bot.look, px(30.)).into_any_element(),
     });
     h_flex()
         .h(if open.working { px(52.) } else { px(32.) })
@@ -1746,7 +1770,16 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
         Line::Ask(text) => {
             let (back, front) = (cx.theme().foreground, cx.theme().background);
             let ask = bubble(cx).bg(back).text_color(front).child(text);
-            h_flex().w_full().pt_4().pb_1().justify_end().child(ask)
+            let row = h_flex().w_full().pt_4().pb_1().justify_end().child(ask);
+            if open.fresh != Some(index) || cx.reduce_motion() {
+                div().w_full().child(row)
+            } else {
+                // Rises out of the message box and settles, like a sent iMessage.
+                let rise = Animation::new(Duration::from_millis(420)).with_easing(ease_out_back);
+                div().w_full().child(row.with_animation(("sent", index), rise, |row, time| {
+                    row.relative().top(px(56. * (1. - time))).opacity((time * 1.4).clamp(0., 1.))
+                }))
+            }
         }
         Line::Note(text) => quiet(text),
         Line::Reply(text) => {

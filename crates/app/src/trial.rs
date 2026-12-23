@@ -133,8 +133,15 @@ impl Chat {
             memory(3, "scan(3).pdf is the Studio North invoice", About::Folder("/Invoices".into())),
         ];
         (self.stage, self.started) = (Stage::Ready, true);
-        let open =
-            OpenBot { job: None, bot, lines, working: true, problem: None, _updates: stream };
+        let open = OpenBot {
+            job: None,
+            bot,
+            lines,
+            working: true,
+            problem: None,
+            fresh: None,
+            _updates: stream,
+        };
         self.open.insert(0, open);
         self.open.insert(
             1,
@@ -144,6 +151,7 @@ impl Chat {
                 lines: Vec::new(),
                 working: false,
                 problem: None,
+                fresh: None,
                 _updates: gpui_kit::Task::ready(()),
             },
         );

@@ -305,10 +305,13 @@ impl Job {
         Ok(())
     }
 
-    // Folders it may use besides its own. Taking one away takes effect at once.
+    // Folders it may use besides its own. Taking one away stops any work, which may hold it.
     pub fn use_more_folders(&self, more: Vec<PathBuf>) -> usize {
         let mut state = self.0.state();
         let added = more.iter().any(|path| !state.bot.more_folders.contains(path));
+        if state.bot.more_folders.iter().any(|path| !more.contains(path)) {
+            self.0.disconnect(&mut state, Ended::Stopped);
+        }
         state.folder = state.folder.clone().with(&more);
         state.bot.more_folders = state.folder.more().to_vec();
         if added {

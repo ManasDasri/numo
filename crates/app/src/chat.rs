@@ -54,6 +54,8 @@ pub struct OpenBot {
     pub lines: Vec<Line>,
     pub working: bool,
     pub problem: Option<SharedString>,
+    // The message just sent, which slides up into place.
+    pub fresh: Option<usize>,
     pub _updates: Task<()>,
 }
 
@@ -964,6 +966,7 @@ impl Chat {
             job: Some(job),
             working: false,
             problem: None,
+            fresh: None,
             _updates: listen,
         })
     }
@@ -980,6 +983,9 @@ impl Chat {
         let showing = self.current == Some(id);
         match update {
             Update::Added(line) => {
+                if matches!(line, Line::Ask(_)) {
+                    open.fresh = Some(open.lines.len());
+                }
                 open.lines.push(line);
                 if showing {
                     self.scroller.update(cx, |scroller, cx| _ = scroller.append(1, cx));

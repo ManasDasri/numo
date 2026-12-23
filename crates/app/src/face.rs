@@ -132,21 +132,6 @@ impl Face {
         self
     }
 
-    // Hops, and lands as another shape each time.
-    pub fn shifting(self, id: impl Into<ElementId>) -> AnyElement {
-        let others = SHAPES - 1;
-        // Two steps a hop, because it lands halfway through.
-        let steps = others as usize * 2;
-        let shift = Animation::new(HOP * others as u32).with_steps(steps).repeat_synced();
-        self.hopping()
-            .with_animation(id, shift, move |mut face, time| {
-                let step = (time * steps as f32).round() as u8;
-                face.look.shape = 1 + step.div_ceil(2) % others;
-                face
-            })
-            .into_any_element()
-    }
-
     pub fn arriving(self, id: impl Into<ElementId>, after: u64) -> AnyElement {
         let whole = 420 + after;
         let pop = move |time: f32| {
