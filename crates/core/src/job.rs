@@ -322,16 +322,21 @@ impl Job {
     }
 
     pub fn send(&self, text: &str) -> io::Result<()> {
-        self.send_as(text, false)
+        self.send_as(text, false, None)
     }
 
     // Something the user said aloud on a call. It never answers a card: a misheard "yes" mustn't
     // approve anything.
     pub fn say(&self, text: &str) -> io::Result<()> {
-        self.send_as(text, true)
+        self.send_as(text, true, None)
     }
 
-    fn send_as(&self, text: &str, spoken: bool) -> io::Result<()> {
+    // Said after cutting the bot off, with how much of its answer the user heard out loud.
+    pub fn say_after_cut(&self, text: &str, heard: &str) -> io::Result<()> {
+        self.send_as(text, true, Some(heard))
+    }
+
+    fn send_as(&self, text: &str, spoken: bool, heard: Option<&str>) -> io::Result<()> {
         let job = &self.0;
         let mut state = job.state();
         // Typing while a card is open answers the card.
@@ -365,6 +370,9 @@ impl Job {
         state.told_by_others |= others;
         if spoken {
             reminder += prompts::SPOKEN;
+        }
+        if let Some(heard) = heard {
+            reminder += &prompts::cut_off(heard);
         }
         job.add(&mut state, Line::Ask(text.into()));
         state.bot.latest = preview(text);
