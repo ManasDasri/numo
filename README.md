@@ -6,7 +6,7 @@
 
 A team of bots for your Mac. Open source, private and simple.
 
-Make a bot for each kind of work: a researcher, a code fixer, one for receipts. Pick its shape and colour, name it, say what it does, and give it a soul: how it talks and what it cares about. A soul is plain Markdown, so an OpenClaw `SOUL.md` pastes straight in. Each bot thinks with Claude or ChatGPT, with its own model and effort, so a receipts bot can run on Haiku while a code fixer runs on Opus. ChatGPT bots run through OpenAI's Codex, which keeps its own folder inside Numo's, away from your Codex setup, and nothing it hears is saved. The gear next to a bot's name opens its settings beside the chat. The phone in the message box starts a call: talk, pause, and the bot gets to work. It starts answering as soon as its first sentence is ready, keeps listening so you can cut in or add to the job, says each new step as it gets there, and tells you out loud when it's done. Replies use your Mac's voice, or any voice on your ElevenLabs account once you add your own key (then each reply's text goes to ElevenLabs). Speech is turned into text on your Mac, and a spoken "yes" never approves a change; that still takes a click. The ring at the top of the sidebar shows how much of your Claude or ChatGPT plan you've used, and clicking it shows every limit and when each one resets. Message a bot directly, or ask your main bot, which brings in the right one, checks its quotes against your files and gives you one answer. Numo is the main bot to begin with, and you can pick another. In the main bot's settings you can pick which AI each kind of helper task goes to (quick tasks, research or code), and when one AI is near its plan limit it asks before using the other. Bots keep memories between chats, for every bot, one bot or one folder. Each one shows in the chat when it's kept and in the bot's details, where you can change it or forget it.
+Make a bot for each kind of work: a researcher, a code fixer, one for receipts. Talk to it in a chat or on a call, and it works in the folders you give it, asking before it changes anything.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/numo-dark.jpg">
@@ -14,6 +14,31 @@ Make a bot for each kind of work: a researcher, a code fixer, one for receipts. 
 </picture>
 
 **Status: early, and Mac only.** Bots can read text, PDFs, Word files, photos and scans, sort and rename files, and write text files such as tables and code. They can't run programs or tests, use websites, send email or delete anything. There's no signed download yet, so for now you build it yourself.
+
+## Your bots
+
+- **Make one in a minute.** Pick its shape and colour, name it, say what it does, and give it a soul: how it talks and what it cares about. A soul is plain Markdown, so an OpenClaw `SOUL.md` pastes straight in.
+- **Or start from the library.** 24 ready-made bots in six kinds: files, money, writing, code, research and home. Pick one and change anything you like.
+- **Each thinks with Claude or ChatGPT**, with its own model and effort, so a receipts bot can run on Haiku while a code fixer runs on Opus. ChatGPT bots run through OpenAI's Codex, which keeps its own folder inside Numo's, away from your Codex setup, and nothing it hears is saved.
+- **One main bot brings in the others.** Message a bot directly, or ask your main bot, which brings in the right one, checks its quotes against your files and gives you one answer. Numo is the main bot to begin with, and you can pick another. In the main bot's settings you choose which AI each kind of helper task goes to (quick tasks, research or code). When one AI is near its plan limit, it asks before using the other.
+- **Folders.** Give a bot one folder, or more. It sees only those.
+- **Memory.** Bots keep memories between chats, for every bot, one bot or one folder. Each one shows in the chat when it's kept and in the bot's details, where you can change it or forget it.
+- **Your plan at a glance.** The ring at the top of the sidebar shows how much of your Claude or ChatGPT plan you've used. Click it to see every limit and when each one resets.
+
+The gear next to a bot's name opens its settings beside the chat.
+
+## Calls
+
+Press the phone in the message box and just talk.
+
+- **It gives you room to think.** A pause doesn't end your turn. Numo learns how long you pause during the call, waits longer when you sound mid-thought, and waits a little longer still before starting work, in case a "but only…" follows. Say "go ahead", or press Send now, to hand over at once.
+- **Talk over it to cut in.** It stops at once and keeps what you said. A nod like "mm-hm" doesn't stop it.
+- **It keeps listening while it works**, so you can add to the job. It says each new step as it gets there, and tells you out loud when it's done.
+- **Echo cancellation.** Calls use the Mac's own voice processing, so the mic leaves out the bot's voice. If a mic can't do that, the call says headphones work best.
+- **Voices.** Replies use your Mac's voice, or any voice on your ElevenLabs account once you add your own key. Then each reply's text goes to ElevenLabs.
+- **A spoken "yes" never approves a change.** That still takes a click.
+
+Speech is turned into text on your Mac. [docs/voice-engine.md](docs/voice-engine.md) has how calls work, what's measured and what isn't, and a list of checks to do by hand.
 
 ## Run it
 

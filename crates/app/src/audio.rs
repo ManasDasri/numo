@@ -164,6 +164,11 @@ impl Audio {
         std::mem::take(&mut self.0.mic.borrow_mut().edges)
     }
 
+    // The turn's sound so far, for the end-of-turn model.
+    pub fn turn_audio(&self) -> Vec<f32> {
+        self.0.mic.borrow().turn.iter().copied().collect()
+    }
+
     // The turn's sound is dropped once the turn ends.
     pub fn clear_turn(&self) {
         self.0.mic.borrow_mut().turn.clear();
