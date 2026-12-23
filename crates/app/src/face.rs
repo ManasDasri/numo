@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
-    time::Duration,
-};
+use std::{sync::LazyLock, time::Duration};
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
@@ -47,9 +43,6 @@ const PAINTS: [(&str, u32); 10] = [
 ];
 pub const COLORS: u8 = PAINTS.len() as u8;
 
-// Shadow drawings by dots across and down.
-type Shadows = HashMap<(usize, usize), &'static [u8]>;
-
 // A name to keep it under, and its SVG.
 type Drawing = (SharedString, Vec<u8>);
 
@@ -57,9 +50,8 @@ const HOP: Duration = Duration::from_millis(600);
 // Still bots this big stand on a shadow. Smaller ones only get one while they hop.
 const GROUNDED: f32 = 64.;
 
-// The order in which a 4 by 4 patch of dots fills in, for dithering.
-pub const BAYER: [[f32; 4]; 4] =
-    [[0., 8., 2., 10.], [12., 4., 14., 6.], [3., 11., 1., 9.], [15., 7., 13., 5.]];
+// A soft oval that fades out to its edge.
+const SHADOW: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><defs><radialGradient id="s"><stop offset="0" stop-opacity="0.55"/><stop offset="1" stop-opacity="0"/></radialGradient></defs><ellipse cx="50" cy="10" rx="50" ry="10" fill="url(#s)"/></svg>"#;
 
 // Each shape's body and eyes, as drawings GPUI can keep and tint. Free-form paths cost far more memory.
 static LAYERS: LazyLock<Vec<[Drawing; 2]>> = LazyLock::new(|| {
@@ -115,22 +107,11 @@ pub fn ink(look: Look, cx: &App) -> Hsla {
 
 impl Face {
     fn shadow(&self, shape: &Shape, color: Hsla) -> Svg {
-        static DRAWN: LazyLock<Mutex<Shadows>> = LazyLock::new(Default::default);
         let side = f32::from(self.size);
-        // Finer dots on small bots, so a few still read as a shadow.
-        let dot = (side / 56.).clamp(1., 2.);
-        let across = ((side * 0.76 / dot).round() as usize).max(8);
-        let down = ((side * 0.14 / dot).round() as usize).max(4);
-        // ponytail: keeps one small drawing per size for good; the app uses a handful of sizes.
-        let drawing = *DRAWN
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .entry((across, down))
-            .or_insert_with(|| dots(across, down).into_bytes().leak());
-        let (wide, tall) = (across as f32 * dot, down as f32 * dot);
+        let (wide, tall) = (side * 0.8, side * 0.16);
         let foot = side * (0.5 + shape.foot / 200.);
         let shadow = svg()
-            .data(drawing)
+            .data(SHADOW)
             .absolute()
             .left(px((side - wide) / 2.))
             .top(px(foot - tall / 2. + 1.))
@@ -252,24 +233,6 @@ fn breathe() -> TimedTransformation {
         .with_max_fps(60.)
 }
 
-// An ellipse of 1-bit dots, thinned out towards its edge with a 4 by 4 Bayer matrix.
-fn dots(across: usize, down: usize) -> String {
-    let mut rects = String::new();
-    for y in 0..down {
-        for x in 0..across {
-            let at = |i: usize, n: usize| (i as f32 + 0.5) / n as f32 * 2. - 1.;
-            let (dx, dy) = (at(x, across), at(y, down));
-            let density = (1. - dx * dx - dy * dy).max(0.).sqrt() * 0.9;
-            if density > (BAYER[y % 4][x % 4] + 0.5) / 16. {
-                rects += &format!(r#"<rect x="{x}" y="{y}" width="1" height="1"/>"#);
-            }
-        }
-    }
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {across} {down}">{rects}</svg>"#
-    )
-}
-
 fn toward(mouse: Point<Pixels>, size: Pixels) -> Point<f32> {
     let (x, y) = (f32::from(mouse.x), f32::from(mouse.y));
     let reach = x.hypot(y).max(f32::from(size) * 2.).max(1.);
@@ -279,7 +242,7 @@ fn toward(mouse: Point<Pixels>, size: Pixels) -> Point<f32> {
 #[cfg(test)]
 mod tests {
     // Not everything, because GPUI has a test macro of its own.
-    use super::{ALL, PAINTS, dots, eyes};
+    use super::{ALL, PAINTS, eyes};
 
     const NUMO: &str = "<style>.numo{fill:#0a0a0a}.numo+g{fill:#fff}@media(prefers-color-scheme:dark){.numo{fill:#f4f4f4}.numo+g{fill:#1b1b1b}}</style>";
 
@@ -293,17 +256,6 @@ mod tests {
             ALL[shape].outline,
             eyes(&ALL[shape])
         )
-    }
-
-    #[test]
-    fn a_shadow_is_dense_in_the_middle_and_empty_at_the_corners() {
-        let shadow = dots(24, 4);
-        let has = |x: usize, y: usize| shadow.contains(&format!(r#"x="{x}" y="{y}""#));
-        assert!(!has(0, 0) && !has(23, 3), "corners stay empty");
-        assert!(
-            (8..16).filter(|&x| has(x, 1) || has(x, 2)).count() >= 7,
-            "the middle is filled in"
-        );
     }
 
     // Keeps the website's bots the same as the app's.
