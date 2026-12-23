@@ -59,6 +59,8 @@ pub enum Card {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Helper {
     pub name: String,
+    #[serde(skip)]
+    pub assignment_id: Option<i64>,
     // Only live assignments point to a sidebar row.
     #[serde(skip)]
     pub bot_id: Option<i64>,
@@ -464,10 +466,13 @@ impl Record {
     // Forgets the bot, unless it's the main one. The files it worked on are never touched.
     pub fn forget(&self, id: i64) -> Result<()> {
         let database = self.database.lock().unwrap();
-        match database.execute("DELETE FROM bots WHERE id = ?1 AND NOT leads", [id])? {
-            0 => Err(rusqlite::Error::QueryReturnedNoRows),
-            _ => Ok(()),
+        let forgetting = database.unchecked_transaction()?;
+        if forgetting.execute("DELETE FROM bots WHERE id = ?1 AND NOT leads", [id])? == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
         }
+        // Its assignments hold its briefs and results, so they go with it.
+        forgetting.execute("DELETE FROM assignments WHERE from_bot = ?1 OR to_bot = ?1", [id])?;
+        forgetting.commit()
     }
 
     pub fn lines(&self, bot: i64) -> Result<Vec<Line>> {

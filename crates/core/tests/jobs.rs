@@ -9,8 +9,8 @@ use std::{
 };
 
 use numo_core::{
-    About, Answer, Bot, CHATGPT, CLAUDE, Card, Ended, HelperState, Job, Limit, Line, Places,
-    Record, Route, Update,
+    About, Answer, AssignmentState, Bot, CHATGPT, CLAUDE, Card, Ended, HelperState, Job, Limit,
+    Line, Places, Record, Route, Update,
 };
 use serde_json::{Value, json};
 
@@ -211,6 +211,76 @@ fn helpers_must_quote_what_is_really_there() {
     assert_eq!(helpers[1].state, HelperState::Done { quotes: 1 });
     assert!(matches!(&helpers[2].state, HelperState::Failed(_)));
     assert!(matches!(&helpers[3].state, HelperState::Failed(_)));
+    let id = helpers[2].assignment_id.unwrap();
+    let silent = bench.record.assignment(id).unwrap().unwrap();
+    assert_eq!(silent.state, AssignmentState::Failed);
+    assert_eq!(silent.failure.as_deref(), Some("It finished without reporting back."));
+    assert!(silent.result.is_none());
+    assert!(bench.record.active_assignments().unwrap().is_empty());
+}
+
+#[test]
+fn assignments_keep_the_first_500_characters_of_the_report() {
+    let bench = Bench::new("report");
+    let (job, updates) = bench.open();
+    let findings = "é".repeat(501);
+    let report = json!([["report", { "findings": findings, "evidence": [] }]]);
+    let task = json!({ "name": "Totals", "brief": report.to_string() });
+    let reply = run(&job, &updates, json!([["delegate", { "tasks": [task] }]]));
+    assert!(reply.contains(&findings));
+    let id = helpers_of(&job)[0].assignment_id.unwrap();
+    let saved = bench.record.assignment(id).unwrap().unwrap();
+    assert_eq!(saved.state, AssignmentState::Done);
+    assert_eq!(saved.result, Some("é".repeat(500)));
+    assert_eq!(saved.from_bot, bench.id);
+    assert_eq!(saved.to_bot, None);
+    assert_eq!(saved.provider, CLAUDE);
+    assert_eq!(saved.model, "sonnet");
+    assert!(saved.effort.is_empty());
+    let lines = bench.record.lines(bench.id).unwrap();
+    let Line::Helpers(helpers) = &lines[1] else { panic!() };
+    assert_eq!(helpers[0].assignment_id, None);
+}
+
+#[test]
+fn a_failed_assignment_write_does_not_stop_a_helper() {
+    let bench = Bench::new("assignment-write");
+    let (job, updates) = bench.open();
+    let db = rusqlite::Connection::open(bench.base.join("home/numo.db")).unwrap();
+    db.execute_batch(&format!(
+        "PRAGMA key = \"x'{}'\";
+         CREATE TRIGGER reject_assignment BEFORE INSERT ON assignments
+         BEGIN SELECT RAISE(FAIL, 'write rejected'); END;",
+        "ab".repeat(32)
+    ))
+    .unwrap();
+    let calls = json!([["delegate", { "tasks": [quick_task("Totals")] }]]);
+    job.send(&calls.to_string()).unwrap();
+    finish(&updates);
+    assert!(last_reply(&job).contains("ACME is 120"));
+    assert_eq!(helpers_of(&job)[0].assignment_id, None);
+}
+
+#[test]
+fn stopping_cancels_running_and_queued_helpers() {
+    let mut bench = Bench::chatgpt("stop-helpers");
+    bench.id = 0;
+    let (job, updates) = bench.open();
+    let task = json!({ "name": "Totals", "bot": "Receipts", "brief": "slow" });
+    job.send(&json!([["delegate", { "tasks": vec![task; 4] }]]).to_string()).unwrap();
+    wait_for(&updates, |update| {
+        matches!(update, Update::Changed(_, Line::Helpers(helpers))
+            if helpers.iter().filter(|h| h.state == HelperState::Working).count() == 3)
+    });
+    let active = bench.record.active_assignments().unwrap();
+    assert_eq!(active.len(), 4);
+    assert_eq!(active.iter().filter(|a| a.state == AssignmentState::Running).count(), 3);
+    assert_eq!(active.iter().filter(|a| a.state == AssignmentState::Queued).count(), 1);
+    job.stop();
+    for task in active {
+        let saved = bench.record.assignment(task.id).unwrap().unwrap();
+        assert_eq!(saved.state, AssignmentState::Cancelled);
+    }
 }
 
 #[test]
@@ -382,6 +452,7 @@ fn only_the_main_bot_can_bring_in_another() {
 
     let mut receipts = bench.record.bot(bench.id).unwrap();
     (receipts.soul, receipts.skills) = ("Careful".into(), vec!["ponytail-audit".into()]);
+    (receipts.model, receipts.effort) = ("haiku".into(), "low".into());
     bench.record.save(&mut receipts).unwrap();
     bench.id = 0;
     let (numo, updates) = bench.open();
@@ -389,6 +460,13 @@ fn only_the_main_bot_can_bring_in_another() {
     let Line::Helpers(helpers) = &numo.lines()[1] else { panic!() };
     assert_eq!(helpers[0].bot_id, Some(receipts.id));
     assert_eq!(helpers[0].task, "x");
+    let id = helpers[0].assignment_id.unwrap();
+    let saved = bench.record.assignment(id).unwrap().unwrap();
+    assert_eq!(saved.from_bot, numo.bot().id);
+    assert_eq!(saved.to_bot, Some(receipts.id));
+    assert_eq!(saved.brief, report.to_string());
+    assert_eq!(saved.model, "haiku");
+    assert_eq!(saved.effort, "low");
     assert!(
         reply.contains("## Receipts\nACME is 120"),
         "a bot brings its soul and skills: {reply}"
@@ -758,6 +836,10 @@ fn near_a_limit_the_other_ai_is_only_used_if_the_user_says() {
     job.answer(job.lines().len() - 1, Answer::Text("Use ChatGPT".into()));
     finish(&updates);
     assert_eq!(helpers_of(&job)[0].ran_on, "ChatGPT, as Claude is near its limit");
+    let id = helpers_of(&job)[0].assignment_id.unwrap();
+    let saved = bench.record.assignment(id).unwrap().unwrap();
+    assert_eq!(saved.provider, CHATGPT);
+    assert!(saved.model.is_empty() && saved.effort.is_empty());
 }
 
 #[test]

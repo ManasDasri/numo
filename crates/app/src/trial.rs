@@ -32,6 +32,7 @@ impl Chat {
             .collect();
         let helper = |name: &str, state| Helper {
             name: name.into(),
+            assignment_id: None,
             bot_id: None,
             task: String::new(),
             look: None,
@@ -49,6 +50,7 @@ impl Chat {
                 helper("April invoices", HelperState::Waiting),
                 Helper {
                     name: "Bank".into(),
+                    assignment_id: None,
                     bot_id: Some(1),
                     task: "Match invoice payments".into(),
                     look: Some(Look { shape: 3, color: 8 }),
