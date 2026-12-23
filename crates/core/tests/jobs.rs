@@ -645,7 +645,11 @@ fn helpers_of(job: &Job) -> Vec<numo_core::Helper> {
 
 #[test]
 fn each_kind_of_task_goes_to_the_ai_picked_for_it() {
-    let bench = Bench::new("routes");
+    let mut bench = Bench::new("routes");
+    bench.id = 0;
+    let mut numo = bench.record.bot(0).unwrap();
+    numo.folder = Some(bench.base.join("Receipts"));
+    bench.record.save(&mut numo).unwrap();
     let (job, updates) = bench.open();
     run(&job, &updates, json!([["delegate", { "tasks": [quick_task("Plain")] }]]));
     assert_eq!(helpers_of(&job)[0].ran_on, "Sonnet", "without a pick, the asking bot's AI");
@@ -659,6 +663,18 @@ fn each_kind_of_task_goes_to_the_ai_picked_for_it() {
 
     bench.record.set_route("quick", None).unwrap();
     assert_eq!(bench.record.route("quick").unwrap(), None);
+}
+
+#[test]
+fn only_the_main_bots_helpers_follow_the_picks() {
+    let bench = Bench::new("routes-not-lead");
+    let chatgpt = Route { provider: CHATGPT.into(), model: String::new(), effort: String::new() };
+    bench.record.set_route("quick", Some(&chatgpt)).unwrap();
+    let (job, updates) = bench.open();
+    run(&job, &updates, json!([["delegate", { "tasks": [quick_task("Mine")] }]]));
+    let helper = &helpers_of(&job)[0];
+    assert_eq!(helper.ran_on, "Sonnet", "a bot that isn't the main one keeps its own AI");
+    assert_eq!(helper.state, HelperState::Done { quotes: 1 });
 }
 
 #[test]

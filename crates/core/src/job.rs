@@ -794,7 +794,9 @@ impl Inner {
     fn assign(&self, from: i64, folder: &Folder, task: Task) -> Result<Worker, String> {
         let Some(name) = task.bot else {
             // The AI the user chose for this kind of work, else the same AI as the bot that asked.
+            // The choices are the main bot's, so other bots' helpers keep to their own AI.
             let kind = KINDS.iter().find(|(kind, _)| task.kind.as_deref() == Some(*kind));
+            let kind = kind.filter(|_| self.leads(from));
             let route = kind.and_then(|(kind, _)| self.record.route(kind).ok().flatten());
             let asking = self.state().bot.provider.clone();
             let routed = route.is_some();
