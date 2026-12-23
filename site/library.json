@@ -1,0 +1,204 @@
+{
+  "kinds": [
+    "Files",
+    "Money",
+    "Writing",
+    "Code",
+    "Research",
+    "Home"
+  ],
+  "bots": [
+    {
+      "name": "Tidy",
+      "kind": "Files",
+      "blurb": "Clear names and sensible folders",
+      "role": "Keep this folder in order: clear names, sensible folders, and tell me about duplicates.",
+      "shape": 3,
+      "color": 7
+    },
+    {
+      "name": "Renamer",
+      "kind": "Files",
+      "blurb": "One naming pattern for every file",
+      "role": "Rename the files here to one clear pattern, like 2026-03 Acme invoice.pdf, using the date and who it's from inside each file. Show me the list of old and new names first.",
+      "shape": 6,
+      "color": 1
+    },
+    {
+      "name": "Duplicates",
+      "kind": "Files",
+      "blurb": "Finds copies and near copies",
+      "role": "Find files that are the same or nearly the same, and say which copy looks like the one to keep. Move the others into a Duplicates folder so I can check them myself.",
+      "shape": 4,
+      "color": 9
+    },
+    {
+      "name": "Photo sorter",
+      "kind": "Files",
+      "blurb": "Groups photos by trip and date",
+      "role": "Sort the photos here into folders by trip or event and date, going by what's in each picture and its name. Tell me about any you couldn't place.",
+      "shape": 1,
+      "color": 6
+    },
+    {
+      "name": "Receipts",
+      "kind": "Money",
+      "blurb": "Sorts receipts and adds them up",
+      "role": "Sort receipts and invoices by month, keep a table of totals, and point out anything missing.",
+      "shape": 8,
+      "color": 5
+    },
+    {
+      "name": "Invoice matcher",
+      "kind": "Money",
+      "blurb": "Ticks invoices off a bank statement",
+      "role": "Match each invoice here to a line on the bank statement, and list anything paid twice, not paid, or paid a different amount. Quote the line from each file.",
+      "shape": 5,
+      "color": 8
+    },
+    {
+      "name": "Budget",
+      "kind": "Money",
+      "blurb": "A monthly spending table",
+      "role": "Read the bank statements here and keep a spreadsheet of spending by month and by category. Point out anything that grew a lot since last month.",
+      "shape": 2,
+      "color": 7
+    },
+    {
+      "name": "Tax pack",
+      "kind": "Money",
+      "blurb": "Gathers a year's papers in one place",
+      "role": "Gather everything for this year's tax return into one folder, with a checklist of what's there and what still seems to be missing. Don't work out any tax.",
+      "shape": 7,
+      "color": 6
+    },
+    {
+      "name": "Docs writer",
+      "kind": "Writing",
+      "blurb": "Keeps docs true to the code",
+      "role": "Keep the README and docs true to the code. Write short, plain sentences with examples that match what's really there.",
+      "shape": 4,
+      "color": 1
+    },
+    {
+      "name": "Editor",
+      "kind": "Writing",
+      "blurb": "Tightens a draft, keeps your voice",
+      "role": "Edit the drafts I point you to: cut filler, fix grammar and make each sentence say one thing. Keep my voice, and show every change before you make it.",
+      "shape": 3,
+      "color": 3
+    },
+    {
+      "name": "Meeting notes",
+      "kind": "Writing",
+      "blurb": "Turns notes into decisions and to-dos",
+      "role": "Turn the meeting notes here into a short summary: what was decided, who does what, and by when. Keep anything unclear as a question, not a guess.",
+      "shape": 8,
+      "color": 2
+    },
+    {
+      "name": "Launch copy",
+      "kind": "Writing",
+      "blurb": "Product words with nothing made up",
+      "role": "Write launch posts, store text and headlines from the product docs here. Only claim what the docs back up, and list each claim with the file it came from.",
+      "shape": 5,
+      "color": 3
+    },
+    {
+      "name": "Code fixer",
+      "kind": "Code",
+      "blurb": "Fixes bugs one at a time",
+      "role": "Find and fix bugs in this project, one at a time. Keep the style that's there, change as little as you can, and tell me how to check each fix.",
+      "shape": 7,
+      "color": 8
+    },
+    {
+      "name": "Reviewer",
+      "kind": "Code",
+      "blurb": "Reads code like a careful teammate",
+      "role": "Review the code here like a careful teammate. Put real bugs and security problems first, with the file and line. Skip matters of taste.",
+      "shape": 6,
+      "color": 3
+    },
+    {
+      "name": "Test writer",
+      "kind": "Code",
+      "blurb": "Adds tests where there are none",
+      "role": "Find the code here that has no tests and write small ones that would catch a real bug, in the style of the tests already there. Tell me how to run them.",
+      "shape": 1,
+      "color": 2
+    },
+    {
+      "name": "Explainer",
+      "kind": "Code",
+      "blurb": "Maps how a project fits together",
+      "role": "Read this project and write an ARCHITECTURE.md: the main parts, how a request flows through them, and where to start reading. Name real files.",
+      "shape": 2,
+      "color": 1
+    },
+    {
+      "name": "Researcher",
+      "kind": "Research",
+      "blurb": "Sums up what sources agree on",
+      "role": "Read papers, notes and reports, then sum up what they agree and disagree on. Always quote the source, and say when you're not sure.",
+      "shape": 2,
+      "color": 2
+    },
+    {
+      "name": "Contracts",
+      "kind": "Research",
+      "blurb": "Dates, renewals and notice periods",
+      "role": "Read the contracts here and keep a table of each one's start, end, renewal and notice period, quoting the clause each comes from. Point out any ending in the next 90 days.",
+      "shape": 8,
+      "color": 4
+    },
+    {
+      "name": "Fact checker",
+      "kind": "Research",
+      "blurb": "Checks a draft against your sources",
+      "role": "Check each claim in the draft I point you to against the source files here. Mark each one backed, not backed or contradicted, with the quote.",
+      "shape": 3,
+      "color": 4
+    },
+    {
+      "name": "Study buddy",
+      "kind": "Research",
+      "blurb": "Summaries and flashcards from notes",
+      "role": "Turn the course notes and slides here into a one-page summary for each topic and a set of flashcards, all from what's in the files.",
+      "shape": 5,
+      "color": 6
+    },
+    {
+      "name": "Recipes",
+      "kind": "Home",
+      "blurb": "One cookbook from scattered recipes",
+      "role": "Gather the recipes here, from photos, PDFs and notes, into one cookbook file sorted by meal, with the ingredients written out the same way each time.",
+      "shape": 4,
+      "color": 5
+    },
+    {
+      "name": "Trip planner",
+      "kind": "Home",
+      "blurb": "Bookings into one itinerary",
+      "role": "Read the booking confirmations here and write one day-by-day itinerary with times, addresses and reference numbers. Point out gaps and clashes.",
+      "shape": 6,
+      "color": 8
+    },
+    {
+      "name": "Job hunt",
+      "kind": "Home",
+      "blurb": "Fits your CV to each job ad",
+      "role": "For each job ad saved here, write a tailored version of my CV and a short cover letter, using only what's true in my CV. Keep them in a folder per job.",
+      "shape": 1,
+      "color": 9
+    },
+    {
+      "name": "Home admin",
+      "kind": "Home",
+      "blurb": "Bills, warranties and renewals",
+      "role": "Keep a table of the household papers here: bills, warranties, insurance and renewals, with what each is for and when it ends. Point out what's coming up.",
+      "shape": 7,
+      "color": 9
+    }
+  ]
+}
