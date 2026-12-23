@@ -87,6 +87,122 @@ function maker(drawings) {
   $("#role").textContent = BEHAVIOURS["Code fixer"][2];
   $("#bot-name").addEventListener("input", rename);
   show();
+  // A bot from the library, loaded into the maker.
+  makeBot = ({ name, shape, color, role }) => {
+    for (const button of $("#behaviours").children) button.setAttribute("aria-pressed", false);
+    Object.assign(made, { shape, color: Object.keys(COLORS)[color] });
+    $("#bot-name").value = name;
+    $("#role").textContent = role;
+    rename();
+    show();
+  };
+}
+let makeBot;
+
+// The library: the app's ready-made bots, by kind, with a search.
+function library(drawings, { kinds, bots: all }) {
+  const state = { kind: "All", find: "" };
+  const shelf = $("#shelf");
+  const cards = all.map((bot) => {
+    const card = document.createElement("li");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "lib-card";
+    open.setAttribute("aria-expanded", false);
+    const face = icon(drawings[bot.shape], Object.values(COLORS)[bot.color]);
+    const text = document.createElement("span");
+    text.innerHTML = `<b></b><small></small>`;
+    text.querySelector("b").textContent = bot.name;
+    text.querySelector("small").textContent = bot.blurb;
+    const kind = document.createElement("em");
+    kind.textContent = bot.kind;
+    open.append(face, text, kind);
+    const more = document.createElement("div");
+    more.className = "lib-more";
+    more.hidden = true;
+    const role = document.createElement("p");
+    role.textContent = bot.role;
+    const use = document.createElement("a");
+    use.className = "pill dark";
+    use.href = "#make";
+    use.textContent = "Make this bot";
+    use.addEventListener("click", () => makeBot?.(bot));
+    more.append(role, use);
+    open.addEventListener("click", () => {
+      const opening = more.hidden;
+      for (const other of cards) {
+        other.more.hidden = true;
+        other.open.setAttribute("aria-expanded", false);
+        other.card.classList.remove("open");
+      }
+      more.hidden = !opening;
+      open.setAttribute("aria-expanded", opening);
+      card.classList.toggle("open", opening);
+    });
+    card.append(open, more);
+    bots.push(face);
+    return { card, open, more, bot, words: `${bot.name} ${bot.blurb} ${bot.kind} ${bot.role}`.toLowerCase() };
+  });
+  const show = () => {
+    const find = state.find.trim().toLowerCase();
+    const shown = cards.filter(({ bot, words }) => (state.kind === "All" || bot.kind === state.kind) && words.includes(find));
+    shelf.replaceChildren(...shown.map(({ card }) => card));
+    $("#shelf-empty").hidden = shown.length > 0;
+    for (const button of $("#lib-kinds").children) button.setAttribute("aria-pressed", button.textContent === state.kind);
+  };
+  for (const kind of ["All", ...kinds]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = kind;
+    button.addEventListener("click", () => { state.kind = kind; show(); });
+    $("#lib-kinds").append(button);
+  }
+  $("#lib-find").addEventListener("input", (event) => { state.find = event.target.value; show(); });
+  // The Bots menu picks a kind on the way down.
+  for (const link of document.querySelectorAll("[data-kind]")) link.addEventListener("click", () => { state.kind = link.dataset.kind; show(); });
+  show();
+}
+
+// The header's menus: open on hover or click, close with Escape, a click elsewhere or leaving.
+function menus() {
+  const header = $("#header");
+  const buttons = [...document.querySelectorAll(".m-open")];
+  let timer;
+  const set = (button) => {
+    for (const other of buttons) {
+      const on = other === button;
+      other.setAttribute("aria-expanded", on);
+      document.getElementById(other.getAttribute("aria-controls")).classList.toggle("open", on);
+    }
+    header.classList.toggle("menu-open", !!button);
+  };
+  const close = () => { set(null); setBurger(false); };
+  const setBurger = (on) => {
+    $("#burger").setAttribute("aria-expanded", on);
+    $("#mega").classList.toggle("all", on);
+    header.classList.toggle("sheet", on);
+  };
+  const fine = matchMedia("(hover: hover) and (pointer: fine)");
+  for (const button of buttons) {
+    button.addEventListener("click", () => set(button.getAttribute("aria-expanded") === "true" ? null : button));
+    button.addEventListener("pointerenter", () => {
+      if (!fine.matches) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => set(button), header.classList.contains("menu-open") ? 0 : 90);
+    });
+  }
+  header.addEventListener("pointerleave", () => { clearTimeout(timer); if (fine.matches) timer = setTimeout(() => set(null), 220); });
+  header.addEventListener("pointerenter", () => clearTimeout(timer));
+  $("#burger").addEventListener("click", () => { set(null); setBurger($("#burger").getAttribute("aria-expanded") !== "true"); });
+  addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !header.matches(".menu-open, .sheet")) return;
+    const open = buttons.find((button) => button.getAttribute("aria-expanded") === "true");
+    close();
+    (open || $("#burger")).focus();
+  });
+  addEventListener("pointerdown", (event) => { if (!header.contains(event.target)) close(); });
+  header.addEventListener("focusout", (event) => { if (event.relatedTarget && !header.contains(event.relatedTarget)) close(); });
+  for (const link of $("#mega").querySelectorAll("a")) link.addEventListener("click", close);
 }
 
 const JOBS = {
@@ -354,6 +470,7 @@ function call() {
 
 safely(words);
 safely(call);
+safely(menus);
 // Dodo Payments product for sponsoring, from the Dodo dashboard. Until it's set, sponsoring goes through GitHub Sponsors.
 const DODO_PRODUCT = "";
 safely(() => {
@@ -398,4 +515,5 @@ Promise.all(SHAPES.map((_, number) => fetch(`bots/${number}.svg`).then((file) =>
   }
   safely(() => maker(drawings));
   safely(() => play(drawings));
+  fetch("library.json").then((file) => file.json()).then((list) => safely(() => library(drawings, list)));
 });
