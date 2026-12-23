@@ -29,7 +29,7 @@ The gear next to a bot's name opens its settings beside the chat.
 
 ## Calls
 
-Press the phone in the message box and just talk.
+Press the phone in the message box and just talk. The call floats over the chat, so what's said stays on screen.
 
 - **It gives you room to think.** A pause doesn't end your turn. Numo learns how long you pause during the call, waits longer when you sound mid-thought, and waits a little longer still before starting work, in case a "but only…" follows. Say "go ahead", or press Send now, to hand over at once.
 - **Talk over it to cut in.** It stops at once and keeps what you said. A nod like "mm-hm" doesn't stop it.
@@ -50,6 +50,16 @@ open target/Numo.app
 ```
 
 Numo runs the Claude Code already on your computer. If you aren't signed in, it opens Claude Code's own sign-in page, and never sees that login. Replies count towards your Claude plan's limits. You can use an Anthropic API key instead, and then each run stops at $5, plus $1 for each helper.
+
+## On the web
+
+[numobots.vercel.app/app](https://numobots.vercel.app/app/) runs the team in your browser, with your own Anthropic API key. That key stays in the browser and goes only to Anthropic.
+
+- **Numo runs the team.** It uses Claude Opus 5.6 and hands work to bots from the library on Claude Sonnet 5.6. You can change both in Settings.
+- **Open a folder** in Chrome or Edge, and the bots can read its files. Saving a file always asks you first.
+- **Call it.** The browser hears you and reads replies out. In Chrome and Edge, speech goes to the browser maker's service to be turned into text.
+
+There's no undo, journal or Claude Code here; that's the Mac app. `scripts/web-check` drives the page against a stand-in API.
 
 ## In a code folder
 
