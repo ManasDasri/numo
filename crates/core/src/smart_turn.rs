@@ -39,8 +39,13 @@ impl Model {
 
     // How likely it is that the user has finished, from the turn's 16 kHz sound, 0 to 1.
     pub fn complete(&self, audio: &[f32]) -> Result<f32, String> {
+        self.score_features(&features::features(audio))
+    }
+
+    // The same, from features already made, so they can be checked against a reference's.
+    pub fn score_features(&self, features: &[f32]) -> Result<f32, String> {
         let run = || -> TractResult<f32> {
-            let input = Tensor::from_shape(&[1, MELS, FRAMES], &features::features(audio))?;
+            let input = Tensor::from_shape(&[1, MELS, FRAMES], features)?;
             let out = self.0.run(tvec!(input.into()))?;
             Ok(out[0].to_plain_array_view::<f32>()?.iter().next().copied().unwrap_or(0.))
         };

@@ -67,7 +67,13 @@ Measured on an Apple silicon Mac, release build, 23 December 2026 (`cargo run --
 
 The same probe scores ten phrases read by the Mac's own voice (`say`), each followed by 200 ms of silence. Complete ones scored 0.88 to 0.95 ("What changed?" 0.923, "Make a report." 0.950). Unfinished ones scored 0.006 to 0.089 ("Can you check the" 0.089, "I was thinking, uh" 0.006). That's a synthetic voice, not people. It shows the pipeline works end to end, not how accurate the model is on real speech.
 
-Not compared yet: these scores against Pipecat's own Python and ONNX Runtime code on the same audio. That needs ONNX Runtime for Python installed.
+Compared with ONNX Runtime 1.19.2, run with Pipecat's settings on the same ten clips (`scripts/turn-reference.py`, then the `turn_compare` example):
+
+- **The features are identical**: on every clip, all 64,000 values match the numpy reference exactly.
+- **The scores differ a little.** tract against ONNX Runtime differs by 0.03 on average and 0.13 at most. The worst is "Can you check the": 0.089 here, 0.221 in ONNX Runtime. All ten fall on the same side of 0.5.
+- **Why:** the model is quantized as quantize-dequantize pairs around float operations, 78 and 114 of them, and its output is sensitive to how that 8-bit maths is done. ONNX Runtime disagrees with itself by up to 0.08 between all optimizations and none ("Can you check the": 0.221 against 0.140). tract is a third way, within about 0.05 of ONNX Runtime with none.
+
+So a score near a threshold can land on either side, depending on the runtime. The unquantized 32 MB build of the model would likely be steadier, but it hasn't been tried.
 
 ### What's measured
 
