@@ -34,6 +34,7 @@ Press the phone in the message box and just talk.
 - **It gives you room to think.** A pause doesn't end your turn. Numo learns how long you pause during the call, waits longer when you sound mid-thought, and waits a little longer still before starting work, in case a "but only…" follows. Say "go ahead", or press Send now, to hand over at once.
 - **Talk over it to cut in.** It stops at once and keeps what you said. A nod like "mm-hm" doesn't stop it.
 - **It keeps listening while it works**, so you can add to the job. It says each new step as it gets there, and tells you out loud when it's done.
+- **Ask how it's going.** "What are you doing?" mid-job is answered from the job itself (the step it's on, which helpers are working or done, and whether it's waiting for you), so the answer is never made up and the work isn't interrupted.
 - **Echo cancellation.** Calls use the Mac's own voice processing, so the mic leaves out the bot's voice. If a mic can't do that, the call says headphones work best.
 - **Voices.** Replies use your Mac's voice, or any voice on your ElevenLabs account once you add your own key. Then each reply's text goes to ElevenLabs.
 - **A spoken "yes" never approves a change.** That still takes a click.

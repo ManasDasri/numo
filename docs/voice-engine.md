@@ -15,6 +15,7 @@ How a call hears you, talks back and keeps the work separate from both.
 - Cutting in stops the voice at once and drops everything queued. A late sound from before the cut is never played.
 - A bare "stop", "wait" or "no" quiets the bot and sends nothing. The bot's own "no" coming back through the mic is never taken as yours.
 - The bot's next turn is told roughly how much of its answer you heard before you cut in. The whole answer stays in the chat.
+- "How's it going?" and other short status questions during a job are answered by `progress::report` from the job's real state: the plan step it's on, the helpers working, finished or failed, and an open question card. Nothing is sent to the AI and the job isn't steered.
 - Nothing said out loud approves a change. That still takes a click.
 - Muting, hanging up, switching bot, signing in or quitting lets go of the mic.
 
@@ -117,3 +118,4 @@ Use the bundled app (`sh scripts/bundle.sh`, then open `target/Numo.app`), becau
 14. After the bot asks a yes-or-no question, say "yeah". It should go on at once.
 9. Plug in or unplug headphones mid-call. The call should keep going within a second or two.
 10. Do 1 to 4 with music playing in another app.
+15. Start a job that hands work to helpers, then ask "what are you doing?". It should name the real step and helpers, and the job should carry on.

@@ -13,7 +13,7 @@ use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
 use numo_core::floor::{Decision, Floor, State, Turn};
 use numo_core::turn::{self, Act, Ear, Speech};
-use numo_core::{Bot, Ended, Line, Status, Update, prompts, smart_turn};
+use numo_core::{Bot, Ended, Line, Status, Update, progress, prompts, smart_turn};
 
 use crate::audio::{Audio, RATE};
 use crate::chat::{Chat, Stage, home};
@@ -498,6 +498,27 @@ impl Chat {
                 call.cancelling = true;
                 job.stop();
                 return self.listen(cx);
+            }
+            // "How's it going?" mid-job is answered from the job itself, so it's never made up
+            // and the work isn't interrupted.
+            if let Some(open) = open.filter(|open| open.working)
+                && progress::asks_progress(&text)
+            {
+                let helpers = open.lines.iter().rev().find_map(|line| match line {
+                    Line::Helpers(helpers) => Some(helpers.as_slice()),
+                    _ => None,
+                });
+                let report = progress::report(
+                    &open.bot.plan,
+                    helpers.unwrap_or_default(),
+                    open.asking().is_some(),
+                );
+                let spoke = call.spoke;
+                self.say_next(report, cx);
+                if let Some(call) = &mut self.call {
+                    call.spoke = spoke;
+                }
+                return;
             }
             let mut note =
                 call.cut_off.take().map(|heard| prompts::cut_off(&heard)).unwrap_or_default();

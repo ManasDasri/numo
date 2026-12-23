@@ -7,6 +7,7 @@ pub mod floor;
 mod folder;
 mod job;
 mod mcp;
+pub mod progress;
 pub mod prompts;
 mod read;
 mod record;
