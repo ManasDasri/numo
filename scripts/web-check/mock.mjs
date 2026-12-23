@@ -35,8 +35,9 @@ http.createServer((req, res) => {
     if (lead) return sse(res, [{ type: "text", text: "Receipts found two receipts in March, **300** in total, and saved a summary." }], "end_turn");
     const step = json.messages.filter((m) => m.role === "assistant").length;
     if (step === 0) return sse(res, [tool("h1", "list_files", { path: "" })], "tool_use");
-    if (step === 1) return sse(res, [tool("h2", "read_file", { path: "march.csv" })], "tool_use");
-    if (step === 2) return sse(res, [tool("h3", "write_file", { path: "summary.txt", content: "March total: 300" })], "tool_use");
+    if (step === 1) return sse(res, [tool("h2", "read_file", { path: ".env" })], "tool_use");
+    if (step === 2) return sse(res, [tool("h3", "read_file", { path: "march.csv" })], "tool_use");
+    if (step === 3) return sse(res, [tool("h4", "write_file", { path: "summary.txt", content: "March total: 300" })], "tool_use");
     return sse(res, [{ type: "text", text: `Two receipts, 300 in total. ${results[0]?.content}` }], "end_turn");
   });
 }).listen(8790, () => console.log("mock on 8790"));

@@ -69,19 +69,21 @@ function markdown(text) {
 }
 
 // The folder the user opened, reached only through the browser's own picker.
+const partsOf = (path) => {
+  const list = String(path ?? "").split("/").filter((part) => part && part !== ".");
+  if (list.some((part) => part === ".." || part.includes("\\"))) throw new Error("That path leaves the folder.");
+  if (list.some((part) => part.startsWith("."))) throw new Error("Hidden files and folders are off limits.");
+  return list;
+};
 async function walk(path, create = false) {
-  const parts = String(path ?? "").split("/").filter((part) => part && part !== ".");
-  if (parts.some((part) => part === ".." || part.includes("\\"))) throw new Error("That path leaves the folder.");
+  const parts = partsOf(path);
   let dir = folder;
   for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create });
   return { dir, name: parts.at(-1) };
 }
 async function listFiles(path) {
   let dir = folder;
-  for (const part of String(path ?? "").split("/").filter((p) => p && p !== ".")) {
-    if (part === "..") throw new Error("That path leaves the folder.");
-    dir = await dir.getDirectoryHandle(part);
-  }
+  for (const part of partsOf(path)) dir = await dir.getDirectoryHandle(part);
   const names = [];
   for await (const [name, handle] of dir.entries()) {
     if (name.startsWith(".")) continue;
@@ -170,7 +172,8 @@ async function tool({ name, input }, ui) {
       return { content: await readFile(input.path) };
     }
     if (name === "write_file" && text(input.path) && text(input.content)) {
-      const yes = await ask(`Save ${input.path}?`, input.content);
+      const exists = await walk(input.path).then(({ dir, name }) => dir.getFileHandle(name)).then(() => true, () => false);
+      const yes = await ask(exists ? `Replace ${input.path}?` : `Save ${input.path} as a new file?`, input.content);
       if (!yes) return { content: "The user said no. Don't save it; ask what they'd like instead." };
       await writeFile(input.path, input.content);
       ui.note?.(`Saved ${input.path}`);
@@ -211,7 +214,7 @@ function ask(question, preview) {
     const title = document.createElement("b");
     title.textContent = question;
     const shown = document.createElement("pre");
-    shown.textContent = preview.length > 4000 ? `${preview.slice(0, 4000)}\n…` : preview;
+    shown.textContent = preview;
     const row = document.createElement("div");
     row.className = "row";
     const answer = (yes) => { row.remove(); title.textContent = `${question} ${yes ? "Yes." : "No."}`; resolve(yes); };
@@ -452,6 +455,8 @@ function endCall() {
   $("#call").hidden = true;
   $("#log").classList.remove("on-call");
 }
+const local = (host) => ["localhost", "127.0.0.1"].includes(host);
+const testing = () => { try { return local(location.hostname) && local(new URL(store.get("api", "")).hostname); } catch { return false; } };
 const folderName = () => folder?.name || "your private folder";
 const alertLine = (text) => noteLine(byId(open), text, false).classList.add("problem");
 
@@ -488,7 +493,7 @@ function settingsDialog() {
 
 function startClient(key) {
   // numo.api points the app at a local stand-in for testing.
-  client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 2, baseURL: store.get("api", undefined) });
+  client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 2, baseURL: testing() ? store.get("api") : undefined });
 }
 
 async function boot() {
@@ -497,7 +502,7 @@ async function boot() {
   bots ??= [LEAD, ...STARTERS.map((name) => library.find((b) => b.name === name)).filter(Boolean).map((b) => ({ id: crypto.randomUUID(), ...b }))];
   document.querySelectorAll(".face[data-shape]").forEach((spot) => face(spot, LEAD));
   // A test opens the browser's private folder instead of picking one.
-  if (store.get("api", null) && location.hash === "#private-folder") folder = await navigator.storage.getDirectory();
+  if (testing() && location.hash === "#private-folder") folder = await navigator.storage.getDirectory();
   if (folder) $("#folder-name").textContent = folderName();
   render();
 
@@ -545,7 +550,7 @@ async function boot() {
     store.set("settings", settings);
   });
   $("#forget").addEventListener("click", () => {
-    for (const name of ["key", "chats", "bots", "settings"]) localStorage.removeItem(`numo.${name}`);
+    for (const name of ["key", "chats", "bots", "settings", "api"]) localStorage.removeItem(`numo.${name}`);
     location.reload();
   });
 

@@ -22,6 +22,7 @@ await page.fill("#message", "Sort my March receipts");
 await page.keyboard.press("Enter");
 await page.waitForSelector(".ask button.dark", { timeout: 15000 });
 await page.screenshot({ path: `${shots}/web-ask.png` });
+console.log("asked:", await page.textContent(".ask b"));
 await page.click(".ask button.dark");
 await page.waitForFunction(() => document.querySelector("#log").textContent.includes("saved a summary"), null, { timeout: 15000 });
 await page.waitForTimeout(300);
