@@ -1,6 +1,7 @@
 mod call;
 mod chat;
 mod face;
+mod library;
 mod look;
 mod trial;
 mod view;

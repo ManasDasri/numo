@@ -14,7 +14,6 @@ use gpui_kit::component::{
     speech::SpeechWaveform,
     switch::Switch,
     text::{TextView, TextViewStyle},
-    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -32,7 +31,7 @@ use crate::{
 
 const COLUMN: Pixels = px(760.);
 const HEADER: Pixels = px(52.);
-const PILL: Pixels = px(999.);
+pub const PILL: Pixels = px(999.);
 const IDEAS: [&str; 3] = [
     "What's in here, and what needs my attention?",
     "Sort these files into sensible folders",
@@ -42,59 +41,6 @@ const CODE_IDEAS: [&str; 3] = [
     "Explain how this project fits together",
     "Find a bug and show me the fix",
     "What's missing from the README?",
-];
-// Name, what it does, soul, skills, model, look.
-type Starter =
-    (&'static str, &'static str, &'static str, &'static [&'static str], &'static str, Look);
-const STARTERS: [Starter; 6] = [
-    (
-        "Code fixer",
-        "Find and fix bugs in this project, one at a time. Keep the style that's there, change as little as you can, and tell me how to check each fix.",
-        "Patient and exact. Works out why a bug happens before touching anything, and distrusts clever code.",
-        &["ponytail"],
-        "",
-        Look { shape: 7, color: 8 },
-    ),
-    (
-        "Reviewer",
-        "Review the code here like a careful teammate. Put real bugs and security problems first, with the file and line. Skip matters of taste.",
-        "Blunt but kind. Leads with what would break for real users and never nitpicks style.",
-        &["ponytail-review", "ponytail-audit"],
-        "",
-        Look { shape: 6, color: 3 },
-    ),
-    (
-        "Docs writer",
-        "Keep the README and docs true to the code. Write short, plain sentences with examples that match what's really there.",
-        "Writes for a tired developer at 2am: short sentences, real examples, no marketing.",
-        &[],
-        "",
-        Look { shape: 4, color: 1 },
-    ),
-    (
-        "Researcher",
-        "Read papers, notes and reports, then sum up what they agree and disagree on. Always quote the source, and say when you're not sure.",
-        "Curious and careful. Keeps what a source says apart from what it thinks, and is happy to say nobody knows yet.",
-        &[],
-        "",
-        Look { shape: 2, color: 2 },
-    ),
-    (
-        "Receipts",
-        "Sort receipts and invoices by month, keep a table of totals, and point out anything missing.",
-        "A little fussy about money. Checks every total twice and flags anything odd instead of guessing.",
-        &[],
-        "haiku",
-        Look { shape: 8, color: 5 },
-    ),
-    (
-        "Tidy",
-        "Keep this folder in order: clear names, sensible folders, and tell me about duplicates.",
-        "Quietly organised. Moves things only when the reason is obvious, and explains every move.",
-        &[],
-        "haiku",
-        Look { shape: 3, color: 7 },
-    ),
 ];
 // Where each bot sits on the welcome screen, as a share of the window, and its size.
 const CROWD: [(f32, f32, f32, Look); 8] = [
@@ -119,6 +65,9 @@ impl Render for Chat {
             let helpers = active_helpers(jobs.map(|open| (&open.bot, open.lines.as_slice())));
             let making = self.editing.as_ref().filter(|editing| editing.id.is_none());
             let main = match (making, self.current()) {
+                _ if self.library.is_some() => self
+                    .library_view(self.library.unwrap_or(0), window.viewport_size(), cx)
+                    .into_any_element(),
                 (Some(editing), _) => {
                     self.form(editing, window.viewport_size(), cx).into_any_element()
                 }
@@ -140,9 +89,11 @@ impl Render for Chat {
                 .size_full()
                 .items_stretch()
                 // In a narrow window the list of bots steps aside for the form or a panel.
-                .when(width >= px(980.) || (making.is_none() && side.is_none()), |row| {
-                    row.child(self.sidebar(&helpers, cx))
-                })
+                .when(
+                    width >= px(980.)
+                        || (making.is_none() && side.is_none() && self.library.is_none()),
+                    |row| row.child(self.sidebar(&helpers, cx)),
+                )
                 .child(div().flex_1().min_w_0().child(main))
                 .children(side)
                 .into_any_element()
@@ -1132,40 +1083,7 @@ impl Chat {
     ) -> impl IntoElement {
         let short = room.height < px(660.);
         let (id, look) = (editing.id, editing.look);
-        let ring = cx.theme().ring;
         let (shapes, colors, skills) = self.pickers(editing, px(38.), px(24.), cx);
-        let hover = cx.theme().muted;
-        let starters = STARTERS.map(|(name, role, soul, skills, model, look)| {
-            v_flex()
-                .id(name)
-                .test_support()
-                .role(Role::Button)
-                .aria_label(name)
-                .tab_index(0)
-                .w(px(68.))
-                .py_1p5()
-                .gap_1()
-                .items_center()
-                .rounded(px(14.))
-                .border_2()
-                .border_color(transparent_black())
-                .cursor_pointer()
-                .hover(move |tile| tile.bg(hover))
-                .focus_visible(|tile| tile.border_color(ring))
-                .child(face(look, px(32.)))
-                // A short window keeps only the faces, and names them on hover.
-                .map(|tile| match short {
-                    true => tile.tooltip(move |window, cx| Tooltip::new(name).build(window, cx)),
-                    false => tile.child(div().text_xs().child(name)),
-                })
-                .on_click(cx.listener(move |chat, _, window, cx| {
-                    let skills = skills.iter().map(|s| s.to_string()).collect();
-                    let (name, role, soul, model) =
-                        (name.into(), role.into(), soul.into(), model.into());
-                    let bot = Bot { name, role, soul, skills, look, model, ..Bot::default() };
-                    chat.edit(None, &bot, window, cx)
-                }))
-        });
         let unnamed = self.name.read(cx).value().trim().is_empty();
         let (title, done) = match id {
             Some(_) => ("Change this bot", "Save"),
@@ -1203,27 +1121,37 @@ impl Chat {
                     .disabled(unnamed)
                     .on_click(cx.listener(|chat, _, window, cx| chat.save_bot(window, cx))),
             );
-        let details = v_flex()
-            .flex_1()
-            .min_w(px(300.))
-            .max_w(px(420.))
-            .map(|column| if short { column.gap_2() } else { column.gap_4() })
-            .child(div().text_xl().font_semibold().child(title))
-            .when(id.is_none(), |form| {
-                let starters = h_flex().gap_1().children(starters);
-                // A short window has no room for the label, and the title says enough.
-                match short {
-                    true => form.child(starters),
-                    false => form.child(field("Start from one of these", starters)),
-                }
-            })
-            .child(field("Name", Input::new(&self.name).aria_label("Name")))
-            .child(field("What it does", Textarea::new(&self.role).aria_label("What it does")))
-            .child(field("Soul", Textarea::new(&self.soul).aria_label("Soul")))
-            .child(self.brain(editing, cx))
-            .child(field("Skills for code", h_flex().flex_wrap().gap_2().children(skills)))
-            .children(problem(self.problem.clone(), cx))
-            .child(buttons);
+        let details =
+            v_flex()
+                .flex_1()
+                .min_w(px(300.))
+                .max_w(px(420.))
+                .map(|column| if short { column.gap_2() } else { column.gap_4() })
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .child(div().text_xl().font_semibold().child(title))
+                        .when(id.is_none(), |row| {
+                            row.child(
+                                Button::new("back-to-library")
+                                    .ghost()
+                                    .small()
+                                    .rounded(PILL)
+                                    .label("Library")
+                                    .icon(IconName::ArrowLeft)
+                                    .on_click(cx.listener(|chat, _, window, cx| {
+                                        chat.open_library(window, cx)
+                                    })),
+                            )
+                        }),
+                )
+                .child(field("Name", Input::new(&self.name).aria_label("Name")))
+                .child(field("What it does", Textarea::new(&self.role).aria_label("What it does")))
+                .child(field("Soul", Textarea::new(&self.soul).aria_label("Soul")))
+                .child(self.brain(editing, cx))
+                .child(field("Skills for code", h_flex().flex_wrap().gap_2().children(skills)))
+                .children(problem(self.problem.clone(), cx))
+                .child(buttons);
         h_flex()
             .id("form")
             .size_full()
