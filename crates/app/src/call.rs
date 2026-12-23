@@ -382,7 +382,7 @@ impl Chat {
         call.acked = Some(Instant::now());
         // Varied, as a person wouldn't say the same words every time.
         const SAYS: [&str; 5] =
-            ["On it.", "Okay, give me a sec.", "Sure, one moment.", "Got it.", "Alright, looking."];
+            ["On it.", "Okay, one sec.", "Sure, one moment.", "Got it.", "Alright."];
         let say = SAYS[call.started.elapsed().subsec_nanos() as usize % SAYS.len()];
         self.mention(say, cx);
     }
