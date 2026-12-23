@@ -878,7 +878,8 @@ impl Chat {
                     showing && open.bot.plan.steps.is_empty() && !bot.plan.steps.is_empty();
                 open.bot = *bot;
             }
-            Update::Working(working) => open.working = working,
+            Update::Working => open.working = true,
+            Update::Ended(_) => open.working = false,
             Update::Problem(problem) => open.problem = Some(problem.into()),
             Update::Usage(..) => {}
         }

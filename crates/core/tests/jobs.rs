@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use numo_core::{Answer, Bot, Card, HelperState, Job, Limit, Line, Places, Record, Update};
+use numo_core::{Answer, Bot, Card, Ended, HelperState, Job, Limit, Line, Places, Record, Update};
 use serde_json::{Value, json};
 
 struct Bench {
@@ -77,7 +77,7 @@ fn wait_for(updates: &Receiver<Update>, wanted: impl Fn(&Update) -> bool) -> Upd
 }
 
 fn finish(updates: &Receiver<Update>) {
-    wait_for(updates, |update| *update == Update::Working(false));
+    wait_for(updates, |update| *update == Update::Ended(Ended::Done));
 }
 
 fn open_card(updates: &Receiver<Update>) {
@@ -219,7 +219,7 @@ fn stopping_closes_open_cards() {
     job.send(&tidy().to_string()).unwrap();
     open_card(&updates);
     job.stop();
-    finish(&updates);
+    wait_for(&updates, |update| *update == Update::Ended(Ended::Stopped));
     assert!(
         matches!(&job.lines()[1], Line::Card { answer: Some(answer), .. } if answer == "Not answered")
     );
@@ -463,4 +463,27 @@ fn a_new_model_takes_over_from_the_next_message() {
     assert!(reply.contains("<about_you>"), "a new session hears who it is again: {reply}");
     let reply = run(&job, &updates, json!("and now?"));
     assert!(!reply.contains("<about_you>"), "said once: {reply}");
+}
+
+#[test]
+fn a_run_ends_once_and_says_how() {
+    let bench = Bench::new("ends");
+    let (job, updates) = bench.open();
+    let ended = |updates: &Receiver<Update>| {
+        let ended = wait_for(updates, |update| matches!(update, Update::Ended(_)));
+        let Update::Ended(ended) = ended else { unreachable!() };
+        ended
+    };
+
+    job.send("crash now").unwrap();
+    assert!(matches!(ended(&updates), Ended::Failed(_)), "a crash is never Done");
+    assert!(updates.try_iter().all(|update| !matches!(update, Update::Ended(_))));
+
+    job.send(&tidy().to_string()).unwrap();
+    open_card(&updates);
+    job.stop();
+    assert_eq!(ended(&updates), Ended::Stopped);
+
+    job.send("hello").unwrap();
+    assert_eq!(ended(&updates), Ended::Done);
 }

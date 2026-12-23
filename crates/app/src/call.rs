@@ -8,7 +8,7 @@ use std::{
 
 use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
 use gpui_kit::*;
-use numo_core::{Line, Update};
+use numo_core::{Ended, Line, Update};
 
 use crate::chat::{Chat, Stage, home};
 
@@ -215,7 +215,7 @@ impl Chat {
             return;
         }
         match update {
-            Update::Working(false) if call.waiting => {
+            Update::Ended(Ended::Done) if call.waiting => {
                 call.waiting = false;
                 let lines = self.open.get(&id).map(|open| &open.lines[..]).unwrap_or_default();
                 let reply =
@@ -227,6 +227,13 @@ impl Chat {
                     );
                 self.speak(reply.as_deref().unwrap_or("Done."), cx);
             }
+            // A failure is said as one, never as "Done", and a stop the user made needs no words.
+            Update::Ended(Ended::Failed(reason)) if call.waiting => {
+                call.waiting = false;
+                let first = reason.split_inclusive(['.', '\n']).next().unwrap_or(reason).trim();
+                self.speak(&format!("That didn't work. {first}"), cx);
+            }
+            Update::Ended(Ended::Stopped) => call.waiting = false,
             Update::Added(Line::Card { .. }) => {
                 self.speak("There's something on your screen for you to answer.", cx)
             }

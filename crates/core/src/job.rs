@@ -41,9 +41,18 @@ pub enum Update {
     Added(Line),
     Changed(usize, Line),
     Bot(Box<Bot>),
-    Working(bool),
+    Working,
+    // Each run that starts ends exactly once, and says how.
+    Ended(Ended),
     Problem(String),
     Usage(String, Vec<Limit>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ended {
+    Done,
+    Failed(String),
+    Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -245,7 +254,7 @@ impl Job {
         if new_brain && state.session.is_some() {
             match state.working {
                 true => state.stale = true,
-                false => self.0.disconnect(&mut state),
+                false => self.0.disconnect(&mut state, Ended::Stopped),
             }
         }
     }
@@ -254,7 +263,7 @@ impl Job {
     pub fn use_folder(&self, path: &Path) -> io::Result<()> {
         let folder = Folder::open(path)?;
         let mut state = self.0.state();
-        self.0.disconnect(&mut state);
+        self.0.disconnect(&mut state, Ended::Stopped);
         let name = folder.root().file_name().unwrap_or_default().to_string_lossy().into_owned();
         state.bot.folder = Some(folder.root().into());
         state.folder = folder;
@@ -316,11 +325,12 @@ impl Job {
             Some((session, _)) => session.send(&format!("{reminder}{text}")),
             None => Ok(()),
         };
+        let stopped = "The AI stopped. Send that again to restart it.";
         if sent.is_err() {
-            job.disconnect(&mut state);
-            return Err(io::Error::other("Claude Code stopped. Send that again to restart it."));
+            job.disconnect(&mut state, Ended::Failed(stopped.into()));
+            return Err(io::Error::other(stopped));
         }
-        job.set_working(&mut state, true);
+        job.start_working(&mut state);
         Ok(())
     }
 
@@ -335,7 +345,7 @@ impl Job {
     pub fn stop(&self) {
         let mut state = self.0.state();
         if state.working {
-            self.0.disconnect(&mut state);
+            self.0.disconnect(&mut state, Ended::Stopped);
             self.0.add(&mut state, Line::Note("Stopped".into()));
         }
     }
@@ -438,11 +448,19 @@ impl Inner {
         (self.notify)(Update::Bot(Box::new(state.bot.clone())));
     }
 
-    fn set_working(&self, state: &mut State, working: bool) {
+    fn start_working(&self, state: &mut State) {
         self.save_stream(state);
-        if state.working != working {
-            state.working = working;
-            (self.notify)(Update::Working(working));
+        if !state.working {
+            state.working = true;
+            (self.notify)(Update::Working);
+        }
+    }
+
+    fn end(&self, state: &mut State, ended: Ended) {
+        self.save_stream(state);
+        if state.working {
+            state.working = false;
+            (self.notify)(Update::Ended(ended));
         }
     }
 
@@ -507,7 +525,7 @@ impl Inner {
         format!("<about_you>\n{about}</about_you>\n\n{}", texts(&skills))
     }
 
-    fn disconnect(&self, state: &mut State) {
+    fn disconnect(&self, state: &mut State, ended: Ended) {
         state.run += 1;
         (state.session, state.stale) = (None, false);
         // Dropping the senders wakes every tool call that was waiting on a card.
@@ -518,11 +536,11 @@ impl Inner {
                 self.change(state, index, line);
             }
         }
-        self.set_working(state, false);
+        self.end(state, ended);
     }
 
     fn fail(&self, state: &mut State, reason: &str) {
-        self.disconnect(state);
+        self.disconnect(state, Ended::Failed(reason.into()));
         (self.notify)(Update::Problem(reason.into()));
     }
 
@@ -548,7 +566,7 @@ impl Inner {
         let mut state = self.state();
         state.calls += 1;
         self.check_limits(&mut state, run)?;
-        self.set_working(&mut state, true);
+        self.start_working(&mut state);
         let folder = state.folder.clone();
         drop(state);
         match name {
@@ -890,7 +908,7 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
     }
     match event {
         Event::Paragraph => {
-            job.set_working(&mut state, true);
+            job.start_working(&mut state);
             if let Some(Line::Reply(_)) = state.lines.last() {
                 job.stream(&mut state, "\n\n");
             }
@@ -901,9 +919,9 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
                 state.bot.latest = preview(reply);
                 job.save_bot(&mut state);
             }
-            job.set_working(&mut state, false);
+            job.end(&mut state, Ended::Done);
             if state.stale {
-                job.disconnect(&mut state);
+                job.disconnect(&mut state, Ended::Stopped);
             }
         }
         Event::TurnFailed(reason) | Event::Closed(reason) => {
