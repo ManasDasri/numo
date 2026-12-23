@@ -62,7 +62,13 @@ pub struct Batch {
     pub changes: Vec<Change>,
     pub undone: bool,
     applied: Vec<Applied>,
+    // The change being made right now, kept in the journal in case Numo closes halfway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    doing: Option<(Change, Applied)>,
 }
+
+// Saves a batch's progress somewhere safe before and after each change to the user's files.
+pub type Journal<'a> = &'a dyn Fn(&Batch) -> io::Result<()>;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 struct Applied {
@@ -73,6 +79,9 @@ struct Applied {
     made_folders: Vec<PathBuf>,
     // Tells Numo whether anyone touched the file after it did.
     fingerprint: String,
+    // What a written file will hold, so after a crash Numo can tell whether the write happened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expect: Option<String>,
 }
 
 // Leaves out the lines that are the same at the start and the end.
@@ -151,6 +160,7 @@ pub fn apply(
     summary: &str,
     changes: Vec<Change>,
     seen: &Seen,
+    journal: Journal,
 ) -> io::Result<Batch> {
     let now = check(folder, &changes)?;
     if let Some(((path, _), _)) = now.0.iter().zip(&seen.0).find(|(now, then)| now != then) {
@@ -159,16 +169,30 @@ pub fn apply(
             "{name} changed after the user was shown this, so look at it again and ask afresh"
         )));
     }
-    let mut batch =
-        Batch { summary: summary.into(), changes: Vec::new(), undone: false, applied: Vec::new() };
+    let mut batch = Batch {
+        summary: summary.into(),
+        changes: Vec::new(),
+        undone: false,
+        applied: Vec::new(),
+        doing: None,
+    };
     for change in changes {
-        match make(folder, backups, batch.applied.len(), &change) {
-            Ok(applied) => {
-                batch.applied.push(applied);
-                batch.changes.push(change);
-            }
+        let about_to = |planned: &Applied| {
+            let mut journal_batch = batch.clone();
+            journal_batch.doing = Some((change.clone(), planned.clone()));
+            journal(&journal_batch)
+        };
+        let made = make(folder, backups, batch.applied.len(), &change, &about_to);
+        match made.and_then(|applied| {
+            batch.applied.push(applied);
+            batch.changes.push(change);
+            journal(&batch)
+        }) {
+            Ok(()) => {}
             Err(error) => {
-                undo(&mut batch, backups)?;
+                let undone = undo(&mut batch, backups);
+                _ = journal(&batch);
+                undone?;
                 return Err(error);
             }
         }
@@ -176,7 +200,39 @@ pub fn apply(
     Ok(batch)
 }
 
-fn make(folder: &Folder, backups: &Backups, number: usize, change: &Change) -> io::Result<Applied> {
+impl Batch {
+    // How many changes really happened and haven't been put back.
+    pub fn made(&self) -> usize {
+        if self.undone { 0 } else { self.applied.len() }
+    }
+}
+
+// After Numo closed halfway through a batch: keeps what really happened, so it can be undone,
+// and never makes a change a second time.
+pub fn recover(batch: &mut Batch) {
+    let Some((change, mut doing)) = batch.doing.take() else { return };
+    let happened = match (&doing.was_at, &doing.expect) {
+        (Some(was_at), _) => doing.now_at.exists() && !was_at.exists(),
+        (None, Some(expect)) => look(&doing.now_at).ok().flatten().as_ref() == Some(expect),
+        (None, None) => false,
+    };
+    match fingerprint(&doing.now_at).ok().filter(|_| happened) {
+        Some(fingerprint) => {
+            doing.fingerprint = fingerprint;
+            batch.applied.push(doing);
+            batch.changes.push(change);
+        }
+        None => remove_empty(&doing.made_folders),
+    }
+}
+
+fn make(
+    folder: &Folder,
+    backups: &Backups,
+    number: usize,
+    change: &Change,
+    about_to: &dyn Fn(&Applied) -> io::Result<()>,
+) -> io::Result<Applied> {
     match change {
         Change::Move { from, to } => {
             let source = folder.existing(from)?;
@@ -186,18 +242,22 @@ fn make(folder: &Folder, backups: &Backups, number: usize, change: &Change) -> i
             }
             direct(&target)?;
             let made_folders = make_parents(&target)?;
-            if let Err(error) = direct(&target).and_then(|()| fs::rename(&source, &target)) {
-                remove_empty(&made_folders);
-                return Err(error);
-            }
-            let fingerprint = fingerprint(&target)?;
-            Ok(Applied {
+            let mut applied = Applied {
                 now_at: target,
                 was_at: Some(source),
                 backup: None,
                 made_folders,
-                fingerprint,
-            })
+                fingerprint: String::new(),
+                expect: None,
+            };
+            let (source, target) = (applied.was_at.as_ref().unwrap(), &applied.now_at);
+            let moved = direct(target).and_then(|()| about_to(&applied));
+            if let Err(error) = moved.and_then(|()| fs::rename(source, target)) {
+                remove_empty(&applied.made_folders);
+                return Err(error);
+            }
+            applied.fingerprint = fingerprint(&applied.now_at)?;
+            Ok(applied)
         }
         Change::Write { path, .. } | Change::Edit { path, .. } => {
             let target = folder.target(path)?;
@@ -215,14 +275,24 @@ fn make(folder: &Folder, backups: &Backups, number: usize, change: &Change) -> i
             }
             direct(&target)?;
             let made_folders = make_parents(&target)?;
-            if let Err(error) = direct(&target).and_then(|()| replace(&target, content.as_bytes()))
-            {
-                remove_empty(&made_folders);
+            let sum = Sha256::digest(content.as_bytes());
+            let mut applied = Applied {
+                now_at: target,
+                was_at: None,
+                backup: replaces.then_some(number),
+                made_folders,
+                fingerprint: String::new(),
+                expect: Some(sum.iter().map(|byte| format!("{byte:02x}")).collect()),
+            };
+            let written = about_to(&applied)
+                .and_then(|()| direct(&applied.now_at))
+                .and_then(|()| replace(&applied.now_at, content.as_bytes()));
+            if let Err(error) = written {
+                remove_empty(&applied.made_folders);
                 return Err(error);
             }
-            let fingerprint = fingerprint(&target)?;
-            let backup = replaces.then_some(number);
-            Ok(Applied { now_at: target, was_at: None, backup, made_folders, fingerprint })
+            applied.fingerprint = fingerprint(&applied.now_at)?;
+            Ok(applied)
         }
     }
 }
@@ -354,7 +424,7 @@ mod tests {
         changes: Vec<Change>,
     ) -> io::Result<Batch> {
         let seen = check(folder, &changes)?;
-        apply(folder, backups, summary, changes, &seen)
+        apply(folder, backups, summary, changes, &seen, &|_| Ok(()))
     }
 
     fn mv(from: &str, to: &str) -> Change {
@@ -486,18 +556,22 @@ mod tests {
         let changes = vec![write("totals.csv", "new"), write("note.md", "hi")];
         let seen = check(&folder, &changes).unwrap();
         fs::write(root.join("totals.csv"), "the user's own edit").unwrap();
-        let refused = apply(&folder, &backups, "", changes.clone(), &seen).unwrap_err();
+        let refused =
+            apply(&folder, &backups, "", changes.clone(), &seen, &|_| Ok(())).unwrap_err();
         assert!(refused.to_string().contains("totals.csv changed"), "{refused}");
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "the user's own edit");
         assert!(!root.join("note.md").exists());
 
         let seen = check(&folder, &changes).unwrap();
         fs::write(root.join("note.md"), "made meanwhile").unwrap();
-        assert!(apply(&folder, &backups, "", changes.clone(), &seen).is_err(), "a file appeared");
+        assert!(
+            apply(&folder, &backups, "", changes.clone(), &seen, &|_| Ok(())).is_err(),
+            "a file appeared"
+        );
         assert_eq!(fs::read_to_string(root.join("note.md")).unwrap(), "made meanwhile");
 
         let seen = check(&folder, &changes).unwrap();
-        apply(&folder, &backups, "", changes, &seen).unwrap();
+        apply(&folder, &backups, "", changes, &seen, &|_| Ok(())).unwrap();
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "new");
         fs::remove_dir_all(base).unwrap();
     }
@@ -539,6 +613,54 @@ mod tests {
         assert!(undo(&mut batch, &backups).is_err(), "a folder became a link to elsewhere");
         assert!(away.join("sub/made.txt").exists() && !batch.undone);
         assert_eq!(fs::read_to_string(root.join("sheet.csv")).unwrap(), "new");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn after_a_crash_only_what_happened_is_kept() {
+        let base = scratch("crash");
+        let root = base.join("picked");
+        fs::create_dir_all(&root).unwrap();
+        let record = Record::open(&base.join("numo.db"), &"ab".repeat(32)).unwrap();
+        let backups = Backups { record: &record, bot: 0, line: 0 };
+        fs::write(root.join("a.txt"), "a").unwrap();
+        fs::write(root.join("totals.csv"), "old").unwrap();
+        let folder = Folder::open(&root).unwrap();
+        let before = folder.list("").unwrap();
+
+        let changes = vec![mv("a.txt", "march/a.txt"), write("totals.csv", "new")];
+        let seen = check(&folder, &changes).unwrap();
+        let journal = std::cell::RefCell::new(Vec::new());
+        let keep = |batch: &Batch| {
+            record.save_journal(0, 0, batch)?;
+            journal.borrow_mut().push(batch.clone());
+            Ok(())
+        };
+        apply(&folder, &backups, "", changes, &seen, &keep).unwrap();
+        let journal = journal.into_inner();
+        assert_eq!(journal.len(), 4, "before and after each change");
+
+        // Closed while writing totals.csv, after the write landed.
+        let mut landed = journal[2].clone();
+        recover(&mut landed);
+        assert_eq!(landed.made(), 2);
+        assert_eq!(landed.changes.len(), 2);
+
+        // Closed just before the write: only the move happened.
+        let new = fs::read(root.join("totals.csv")).unwrap();
+        fs::write(root.join("totals.csv"), "old").unwrap();
+        let mut early = journal[2].clone();
+        recover(&mut early);
+        assert_eq!(early.made(), 1, "a write that never landed isn't counted");
+        undo(&mut early, &backups).unwrap();
+        assert_eq!(folder.list("").unwrap(), before);
+        assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "old");
+        assert_ne!(new, b"old");
+
+        let (line, kept) = record.journal(0).unwrap().unwrap();
+        assert_eq!((line, kept), (0, journal[3].clone()), "the journal holds the latest");
+        record.end_journal(0).unwrap();
+        assert!(record.journal(0).unwrap().is_none());
         fs::remove_dir_all(base).unwrap();
     }
 }
