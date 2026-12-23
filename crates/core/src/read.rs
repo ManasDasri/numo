@@ -54,8 +54,19 @@ pub fn text(path: &Path) -> io::Result<Option<String>> {
             }
             Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
         }
-        _ => Ok(String::from_utf8(fs::read(path)?).ok().filter(|text| !text.contains('\0'))),
+        _ => Ok(decode(fs::read(path)?)),
     }
+}
+
+// Plain text in UTF-8, UTF-16 with a byte order mark, or the Windows-1252 older exports use.
+pub fn decode(bytes: Vec<u8>) -> Option<String> {
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => return Some(text).filter(|text| !text.contains('\0')),
+        Err(error) => encoding_rs::WINDOWS_1252.decode(error.as_bytes()).0.into_owned(),
+    };
+    // Anything with other control characters is a photo or some other file that isn't text.
+    let plain = |c: char| !c.is_control() || matches!(c, '\t' | '\n' | '\r');
+    Some(text).filter(|text| text.chars().all(plain))
 }
 
 #[cfg(target_os = "macos")]
@@ -110,6 +121,16 @@ mod tests {
 
         fs::write(base.join("junk.bin"), [0, 159, 146, 150]).unwrap();
         assert!(read(&base.join("junk.bin"), 1).is_err());
+
+        // A bank's Windows-1252 export, and Excel's UTF-16 text.
+        fs::write(base.join("konto.csv"), b"Empf\xe4nger;Betrag\n\x80 12,40").unwrap();
+        assert_eq!(text(&base.join("konto.csv")).unwrap().unwrap(), "Empfänger;Betrag\n€ 12,40");
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("Rent: 950".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        fs::write(base.join("notes.txt"), utf16).unwrap();
+        assert_eq!(text(&base.join("notes.txt")).unwrap().unwrap(), "Rent: 950");
 
         if cfg!(target_os = "macos") {
             fs::write(base.join("bill.pdf"), include_bytes!("../tests/bill.pdf")).unwrap();

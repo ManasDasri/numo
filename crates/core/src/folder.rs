@@ -124,7 +124,9 @@ impl Folder {
         for (path, name) in self.walk(path)? {
             let small =
                 path.metadata().is_ok_and(|file| file.is_file() && file.len() < MAX_SEARCHED);
-            let Some(text) = small.then(|| fs::read_to_string(&path).ok()).flatten() else {
+            let Some(text) =
+                small.then(|| fs::read(&path).ok().and_then(crate::read::decode)).flatten()
+            else {
                 continue;
             };
             let hits =
@@ -243,6 +245,8 @@ pub mod tests {
         assert_eq!(folder.list("").unwrap(), "src/\nsrc/main.rs (28 bytes)");
         assert_eq!(folder.search("find_me", "").unwrap(), "src/main.rs:2: Find_Me();");
         assert_eq!(folder.search("KEY", "").unwrap(), "Nothing found.");
+        fs::write(root.join("src/old.txt"), b"M\xfcller find_me").unwrap();
+        assert_eq!(folder.search("müller", "src").unwrap(), "src/old.txt:1: Müller find_me");
         assert!(folder.search(" ", "").is_err() && folder.search("x", "..").is_err());
         fs::remove_dir_all(root).unwrap();
     }
