@@ -36,8 +36,6 @@ pub struct Call {
     // Said and not answered yet.
     pub waiting: bool,
     pub trouble: Option<SharedString>,
-    // Filling the window, rather than tucked into the message box.
-    pub full: bool,
     pub muted: bool,
     pub started: Instant,
     // The mic and the voice, on one engine so the mic doesn't hear the bot.
@@ -213,7 +211,7 @@ impl Chat {
         let Some(bot) = self.current else { return };
         // A call already on with this bot comes back to the front instead of starting over.
         if self.call.as_ref().is_some_and(|call| call.bot == bot) {
-            return self.show_call(true, cx);
+            return;
         }
         self.end_call(cx);
         let (audio, trouble) = Audio::new(cx);
@@ -238,7 +236,6 @@ impl Chat {
             hearing,
             waiting: false,
             trouble: trouble.map(Into::into),
-            full: true,
             muted: false,
             started: Instant::now(),
             audio,
@@ -341,13 +338,6 @@ impl Chat {
     pub fn end_call(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = self.call.take() {
             call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
-        }
-        cx.notify();
-    }
-
-    pub fn show_call(&mut self, full: bool, cx: &mut Context<Self>) {
-        if let Some(call) = &mut self.call {
-            call.full = full;
         }
         cx.notify();
     }

@@ -307,7 +307,7 @@ impl Chat {
         let chat = cx.entity();
         Popover::new("voice")
             .anchor(Anchor::BottomRight)
-            .trigger(Button::new("voice").ghost().rounded(PILL).label("Voice"))
+            .trigger(Button::new("voice").ghost().rounded(PILL).size(px(34.)).icon(assets::IconName::AudioLines).tooltip("Voice"))
             .content(move |_, _, cx| {
                 let this = chat.read(cx);
                 let muted = cx.theme().muted_foreground;
@@ -493,9 +493,6 @@ impl Chat {
             messages.into_any_element()
         };
         let call = self.call.as_ref().filter(|call| call.bot == open.bot.id);
-        if let Some(call) = call.filter(|call| call.full) {
-            return self.call_screen(call, open, cx).into_any_element();
-        }
         let footer = v_flex()
             .gap_2()
             .pb_4()
@@ -503,11 +500,11 @@ impl Chat {
                 open.problem.clone().or(self.problem.clone().filter(|_| self.settings().is_none())),
                 cx,
             ))
-            .children(call.map(|call| self.call_bar(call, open, cx)))
             .child(self.composer(open, cx));
         // On a call the call bar shows what the bot is doing, so it isn't shown twice.
         let on_call = call.is_some();
         v_flex()
+            .relative()
             .size_full()
             .child(header(open, self.details, self.settings().is_some(), cx))
             .child(div().flex_1().min_h_0().child(messages))
@@ -527,182 +524,8 @@ impl Chat {
                 status(open, cx)
             }))
             .child(centered(footer))
+            .children(call.map(|call| self.call_bar(call, open, cx)))
             .into_any_element()
-    }
-
-    // A call fills the pane: the bot in its own glow, what's being said, and the controls.
-    fn call_screen(&self, call: &Call, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let glow = ink(open.bot.look, cx);
-        let heard = call.hearing.read(cx).transcript();
-        let speaking = matches!(call.phase(), Phase::Speaking);
-        let (status, caption): (SharedString, String) = if open.job.is_none() {
-            ("Demo".into(), "This bot is only a demo, so it can't hear you or answer.".into())
-        } else if let Some(trouble) = &call.trouble {
-            ("Can't hear you".into(), format!("{trouble} Tap {} to try again.", open.bot.name))
-        } else if call.muted {
-            ("Muted".into(), "Unmute when you want to talk.".into())
-        } else if speaking {
-            ("Speaking".into(), call.now.clone())
-        } else if !heard.is_empty() {
-            ("Listening".into(), latest(&heard))
-        } else if call.waiting {
-            let steps = &open.bot.plan.steps;
-            let at = steps.iter().position(|step| step.status == Status::Doing);
-            let caption = match at {
-                Some(at) => format!("Step {} of {}. Talk to add to the job.", at + 1, steps.len()),
-                None => "Talk to add to the job.".into(),
-            };
-            (open.doing(), caption)
-        } else {
-            let mut hint = if call.audio.echo_cancelled() {
-                "Go ahead.".to_owned()
-            } else {
-                "Go ahead. This mic can't cancel the bot's voice, so headphones work best."
-                    .to_owned()
-            };
-            if call.by_words.is_some() {
-                hint += " Pauses are judged by your words alone right now, so it waits longer.";
-            }
-            ("Listening".into(), hint)
-        };
-        let busy = call.waiting || speaking;
-        let quiet = call.muted || call.trouble.is_some() || open.job.is_none();
-        let bot = face(open.bot.look, px(128.));
-        // The core breathes while the bot works or talks, unless the Mac is set to reduce motion.
-        let bot = if busy && !cx.reduce_motion() {
-            bot.thinking(("call-bot", open.bot.id as usize))
-        } else {
-            bot.into_any_element()
-        };
-        // The glow breathes slowly while listening, quicker while the bot works or talks.
-        let breath = Duration::from_millis(if busy { 1300 } else { 2600 });
-        let aura =
-            div().absolute().size(px(220.)).rounded_full().bg(glow.opacity(0.14)).shadow(vec![
-                BoxShadow {
-                    color: glow.opacity(0.4),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(110.),
-                    spread_radius: px(36.),
-                    inset: false,
-                },
-            ]);
-        let aura = if quiet {
-            aura.opacity(0.35).into_any_element()
-        } else {
-            aura.with_animation(
-                ("aura", usize::from(busy)),
-                Animation::new(breath).repeat(),
-                |aura, time| aura.opacity(0.45 + 0.55 * (1. - (time * 2. - 1.).abs())),
-            )
-            .into_any_element()
-        };
-        let seconds = call.started.elapsed().as_secs();
-        let round = |button: Button| button.rounded(PILL).size(px(52.));
-        let mute = round(Button::new("mute"))
-            .map(|button| if call.muted { button.primary() } else { button.outline() })
-            .icon(if call.muted { assets::IconName::MicOff } else { assets::IconName::Mic })
-            .tooltip(if call.muted { "Unmute" } else { "Mute" })
-            .disabled(open.job.is_none())
-            .on_click(cx.listener(|chat, _, _, cx| chat.toggle_mute(cx)));
-        // Sends what's been said without waiting for a pause, for anyone who pauses a lot.
-        let send = (!heard.is_empty() && !speaking && !quiet).then(|| {
-            round(Button::new("send-now"))
-                .primary()
-                .icon(IconName::ArrowUp)
-                .tooltip("Send now")
-                .on_click(cx.listener(|chat, _, _, cx| chat.send_now(cx)))
-        });
-        let chat = round(Button::new("show-chat"))
-            .outline()
-            .icon(assets::IconName::MessageSquare)
-            .tooltip("Show the chat")
-            .on_click(cx.listener(|chat, _, _, cx| chat.show_call(false, cx)));
-        // Solid red, like hanging up a phone.
-        let hang_up = ButtonCustomVariant::new(cx)
-            .foreground(white())
-            .hover(black().opacity(0.12))
-            .active(black().opacity(0.2));
-        let end = div().rounded_full().bg(cx.theme().danger).child(
-            round(Button::new("end-call"))
-                .custom(hang_up)
-                .icon(assets::IconName::PhoneOff)
-                .tooltip("End call")
-                .on_click(cx.listener(|chat, _, _, cx| chat.end_call(cx))),
-        );
-        v_flex()
-            .id("call-screen")
-            .size_full()
-            .overflow_hidden()
-            .child(
-                h_flex()
-                    .h(HEADER)
-                    .flex_none()
-                    .px_4()
-                    .child(div().flex_1())
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .child(div().font_medium().child(open.bot.name.clone()))
-                            .child(div().text_xs().text_color(muted).child(format!(
-                                "{}:{:02}",
-                                seconds / 60,
-                                seconds % 60
-                            ))),
-                    )
-                    .child(h_flex().flex_1().justify_end().child(self.voice(cx))),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .justify_center()
-                    .gap_6()
-                    .px_6()
-                    .child(
-                        div()
-                            .size(px(220.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(aura)
-                            .child(
-                                div()
-                                    .id("call-bot")
-                                    .cursor_pointer()
-                                    .child(bot)
-                                    .on_click(cx.listener(|chat, _, _, cx| chat.interrupt(cx))),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap_2()
-                            .max_w(px(440.))
-                            .child(LiveRegion::new("call-status", status).text_xl().font_medium())
-                            .child(
-                                div().text_center().text_color(muted).line_clamp(3).child(caption),
-                            ),
-                    )
-                    .child(div().w(px(240.)).h(px(32.)).when(!quiet && !speaking, |row| {
-                        row.child(
-                            SpeechWaveform::new(&call.hearing).liquid().w_full().with_size(px(32.)),
-                        )
-                    })),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .justify_center()
-                    .gap_5()
-                    .pb_8()
-                    .pt_4()
-                    .child(mute)
-                    .children(send)
-                    .child(chat)
-                    .child(end),
-            )
     }
 
     fn composer(&self, open: &OpenBot, cx: &mut Context<Self>) -> AnyElement {
@@ -753,44 +576,102 @@ impl Chat {
             .into_any_element()
     }
 
-    // The message box while the user talks to the bot out loud.
+    // On a call the chat stays in view and the call floats just under the header: the bot, what's
+    // happening, and the controls.
     fn call_bar(&self, call: &Call, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
         let heard = call.hearing.read(cx).transcript();
-        // While the bot works it still listens, so the user can add to the job.
-        let listening: SharedString = if call.waiting { open.doing() } else { "Listening".into() };
-        let (status, line): (SharedString, AnyElement) = match (&call.trouble, call.phase()) {
-            (Some(trouble), _) => {
-                ("Tap to try again".into(), div().child(trouble.clone()).into_any_element())
+        let speaking = matches!(call.phase(), Phase::Speaking);
+        let quiet = call.muted || call.trouble.is_some() || open.job.is_none();
+        let (status, caption): (SharedString, String) = if open.job.is_none() {
+            ("Demo".into(), "This bot is only a demo, so it can't hear you or answer.".into())
+        } else if let Some(trouble) = &call.trouble {
+            ("Can't hear you".into(), format!("{trouble} Tap {} to try again.", open.bot.name))
+        } else if call.muted {
+            ("Muted".into(), "Unmute when you want to talk.".into())
+        } else if speaking {
+            ("Speaking".into(), "Talk or tap the bot to cut in.".into())
+        } else if !heard.is_empty() {
+            ("Listening".into(), latest(&heard))
+        } else if call.waiting {
+            let steps = &open.bot.plan.steps;
+            let at = steps.iter().position(|step| step.status == Status::Doing);
+            let caption = match at {
+                Some(at) => format!("Step {} of {}. Talk to add to the job.", at + 1, steps.len()),
+                None => "Talk to add to the job.".into(),
+            };
+            (open.doing(), caption)
+        } else {
+            let mut hint = "Go ahead, I'm listening.".to_owned();
+            if !call.audio.echo_cancelled() {
+                hint += " Headphones work best with this mic.";
             }
-            (None, Phase::Listening) if heard.is_empty() => {
-                (listening, SpeechWaveform::new(&call.hearing).liquid().w_full().into_any_element())
+            if call.by_words.is_some() {
+                hint += " Pauses go by your words alone right now.";
             }
-            (None, Phase::Listening) => {
-                (listening, div().line_clamp(2).child(latest(&heard)).into_any_element())
-            }
-            (None, Phase::Speaking) => (
-                "Speaking".into(),
-                div().text_color(muted).child("Talk or tap to cut in").into_any_element(),
-            ),
+            ("Listening".into(), hint)
         };
-        let busy = call.waiting || matches!(call.phase(), Phase::Speaking);
-        let bot = face(open.bot.look, px(26.));
+        let busy = call.waiting || speaking;
+        let bot = face(open.bot.look, px(34.));
         // The core breathes while the bot works or talks, unless the Mac is set to reduce motion.
         let bot = if busy && !cx.reduce_motion() {
             bot.thinking(("call-bot", open.bot.id as usize))
         } else {
             bot.into_any_element()
         };
-        // A slim filled strip, so it reads as the call and not a second message box.
-        h_flex()
+        let seconds = call.started.elapsed().as_secs();
+        let line = if !quiet && !speaking && heard.is_empty() && !call.waiting {
+            SpeechWaveform::new(&call.hearing)
+                .liquid()
+                .w(px(120.))
+                .with_size(px(18.))
+                .into_any_element()
+        } else {
+            div().text_color(muted).truncate().child(caption).into_any_element()
+        };
+        let control = |button: Button| button.rounded(PILL).size(px(34.));
+        let mute = control(Button::new("mute"))
+            .map(|button| if call.muted { button.primary() } else { button.ghost() })
+            .icon(if call.muted { assets::IconName::MicOff } else { assets::IconName::Mic })
+            .tooltip(if call.muted { "Unmute" } else { "Mute" })
+            .disabled(open.job.is_none())
+            .on_click(cx.listener(|chat, _, _, cx| chat.toggle_mute(cx)));
+        // Sends what's been said without waiting for a pause, for anyone who pauses a lot.
+        let send = (!heard.is_empty() && !speaking && !quiet).then(|| {
+            control(Button::new("send-now"))
+                .primary()
+                .icon(IconName::ArrowUp)
+                .tooltip("Send now")
+                .on_click(cx.listener(|chat, _, _, cx| chat.send_now(cx)))
+        });
+        // Solid red, like hanging up a phone, the same in light and dark.
+        let hang_up = ButtonCustomVariant::new(cx)
+            .foreground(white())
+            .hover(black().opacity(0.12))
+            .active(black().opacity(0.2));
+        let end = div().rounded_full().bg(rgb(0xE5484D)).child(
+            Button::new("end-call")
+                .custom(hang_up)
+                .rounded(PILL)
+                .h(px(34.))
+                .px_3()
+                .icon(assets::IconName::PhoneOff)
+                .tooltip("End call")
+                .on_click(cx.listener(|chat, _, _, cx| chat.end_call(cx))),
+        );
+        let pill = h_flex()
             .id("call")
+            .w_full()
+            .max_w(px(560.))
             .gap_3()
-            .p(px(4.))
-            .pl_3()
-            .min_h(px(44.))
-            .rounded(px(22.))
-            .bg(cx.theme().muted)
+            .p(px(6.))
+            .pl(px(8.))
+            .rounded(px(26.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_lg()
             .child(
                 div()
                     .id("call-bot")
@@ -804,24 +685,36 @@ impl Chat {
                     .flex_1()
                     .min_w_0()
                     .text_sm()
-                    .child(div().text_xs().text_color(muted).child(status))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(LiveRegion::new("call-status", status).font_medium())
+                            .child(div().text_xs().text_color(muted).child(format!(
+                                "{}:{:02}",
+                                seconds / 60,
+                                seconds % 60
+                            ))),
+                    )
                     .child(line),
             )
             .child(
-                Button::new("open-call")
-                    .ghost()
-                    .rounded(PILL)
-                    .icon(IconName::ChevronUp)
-                    .tooltip("Open the call")
-                    .on_click(cx.listener(|chat, _, _, cx| chat.show_call(true, cx))),
-            )
-            .child(
-                Button::new("end-call")
-                    .danger()
-                    .rounded(PILL)
-                    .label("End")
-                    .on_click(cx.listener(|chat, _, _, cx| chat.end_call(cx))),
-            )
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .children(send)
+                    .child(mute)
+                    .child(self.voice(cx))
+                    .child(end),
+            );
+        div()
+            .absolute()
+            .top(HEADER + px(8.))
+            .left_0()
+            .right_0()
+            .px_4()
+            .flex()
+            .justify_center()
+            .child(pill)
     }
 
     fn settings_panel(
