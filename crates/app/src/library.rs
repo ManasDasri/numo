@@ -433,4 +433,32 @@ mod tests {
             assert!(entry.blurb.len() <= 40, "{} has a long blurb", entry.name);
         }
     }
+
+    // Keeps the website's library the same as the app's. NUMO_DRAW=1 cargo test -p numo writes it.
+    #[test]
+    fn the_website_has_the_same_library() {
+        let bots: Vec<_> = LIBRARY
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "name": entry.name, "kind": entry.kind, "blurb": entry.blurb, "role": entry.role,
+                    "shape": entry.look.shape, "color": entry.look.color,
+                })
+            })
+            .collect();
+        let library = serde_json::to_string_pretty(
+            &serde_json::json!({ "kinds": &KINDS[1..], "bots": bots }),
+        )
+        .unwrap()
+            + "\n";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/library.json");
+        if std::env::var_os("NUMO_DRAW").is_some() {
+            std::fs::write(&path, &library).unwrap();
+        }
+        let saved = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            saved, library,
+            "the website's library is out of date, so run this with NUMO_DRAW=1"
+        );
+    }
 }
