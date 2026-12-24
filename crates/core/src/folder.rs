@@ -8,6 +8,11 @@ use ignore::WalkBuilder;
 const MAX_LISTED: usize = 1000;
 const MAX_FOUND: usize = 200;
 const MAX_SEARCHED: u64 = 1_000_000;
+// The app and system data in the user's home, which is never a bot's to work in.
+#[cfg(not(windows))]
+const SYSTEM: &str = "Library";
+#[cfg(windows)]
+const SYSTEM: &str = "AppData";
 
 #[derive(Clone, Debug)]
 pub struct Folder {
@@ -18,13 +23,13 @@ pub struct Folder {
 
 impl Folder {
     pub fn open(root: &Path) -> io::Result<Self> {
-        let root = root.canonicalize()?;
+        let root = dunce::canonicalize(root)?;
         if !root.is_dir() {
             return Err(refuse("that's a file, not a folder"));
         }
-        let home = env::home_dir().and_then(|home| home.canonicalize().ok());
-        let too_wide = home
-            .is_some_and(|home| home.starts_with(&root) || root.starts_with(home.join("Library")));
+        let home = env::home_dir().and_then(|home| dunce::canonicalize(home).ok());
+        let too_wide =
+            home.is_some_and(|home| home.starts_with(&root) || root.starts_with(home.join(SYSTEM)));
         if too_wide || root.parent().is_none() {
             return Err(refuse("it holds too much of your Mac, so pick a folder inside it"));
         }
@@ -44,7 +49,7 @@ impl Folder {
     // Numo's own space for a bot, which the rule above would refuse.
     pub(crate) fn private(root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
-        Ok(Self { root: root.canonicalize()?, more: Vec::new() })
+        Ok(Self { root: dunce::canonicalize(root)?, more: Vec::new() })
     }
 
     pub fn root(&self) -> &Path {
@@ -54,7 +59,7 @@ impl Folder {
     pub fn existing(&self, path: &str) -> io::Result<PathBuf> {
         let (root, path) = self.split(path)?;
         // Follows links before checking, so one can't lead out of the folder.
-        let found = root.join(path).canonicalize()?;
+        let found = dunce::canonicalize(root.join(path))?;
         self.inside(found)
     }
 
@@ -80,9 +85,14 @@ impl Folder {
         }
         let full = root.join(path);
         let parent = full.ancestors().skip(1).find(|parent| parent.exists());
-        self.inside(parent.unwrap_or(root).canonicalize()?)?;
+        self.inside(dunce::canonicalize(parent.unwrap_or(root))?)?;
         if full.symlink_metadata().is_ok_and(|found| found.is_symlink()) {
             return Err(refuse("that's a link, and Numo doesn't change links"));
+        }
+        // A short name such as PROGRA~1 could hide what a file really is, so go by its full one.
+        #[cfg(windows)]
+        if full.exists() {
+            return self.inside(dunce::canonicalize(&full)?);
         }
         Ok(full)
     }
@@ -165,9 +175,25 @@ impl Folder {
             .build();
         Ok(walk.skip(1).flatten().filter(|entry| !entry.path_is_symlink()).map(|entry| {
             let name = entry.path().strip_prefix(&self.root).unwrap_or(entry.path());
-            (entry.path().to_path_buf(), name.display().to_string())
+            // Forward slashes everywhere, which Windows takes back as given.
+            let name = name.display().to_string();
+            #[cfg(windows)]
+            let name = name.replace('\\', "/");
+            (entry.path().to_path_buf(), name)
         }))
     }
+}
+
+// A folder only this user can open.
+// ponytail: Windows gets no ACL of its own, relying on %APPDATA% being private to its user.
+pub fn make_private(folder: &Path) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 // Rejects "..", absolute paths and hidden files such as .git or .env.
@@ -178,6 +204,10 @@ fn plain(path: &str) -> io::Result<PathBuf> {
             Component::CurDir => {}
             Component::Normal(name) if name.to_string_lossy().starts_with('.') => {
                 return Err(refuse("Numo leaves hidden files alone"));
+            }
+            // On Windows, a.txt:x names a hidden stream inside a.txt.
+            Component::Normal(name) if cfg!(windows) && name.to_string_lossy().contains(':') => {
+                return Err(refuse("Numo leaves hidden file streams alone"));
             }
             Component::Normal(name) => clean.push(name),
             _ => return Err(outside()),
@@ -202,7 +232,19 @@ pub mod tests {
         let path = env::temp_dir().join(format!("numo-{name}-{}", std::process::id()));
         _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
-        path.canonicalize().unwrap()
+        dunce::canonicalize(path).unwrap()
+    }
+
+    // Windows makes links only for admins or in developer mode, as CI runs.
+    pub fn link(to: &Path, from: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, from).unwrap();
+        #[cfg(windows)]
+        if to.is_dir() {
+            std::os::windows::fs::symlink_dir(to, from).unwrap();
+        } else {
+            std::os::windows::fs::symlink_file(to, from).unwrap();
+        }
     }
 
     #[test]
@@ -213,11 +255,11 @@ pub mod tests {
         fs::write(root.join("a.txt"), "hi").unwrap();
         fs::write(root.join(".env"), "KEY=1").unwrap();
         fs::write(base.join("secret.txt"), "no").unwrap();
-        std::os::unix::fs::symlink(&base, root.join("escape")).unwrap();
-        std::os::unix::fs::symlink(base.join("secret.txt"), root.join("link.txt")).unwrap();
-        std::os::unix::fs::symlink(root.join(".env"), root.join("notes.txt")).unwrap();
+        link(&base, &root.join("escape"));
+        link(&base.join("secret.txt"), &root.join("link.txt"));
+        link(&root.join(".env"), &root.join("notes.txt"));
         fs::create_dir(root.join(".git")).unwrap();
-        std::os::unix::fs::symlink(root.join(".git"), root.join("code")).unwrap();
+        link(&root.join(".git"), &root.join("code"));
         let folder = Folder::open(&root).unwrap();
 
         assert!(folder.existing("notes.txt").is_err() && folder.existing("code").is_err());
@@ -232,6 +274,21 @@ pub mod tests {
         assert!(folder.target("escape/new/deep.txt").is_err());
         assert!(folder.target("new/deep/file.txt").is_ok());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_streams_and_short_names_stay_inside() {
+        let root = scratch("streams");
+        fs::write(root.join("a.txt"), "hi").unwrap();
+        fs::write(root.join(".env"), "KEY=1").unwrap();
+        let folder = Folder::open(&root).unwrap();
+        for bad in ["a.txt:secret", "a.txt::$DATA", "c:a.txt"] {
+            assert!(folder.existing(bad).is_err(), "read {bad}");
+            assert!(folder.target(bad).is_err(), "write {bad}");
+        }
+        assert_eq!(folder.target("a.txt").unwrap(), root.join("a.txt"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -284,7 +341,8 @@ pub mod tests {
     #[test]
     fn refuses_folders_that_hold_too_much() {
         let home = env::home_dir().unwrap();
-        for wide in [PathBuf::from("/"), home.clone(), home.join("Library")] {
+        let root = home.ancestors().last().unwrap().to_path_buf();
+        for wide in [root, home.clone(), home.join(SYSTEM)] {
             assert!(Folder::open(&wide).is_err(), "{}", wide.display());
         }
     }

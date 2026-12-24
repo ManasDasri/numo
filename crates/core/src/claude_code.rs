@@ -1,5 +1,5 @@
 use std::{
-    env, io,
+    env, fs, io,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -80,12 +80,28 @@ pub fn find() -> io::Result<PathBuf> {
 }
 
 // Apps opened from Finder don't get the shell's PATH, so check the usual folders too.
+#[cfg(not(windows))]
 pub fn find_program(name: &str) -> Option<PathBuf> {
     let mut folders: Vec<PathBuf> =
         env::var_os("PATH").map(|path| env::split_paths(&path).collect()).unwrap_or_default();
     folders.extend(env::home_dir().map(|home| home.join(".local/bin")));
     folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
     folders.into_iter().map(|folder| folder.join(name)).find(|path| path.is_file())
+}
+
+// The user's own install folders come first: Claude's installer, then npm's. After them only
+// full paths from PATH, so a claude.cmd left in some relative folder is never picked up.
+#[cfg(windows)]
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    let mut folders: Vec<PathBuf> =
+        env::home_dir().map(|home| home.join(".local").join("bin")).into_iter().collect();
+    folders.extend(env::var_os("APPDATA").map(|data| PathBuf::from(data).join("npm")));
+    let path = env::var_os("PATH").map(|path| env::split_paths(&path).collect::<Vec<_>>());
+    folders.extend(path.unwrap_or_default().into_iter().filter(|folder| folder.is_absolute()));
+    // A program ends in .exe, or in .cmd when npm installed it.
+    let names = [format!("{name}.exe"), format!("{name}.cmd")];
+    let mut paths = folders.iter().flat_map(|folder| names.iter().map(|name| folder.join(name)));
+    paths.find(|path| path.is_file())
 }
 
 // A key left over in the user's shell would quietly bill it instead of their plan.
@@ -134,6 +150,8 @@ impl Drop for SignIn {
 pub struct Session {
     child: Child,
     stdin: ChildStdin,
+    // Where the prompt was written, on Windows, so it goes when the session does.
+    prompt: Option<PathBuf>,
 }
 
 impl Session {
@@ -154,13 +172,22 @@ impl Session {
             .args(["--disable-slash-commands", "--permission-mode", "dontAsk"])
             .args(["--allowedTools", &format!("mcp__{SERVER}")])
             .args(["--mcp-config", &servers.to_string()])
-            .args(["--system-prompt", setup.prompt])
             // Numo's own record is encrypted, so nothing else may keep a copy.
             .args(["--no-session-persistence"])
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             // A card can wait on the user for as long as they like.
             .env("MCP_TOOL_TIMEOUT", "86400000")
             .current_dir(&places.home);
+        // Windows caps a command line at 32K, and a .cmd can't take an argument with line breaks.
+        let prompt = if cfg!(windows) {
+            let file = setup.door.with_extension("prompt");
+            fs::write(&file, setup.prompt)?;
+            command.arg("--system-prompt-file").arg(&file);
+            Some(file)
+        } else {
+            command.args(["--system-prompt", setup.prompt]);
+            None
+        };
         // Never as an argument, where other programs could read it.
         if let Some(key) = &places.api_key {
             command.env(SIGN_IN[0], key).env_remove(SIGN_IN[1]);
@@ -194,7 +221,7 @@ impl Session {
             let stopped = if details.is_empty() { "Claude Code stopped.".into() } else { details };
             on_event(Event::Closed(stopped));
         });
-        Ok(Self { child, stdin })
+        Ok(Self { child, stdin, prompt })
     }
 
     pub fn send(&mut self, text: &str) -> io::Result<()> {
@@ -208,6 +235,9 @@ impl Drop for Session {
     fn drop(&mut self) {
         _ = self.child.kill();
         _ = self.child.wait();
+        if let Some(prompt) = &self.prompt {
+            _ = fs::remove_file(prompt);
+        }
     }
 }
 

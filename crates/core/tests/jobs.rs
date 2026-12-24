@@ -32,11 +32,11 @@ impl Bench {
         _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("home")).unwrap();
         fs::create_dir_all(base.join("Receipts")).unwrap();
-        let base = base.canonicalize().unwrap();
+        let base = dunce::canonicalize(base).unwrap();
         fs::write(base.join("Receipts/acme.txt"), "ACME\nTotal: USD 120.00").unwrap();
         fs::write(base.join("Receipts/studio.txt"), "Studio North\nTotal: USD 480.00").unwrap();
         let record = Arc::new(Record::open(&base.join("home/numo.db"), &"ab".repeat(32)).unwrap());
-        let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py");
+        let claude = fake(&base, "fake_claude");
         let mut bench = Self { base, record, id: 0, api_key: None, claude, codex: None };
         bench.id = bench.add_bot("Receipts");
         bench
@@ -71,7 +71,7 @@ impl Bench {
         let mut bot = bench.record.bot(bench.id).unwrap();
         bot.provider = CHATGPT.into();
         bench.record.save(&mut bot).unwrap();
-        bench.codex = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_codex.py"));
+        bench.codex = Some(fake(&bench.base, "fake_codex"));
         bench
     }
 
@@ -84,6 +84,24 @@ impl Drop for Bench {
     fn drop(&mut self) {
         _ = fs::remove_dir_all(&self.base);
     }
+}
+
+// A fake AI, run as a program. Windows can't run a .py itself, so it gets a .cmd like npm's.
+fn fake(base: &Path, name: &str) -> PathBuf {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/{name}.py"));
+    if cfg!(not(windows)) {
+        return script;
+    }
+    let shim = base.join(format!("{name}.cmd"));
+    fs::write(&shim, format!("@python -X utf8 \"{}\" %*\r\n", script.display())).unwrap();
+    shim
+}
+
+// The open doors, without the prompt files Windows keeps beside them.
+fn doors(bench: &Bench) -> usize {
+    let run = fs::read_dir(bench.base.join("home/run")).unwrap();
+    run.filter(|entry| entry.as_ref().unwrap().path().extension().is_some_and(|e| e == "sock"))
+        .count()
 }
 
 fn wait_for(updates: &Receiver<Update>, wanted: impl Fn(&Update) -> bool) -> Update {
@@ -511,7 +529,7 @@ fn cancelling_one_helper_leaves_the_other_running() {
     assert_eq!(bench.record.assignment(ids[1]).unwrap().unwrap().state, AssignmentState::Running);
     assert_eq!(bench.record.assignment(ids[3]).unwrap().unwrap().state, AssignmentState::Cancelled);
     assert_eq!(bench.record.assignment(ids[4]).unwrap().unwrap().state, AssignmentState::Running);
-    assert_eq!(fs::read_dir(bench.base.join("home/run")).unwrap().count(), 4);
+    assert_eq!(doors(&bench), 4);
 }
 
 #[test]
@@ -755,10 +773,10 @@ fn closing_a_job_with_an_open_card_stops_claude() {
     let (job, updates) = bench.open();
     job.send(&tidy().to_string()).unwrap();
     open_card(&updates);
-    let doors = || fs::read_dir(bench.base.join("home/run")).unwrap().count();
-    assert_eq!(doors(), 1);
+    assert_eq!(doors(&bench), 1);
     drop(job);
-    assert_eq!(doors(), 0);
+    let left = fs::read_dir(bench.base.join("home/run")).unwrap().count();
+    assert_eq!(left, 0, "no door and, on Windows, no prompt file is left");
 }
 
 #[test]
@@ -934,12 +952,22 @@ fn a_run_ends_once_and_says_how() {
 
 #[test]
 fn a_slow_start_never_holds_anything_up() {
-    use std::{os::unix::fs::PermissionsExt, time::Instant};
+    use std::time::Instant;
     let mut bench = Bench::new("slow");
-    let slow = bench.base.join("slow_claude.sh");
     let fake = bench.claude.display().to_string();
-    fs::write(&slow, format!("#!/bin/sh\nsleep 2\nexec python3 {fake} \"$@\"\n")).unwrap();
-    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    let slow = {
+        use std::os::unix::fs::PermissionsExt;
+        let slow = bench.base.join("slow_claude.sh");
+        fs::write(&slow, format!("#!/bin/sh\nsleep 2\nexec python3 {fake} \"$@\"\n")).unwrap();
+        fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+        slow
+    };
+    // Running one .cmd from another without `call` hands over to it, as exec does.
+    #[cfg(windows)]
+    let slow = bench.base.join("slow_claude.cmd");
+    #[cfg(windows)]
+    fs::write(&slow, format!("@ping -n 3 127.0.0.1 >nul\r\n@\"{fake}\" %*\r\n")).unwrap();
     bench.claude = slow;
     let (job, updates) = bench.open();
 
@@ -1157,7 +1185,7 @@ fn near_a_limit_the_other_ai_is_only_used_if_the_user_says() {
     run(&job, &updates, calls.clone());
     assert!(!job.lines().iter().any(|line| matches!(line, Line::Card { .. })));
 
-    bench.codex = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_codex.py"));
+    bench.codex = Some(fake(&bench.base, "fake_codex"));
     let (job, updates) = bench.open();
     job.send(&calls.to_string()).unwrap();
     open_card(&updates);

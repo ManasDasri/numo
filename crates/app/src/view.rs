@@ -632,7 +632,8 @@ impl Chat {
                     .min_w_0()
                     .child(Textarea::new(&self.composer).appearance(false).aria_label(label)),
             )
-            .when(empty && !on_call, |bar| bar.child(level(talk)))
+            // Calls need the Mac's echo cancellation, so Windows has none yet.
+            .when(empty && !on_call && cfg!(target_os = "macos"), |bar| bar.child(level(talk)))
             .child(level(button))
             .into_any_element()
     }

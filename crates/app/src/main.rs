@@ -1,3 +1,11 @@
+// No console window beside the app on Windows. `numo relay` still gets the pipes it's given.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(target_os = "macos")]
+mod audio;
+// Windows has no call audio yet, so it gets a stand-in that never starts.
+#[cfg(not(target_os = "macos"))]
+#[path = "audio_off.rs"]
 mod audio;
 mod call;
 mod chat;
@@ -69,10 +77,11 @@ fn open_app(start: Start) -> ExitCode {
         cx.set_quit_mode(QuitMode::LastWindowClosed);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
-            KeyBinding::new("cmd-n", NewBot, None),
-            KeyBinding::new("cmd-o", AddFolder, None),
-            KeyBinding::new("cmd-.", Stop, None),
-            KeyBinding::new("cmd-q", Quit, None),
+            // Secondary is Cmd on a Mac and Ctrl elsewhere.
+            KeyBinding::new("secondary-n", NewBot, None),
+            KeyBinding::new("secondary-o", AddFolder, None),
+            KeyBinding::new("secondary-.", Stop, None),
+            KeyBinding::new("secondary-q", Quit, None),
         ]);
         cx.set_menus([Menu::new("Numo").items([
             MenuItem::action("New Bot…", NewBot),

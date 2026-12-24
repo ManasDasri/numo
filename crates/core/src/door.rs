@@ -1,11 +1,13 @@
+#[cfg(windows)]
+use std::io::{Read, Write};
+#[cfg(windows)]
+use std::net::{TcpListener as Listener, TcpStream as Stream};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 use std::{
     fs, io,
-    io::BufReader,
+    io::{BufRead, BufReader},
     net::Shutdown,
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -14,7 +16,10 @@ use std::{
     thread,
 };
 
-use crate::mcp::{self, Tools};
+use crate::{
+    folder::make_private,
+    mcp::{self, Tools},
+};
 
 // A private socket through which one bot reaches its tools. Dropping it shuts the bot out.
 pub struct Door {
@@ -24,11 +29,8 @@ pub struct Door {
 
 impl Door {
     pub fn open(path: PathBuf, tools: Tools) -> io::Result<Self> {
-        let folder = path.parent().unwrap_or(&path);
-        fs::create_dir_all(folder)?;
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-        // Fails if the name is taken, rather than cutting off whoever has it.
-        let listener = UnixListener::bind(&path)?;
+        make_private(path.parent().unwrap_or(&path))?;
+        let (listener, password) = bind(&path)?;
         let closed = Arc::new(AtomicBool::new(false));
         let (tools, shut) = (Arc::new(tools), closed.clone());
         thread::spawn(move || {
@@ -37,9 +39,12 @@ impl Door {
                 if shut.load(Ordering::SeqCst) {
                     break;
                 }
-                let tools = tools.clone();
+                let (tools, password) = (tools.clone(), password.clone());
                 thread::spawn(move || {
-                    let reader = BufReader::new(stream.try_clone()?);
+                    let mut reader = BufReader::new(stream.try_clone()?);
+                    if !admitted(&mut reader, &password)? {
+                        return Ok(());
+                    }
                     mcp::serve(tools, reader, stream)
                 });
             }
@@ -55,14 +60,58 @@ impl Door {
 impl Drop for Door {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::SeqCst);
-        _ = UnixStream::connect(&self.path);
+        _ = connect(&self.path);
         _ = fs::remove_file(&self.path);
     }
 }
 
+// Fails if the name is taken, rather than cutting off whoever has it.
+#[cfg(unix)]
+fn bind(path: &Path) -> io::Result<(Listener, String)> {
+    Ok((Listener::bind(path)?, String::new()))
+}
+
+// Windows: a local port, with its address and a password in a file only this user can read.
+#[cfg(windows)]
+fn bind(path: &Path) -> io::Result<(Listener, String)> {
+    let listener = Listener::bind("127.0.0.1:0")?;
+    let password = crate::record::new_key()?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    write!(file, "{} {password}", listener.local_addr()?)?;
+    Ok((listener, password))
+}
+
+#[cfg(unix)]
+fn connect(door: &Path) -> io::Result<Stream> {
+    Stream::connect(door)
+}
+
+#[cfg(windows)]
+fn connect(door: &Path) -> io::Result<Stream> {
+    let found = fs::read_to_string(door)?;
+    let (address, password) = found.split_once(' ').ok_or_else(|| io::Error::other("no door"))?;
+    let mut stream = Stream::connect(address)?;
+    writeln!(stream, "{password}")?;
+    Ok(stream)
+}
+
+// On a Mac the socket's private folder already keeps everyone else out.
+#[cfg(unix)]
+fn admitted(_: &mut impl BufRead, _: &str) -> io::Result<bool> {
+    Ok(true)
+}
+
+// Any program on the PC can reach a local port, so the first line must be the password.
+#[cfg(windows)]
+fn admitted(reader: &mut impl BufRead, password: &str) -> io::Result<bool> {
+    let mut line = String::new();
+    reader.take(100).read_line(&mut line)?;
+    Ok(line.trim_end() == password)
+}
+
 // Claude Code starts `numo relay <door>`, which only passes messages along.
 pub fn relay(door: &Path) -> io::Result<()> {
-    let mut stream = UnixStream::connect(door)?;
+    let mut stream = connect(door)?;
     let mut outgoing = stream.try_clone()?;
     thread::spawn(move || {
         _ = io::copy(&mut io::stdin(), &mut outgoing);
@@ -74,10 +123,7 @@ pub fn relay(door: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io::{BufRead, Write},
-        sync::mpsc,
-    };
+    use std::{io::Write, sync::mpsc};
 
     use serde_json::{Value, json};
 
@@ -101,7 +147,7 @@ mod tests {
             }),
         };
         let door = Door::open(base.join("a.sock"), tools).unwrap();
-        let mut stream = UnixStream::connect(door.path()).unwrap();
+        let mut stream = connect(door.path()).unwrap();
         for request in [
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}"#,
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -126,7 +172,7 @@ mod tests {
 
         let path = door.path().to_path_buf();
         drop(door);
-        assert!(UnixStream::connect(path).is_err());
+        assert!(connect(&path).is_err());
         fs::remove_dir_all(base).unwrap();
     }
 }

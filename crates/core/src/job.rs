@@ -1628,6 +1628,7 @@ mod tests {
 
         recover(&record, 0, &mut lines).unwrap();
         assert_eq!(lines.len(), 2, "nothing is recovered twice");
+        drop(record);
         fs::remove_dir_all(base).unwrap();
     }
 }

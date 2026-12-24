@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     env, fs, io,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -18,7 +17,7 @@ use numo_core::{
     About, Answer, Bot, CHATGPT, CLAUDE, EFFORTS, Job, KINDS, Limit, Line, Look, MODELS, Memory,
     Places, Record, Route, Status, Update,
     claude_code::{self, Account, SignIn},
-    codex, is_plain, new_key,
+    codex, is_plain, make_private, new_key,
 };
 
 use crate::{
@@ -1236,11 +1235,13 @@ impl Chat {
 
 // Kept apart from the user's files, so Claude Code never loads instructions from them.
 pub fn home() -> io::Result<PathBuf> {
+    #[cfg(not(windows))]
     let usual = || Some(env::home_dir()?.join("Library/Application Support/Numo"));
+    #[cfg(windows)]
+    let usual = || Some(PathBuf::from(env::var_os("APPDATA")?).join("Numo"));
     let folder = env::var_os("NUMO_HOME").map(PathBuf::from).or_else(usual);
     let folder = folder.ok_or_else(|| io::Error::other("Can't find your home folder."))?;
-    fs::create_dir_all(&folder)?;
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+    make_private(&folder)?;
     Ok(folder)
 }
 
