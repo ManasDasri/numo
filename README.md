@@ -13,7 +13,9 @@ Make a bot for each kind of work: a researcher, a code fixer, one for receipts. 
   <img src="site/numo-light.jpg" alt="Numo's window, with Numo reporting back on a question it passed to the Receipts bot">
 </picture>
 
-**Status: early, and Mac only.** Bots can read text, PDFs, Word files, photos and scans, sort and rename files, and write text files such as tables and code. They can't run programs or tests, use websites, send email or delete anything. There's no signed download yet, so for now you build it yourself.
+**Status: early, and Mac first.** Bots can read text, PDFs, Word files, photos and scans, sort and rename files, and write text files such as tables and code. They can't run programs or tests, use websites, send email or delete anything. There's no signed download yet, so for now you build it yourself.
+
+On Windows, Numo builds and its core tests pass in CI, so chat and jobs should work, but nobody has tried the app on a Windows PC yet. Calls, and reading PDFs, Word files and pictures, are Mac only for now.
 
 ## Your bots
 
