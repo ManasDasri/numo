@@ -19,13 +19,18 @@ use gpui_kit::*;
 
 actions!(numo, [NewBot, AddFolder, Stop, UsePlan, UseKey, Quit]);
 
-assets::icon_assets!(CallIcons, [Phone, PhoneOff, MicOff, MessageSquare, AudioLines]);
+assets::icon_assets!(CallIcons, [Phone, MicOff, MessageSquare, AudioLines]);
+// A handset laid down, drawn for Numo, as the icon sets only have a crossed-out phone.
+pub const HANG_UP: &str = "icons/hang-up.svg";
 
 // gpui-kit's own icons, plus the few Numo adds for calls.
 struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if path == HANG_UP {
+            return Ok(Some(std::borrow::Cow::Borrowed(include_bytes!("hang-up.svg"))));
+        }
         match CallIcons.load(path)? {
             Some(icon) => Ok(Some(icon)),
             None => assets::Assets.load(path),

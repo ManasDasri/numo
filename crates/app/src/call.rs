@@ -22,6 +22,8 @@ use crate::chat::{Chat, Stage, home};
 // once in a while so it doesn't become a habit.
 const ACK: Duration = Duration::from_millis(1500);
 const ACK_AGAIN: Duration = Duration::from_secs(30);
+// How long after a bare "wait" the bot hands the floor back, if the user has gone quiet.
+const YIELD: Duration = Duration::from_millis(700);
 // The keychain entry for the user's ElevenLabs key.
 pub const VOICE_KEY: &str = "numo-elevenlabs-key";
 // The voice in ElevenLabs' own examples, until the user picks one.
@@ -79,6 +81,11 @@ pub struct Call {
     cut_off: Option<String>,
     // The user asked out loud for the work to stop.
     cancelling: bool,
+    // How far into which reply line has been said, so words appear as they're spoken.
+    shown: Option<(usize, usize)>,
+    // The floor was handed back after this cut-in, so it isn't handed back twice.
+    yielded: bool,
+    _yield: Option<Task<()>>,
     acked: Option<Instant>,
     // The voice is paused while it's unclear whether the user is cutting in.
     paused: bool,
@@ -97,6 +104,8 @@ pub struct Call {
 struct Said {
     text: String,
     sound: Option<Task<io::Result<Sound>>>,
+    // Where this sentence ends in its reply line, so the chat shows it as it's said.
+    upto: Option<(usize, usize)>,
 }
 
 // How long the playing sentence has been heard for, not counting pauses.
@@ -140,6 +149,13 @@ pub enum Phase {
 impl Call {
     pub fn phase(&self) -> Phase {
         if self.playing || self.preparing { Phase::Speaking } else { Phase::Listening }
+    }
+
+    // How much of this reply line to show: only what has been said so far, unless the user cut
+    // in, when it's all shown.
+    pub fn shown(&self, index: usize) -> Option<usize> {
+        let (line, _) = self.reading.filter(|(line, _)| *line == index && !self.cut)?;
+        Some(self.shown.filter(|(at, _)| *at == line).map_or(0, |(_, upto)| upto))
     }
 }
 
@@ -262,6 +278,9 @@ impl Chat {
             cut_off: None,
             cancelling: false,
             acked: None,
+            shown: None,
+            yielded: false,
+            _yield: None,
             paused: false,
             _finish: None,
             _floor: None,
@@ -387,6 +406,26 @@ impl Chat {
         self.mention(say, cx);
     }
 
+    // Cut off with only "wait" or "hold on", the bot stops and hands the floor back out loud, as a
+    // person would, instead of going quiet. A session is given when a timer asks, so a stale one
+    // does nothing, and nothing is said while the user is still talking.
+    fn hand_back(&mut self, session: Option<u64>, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        let heard = call.hearing.read(cx).transcript();
+        let stale = session.is_some_and(|session| session != call.ear.session());
+        let talking = session.is_some() && (call.audio.voice_now() || !call.ear.yields(&heard));
+        if call.yielded || stale || talking || !matches!(call.phase(), Phase::Listening) {
+            return;
+        }
+        call.yielded = true;
+        const SAYS: [&str; 4] = ["Yeah, go on.", "Sorry, go ahead.", "Mm-hm, go on.", "Yes?"];
+        let say = SAYS[call.started.elapsed().subsec_nanos() as usize % SAYS.len()];
+        call.saying += &format!("{say} ");
+        call.queue.push_front(Said { text: say.into(), sound: None, upto: None });
+        self.say_first(cx);
+        cx.notify();
+    }
+
     // Fills a silence while the bot works: said only when nothing else is, and never counted as
     // the answer, so the job still ends with one.
     fn mention(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -448,6 +487,12 @@ impl Chat {
                     // The user has the floor now, with their first words kept.
                     call.floor.voice_on(now);
                     act = Act::Nothing;
+                    call.yielded = false;
+                    let session = call.ear.session();
+                    call._yield = Some(cx.spawn(async move |chat, cx| {
+                        cx.background_executor().timer(YIELD).await;
+                        _ = chat.update(cx, |chat, cx| chat.hand_back(Some(session), cx));
+                    }));
                 }
                 if !matches!(call.phase(), Phase::Speaking) {
                     call.floor.partial(heard, now);
@@ -488,7 +533,14 @@ impl Chat {
         let Some(call) = &mut self.call else { return };
         call.audio.clear_turn();
         {
-            let Some(text) = call.ear.take(&turn.text) else { return self.listen(cx) };
+            let Some(text) = call.ear.take(&turn.text) else {
+                let back = call.cut && call.ear.yields(&turn.text);
+                self.listen(cx);
+                if back {
+                    self.hand_back(None, cx);
+                }
+                return;
+            };
             let open = self.open.get(&call.bot);
             // "Cancel the job" stops the work. "Stop" alone only stopped the talking.
             if turn::cancels_work(&text)
@@ -708,7 +760,7 @@ impl Chat {
             if let Some(Line::Reply(earlier)) = earlier.cloned() {
                 call.reading = Some((old, earlier.len()));
                 if let Some((_, rest)) = ready(&earlier, from, true).filter(|_| !call.cut) {
-                    self.say_next(rest, cx);
+                    self.say_part(rest, Some((old, earlier.len())), cx);
                 }
             }
         }
@@ -717,7 +769,7 @@ impl Chat {
         let Some((to, piece)) = ready(text, from, done) else { return };
         call.reading = Some((index, to));
         if !call.cut {
-            self.say_next(piece, cx);
+            self.say_part(piece, Some((index, to)), cx);
         }
     }
 
@@ -732,14 +784,26 @@ impl Chat {
     // Says this once what's ahead of it has been said, listening all the while so the user can
     // talk over it.
     fn say_next(&mut self, text: String, cx: &mut Context<Self>) {
+        self.say_part(text, None, cx);
+    }
+
+    // A piece of a reply line, which shows in the chat once it starts being said.
+    fn say_part(&mut self, text: String, upto: Option<(usize, usize)>, cx: &mut Context<Self>) {
         let text = text.trim().to_owned();
         let Some(call) = &mut self.call else { return };
         if text.is_empty() {
+            // Nothing to say here, such as code: it shows along with what's ahead of it.
+            match call.queue.back_mut() {
+                Some(last) if upto.is_some() => last.upto = upto,
+                _ if !call.playing && !call.preparing => call.shown = upto.or(call.shown),
+                _ => {}
+            }
+            cx.notify();
             return;
         }
         call.spoke = true;
         call.saying += &format!("{text} ");
-        call.queue.push_back(Said { text, sound: None });
+        call.queue.push_back(Said { text, sound: None, upto });
         if matches!(call.phase(), Phase::Listening) && !call.floor.holding() {
             self.listen(cx);
             self.say_first(cx);
@@ -805,6 +869,9 @@ impl Chat {
             return;
         };
         call.now = said.text.clone();
+        if said.upto.is_some() {
+            call.shown = said.upto;
+        }
         let told = call.told.clone();
         let sound = match said.sound {
             Some(sound) => sound,
