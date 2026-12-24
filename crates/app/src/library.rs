@@ -447,6 +447,7 @@ mod tests {
             .map(|entry| {
                 serde_json::json!({
                     "name": entry.name, "kind": entry.kind, "blurb": entry.blurb, "role": entry.role,
+                    "soul": entry.soul, "skills": entry.skills, "model": entry.model,
                     "shape": entry.look.shape, "color": entry.look.color,
                 })
             })

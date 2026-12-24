@@ -1,0 +1,187 @@
+---
+import Face from "./Face.astro";
+---
+<div class="call-demo" data-call-demo>
+  <div class="phone">
+    <div class="who">
+      <Face shape={0} color={0} size={64} follow class="numo" />
+      <div>
+        <b>Numo</b>
+        <span class="state" data-state>Ready to call</span>
+      </div>
+      <span class="tag sim">Simulation</span>
+    </div>
+    <ol class="said" data-said role="log" aria-label="What's said on the call"></ol>
+    <div class="controls">
+      <button class="button primary" type="button" data-start>Start the call</button>
+      <button class="button" type="button" data-cut hidden>Talk over it</button>
+      <button class="button" type="button" data-ask hidden>Ask how it's going</button>
+    </div>
+  </div>
+  <div class="work" aria-label="Work Numo handed out">
+    <p class="fine">Behind the call</p>
+    <p class="idle" data-idle>Specialists show up here when Numo hands out work. Start the call to see it.</p>
+    <ul data-work>
+      <li data-job="receipts" hidden>
+        <Face shape={8} color={5} size={34} />
+        <span><b>Receipts</b><small data-note>Waiting</small></span>
+        <i class="bar"><i></i></i>
+      </li>
+      <li data-job="contracts" hidden>
+        <Face shape={4} color={2} size={34} />
+        <span><b>Contracts</b><small data-note>Waiting</small></span>
+        <i class="bar"><i></i></i>
+      </li>
+    </ul>
+    <div class="card" data-card hidden>
+      <b>Save receipts-march.csv in Receipts?</b>
+      <small>14 rows, one per receipt. You can undo it.</small>
+      <span class="buttons"><span class="button small primary" aria-hidden="true">Save</span><span class="button small" aria-hidden="true">Not now</span></span>
+      <small class="why">A spoken “yes” never approves a change. It takes a click.</small>
+    </div>
+  </div>
+  <p class="fine note">Recreated in the browser to show how a call goes. It isn't a recording, and nothing here listens to you. The lines follow what the app does: it stops when you talk over it, hands the floor back, answers “how's it going?” from the job itself, and asks before saving.</p>
+</div>
+
+<style>
+  .call-demo { display: grid; grid-template-columns: 1.25fr 1fr; gap: 20px; }
+  .phone, .work { border: 1px solid var(--line); border-radius: 24px; background: var(--raised); box-shadow: var(--shadow); }
+  .phone { display: grid; grid-template-rows: auto 1fr auto; min-height: 480px; padding: 22px; background: radial-gradient(90% 60% at 18% 0%, var(--glow), transparent 70%), var(--raised); }
+  .who { display: flex; align-items: center; gap: 14px; }
+  .who div { display: grid; }
+  .who b { font-size: 19px; font-stretch: 110%; }
+  .who .tag { margin-left: auto; }
+  .state { font-size: 14px; color: var(--quiet); }
+  :global(.call-demo.speaking .numo) { animation: talk 0.9s ease-in-out infinite; }
+  @keyframes talk { 50% { transform: translateY(-3px) scale(1.02); } }
+  .said { display: grid; align-content: end; gap: 10px; margin: 18px 0; padding: 0; list-style: none; min-height: 260px; }
+  .said :global(li) { max-width: 88%; padding: 10px 14px; border-radius: 18px; background: var(--sunk); line-height: 1.45; animation: rise 0.3s ease-out; }
+  .said :global(li.you) { justify-self: end; background: var(--text); color: var(--bg); }
+  .said :global(li.cut) { color: var(--quiet); }
+  .said :global(li.cut)::after { content: " — cut off"; font-size: 13px; }
+  .said :global(li .w) { opacity: 0.25; transition: opacity 0.2s; }
+  .said :global(li .w.on) { opacity: 1; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; }
+  .controls [data-cut]:not([hidden]) { border-color: var(--accent); animation: nudge 1.2s ease-in-out infinite; }
+  @keyframes nudge { 50% { box-shadow: 0 0 0 6px var(--glow); } }
+  .work { display: grid; align-content: start; gap: 14px; padding: 22px; }
+  .idle { color: var(--quiet); padding: 28px 0; }
+  .work ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .work li { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; padding: 12px; border-radius: 16px; background: var(--sunk); animation: rise 0.3s ease-out; }
+  .work li span { display: grid; }
+  .work li small { color: var(--quiet); font-size: 14px; }
+  .work li.busy :global(.face) { animation: hop 0.6s infinite; transform-origin: 50% 100%; }
+  @keyframes hop { 40% { transform: translateY(-4px); } }
+  .bar { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; width: var(--p, 0%); height: 100%; background: var(--c, var(--accent)); transition: width 0.6s; }
+  [data-job="receipts"] { --c: #ff8126; }
+  [data-job="contracts"] { --c: #7a4dff; }
+  .card { display: grid; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; animation: rise 0.3s ease-out; }
+  .card small { color: var(--quiet); font-size: 14px; }
+  .card .buttons { margin-top: 6px; }
+  .card .why { margin-top: 4px; }
+  .note { grid-column: 1 / -1; max-width: 80ch; }
+  @media (max-width: 860px) { .call-demo { grid-template-columns: 1fr; } .phone { min-height: 0; } .said { min-height: 120px; } }
+</style>
+
+<script>
+  type Line = { who: "you" | "numo"; text: string };
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  for (const demo of document.querySelectorAll<HTMLElement>("[data-call-demo]")) {
+    const $ = <T extends HTMLElement>(selector: string) => demo.querySelector<T>(selector)!;
+    const said = $("[data-said]");
+    const state = $("[data-state]");
+    const [start, cut, ask] = [$<HTMLButtonElement>("[data-start]"), $<HTMLButtonElement>("[data-cut]"), $<HTMLButtonElement>("[data-ask]")];
+    let run = 0;
+    let wake: (() => void) | undefined;
+
+    const sleep = (ms: number, mine: number) =>
+      new Promise<void>((done, stop) => {
+        const timer = setTimeout(() => (mine === run ? done() : stop()), calm ? 0 : ms);
+        wake = () => { clearTimeout(timer); mine === run ? done() : stop(); };
+      });
+    const show = (line: Line) => {
+      const item = document.createElement("li");
+      item.className = line.who;
+      item.innerHTML = line.text.split(" ").map((word) => `<span class="w">${word}</span>`).join(" ");
+      said.append(item);
+      while (said.children.length > 6) said.firstElementChild!.remove();
+      return item;
+    };
+    // Words light up as they're said, like the app's captions, which never run ahead of the voice.
+    const say = async (line: Line, mine: number, until?: () => boolean) => {
+      const item = show(line);
+      demo.classList.toggle("speaking", line.who === "numo");
+      state.textContent = line.who === "numo" ? "Speaking" : "Listening";
+      for (const word of item.querySelectorAll(".w")) {
+        if (until?.()) { item.classList.add("cut"); item.querySelectorAll(".w:not(.on)").forEach((rest) => rest.remove()); break; }
+        word.classList.add("on");
+        await sleep(line.who === "numo" ? 230 : 190, mine);
+      }
+      demo.classList.remove("speaking");
+      state.textContent = "Listening";
+    };
+    const job = (name: string, note: string, progress: number, busy = true) => {
+      $("[data-idle]").hidden = true;
+      const row = $(`[data-job="${name}"]`);
+      row.hidden = false;
+      row.classList.toggle("busy", busy);
+      row.querySelector("[data-note]")!.textContent = note;
+      row.querySelector<HTMLElement>(".bar i")!.style.setProperty("--p", `${progress}%`);
+    };
+    const waitFor = (button: HTMLButtonElement, ms: number, mine: number) =>
+      new Promise<void>((done, stop) => {
+        button.hidden = false;
+        const go = () => { button.hidden = true; clearTimeout(timer); button.removeEventListener("click", go); mine === run ? done() : stop(); };
+        const timer = setTimeout(go, calm ? 0 : ms);
+        button.addEventListener("click", go);
+      });
+
+    async function play(mine: number) {
+      said.replaceChildren();
+      demo.querySelectorAll<HTMLElement>("[data-job], [data-card]").forEach((part) => (part.hidden = true));
+      $("[data-idle]").hidden = false;
+      state.textContent = "Calling…";
+      await sleep(700, mine);
+      await say({ who: "you", text: "Hey, can you sort this month's receipts?" }, mine);
+      await sleep(500, mine);
+      let cutIn = false;
+      const talking = say({ who: "numo", text: "Sure. I'll read the receipts in your Receipts folder, make a table by month, and then I'll check whether any of them are missing a total or a date before I…" }, mine, () => cutIn);
+      waitFor(cut, 3200, mine).then(() => (cutIn = true), () => {});
+      await talking;
+      cut.hidden = true;
+      await say({ who: "you", text: "Oh, and also…" }, mine);
+      await sleep(350, mine);
+      await say({ who: "numo", text: "Yeah, go on." }, mine);
+      await say({ who: "you", text: "check when the Acme contract renews." }, mine);
+      await sleep(600, mine);
+      await say({ who: "numo", text: "On it. Receipts is sorting the receipts and Contracts is reading the Acme contract. Keep talking if you like." }, mine);
+      job("receipts", "Reading 14 receipts", 20);
+      job("contracts", "Reading Acme-services.pdf", 15);
+      await sleep(1400, mine);
+      job("receipts", "Making the table", 60);
+      job("contracts", "Looking for the renewal clause", 45);
+      await waitFor(ask, 3000, mine);
+      await say({ who: "you", text: "How's it going?" }, mine);
+      job("receipts", "Done: 14 receipts, one missing a date", 100, false);
+      await sleep(300, mine);
+      await say({ who: "numo", text: "Receipts is done: 14 receipts, and one is missing a date. Contracts is still reading." }, mine);
+      $("[data-card]").hidden = false;
+      await sleep(1600, mine);
+      job("contracts", "Done: renews 1 April, 60 days' notice", 100, false);
+      await say({ who: "numo", text: "Contracts is done too. Acme renews on 1 April, and notice is due 60 days before. The table is ready to save when you click." }, mine);
+      state.textContent = "Call ended";
+      start.textContent = "Play it again";
+      start.hidden = false;
+    }
+
+    start.addEventListener("click", () => {
+      const mine = ++run;
+      wake?.();
+      start.hidden = true;
+      play(mine).catch(() => {});
+    });
+  }
+</script>

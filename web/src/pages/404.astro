@@ -1,0 +1,18 @@
+---
+import Base from "../layouts/Base.astro";
+import Face from "../components/Face.astro";
+---
+<Base title="Page not found" description="This page doesn't exist on the Numo site.">
+  <section class="section lost">
+    <div class="wrap">
+      <Face shape={11} color={0} size={120} follow />
+      <h1>Nothing here</h1>
+      <p class="lede">This page doesn't exist, or it moved.</p>
+      <div class="buttons"><a class="button primary" href="/">Go home</a><a class="button" href="/directory/">Browse the specialists</a></div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .lost .wrap { display: grid; justify-items: center; gap: 22px; text-align: center; padding-block: 40px; }
+</style>
