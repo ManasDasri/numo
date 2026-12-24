@@ -791,6 +791,10 @@ impl Chat {
     ) {
         self.started = true;
         self.problem = None;
+        // The new bot form hides the call, whichever way it was opened.
+        if id.is_none() {
+            self.end_call(cx);
+        }
         // An effort no longer offered falls back to the default.
         let effort = EFFORTS.iter().find(|(id, _)| *id == bot.effort).unwrap_or(&EFFORTS[0]);
         let provider = if bot.provider == CHATGPT { CHATGPT } else { CLAUDE };
