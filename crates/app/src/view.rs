@@ -1430,6 +1430,43 @@ fn live_note(key: String, text: String, cx: &App) -> Div {
     div().min_w_0().px_3().py_1().text_sm().child(row)
 }
 
+// A sent message is inked in: it lifts out of the message box as a faint shell, then ink floods
+// in from the send button's side, turning each letter light as it passes over it.
+fn inked(index: usize, text: String, cx: &App) -> Div {
+    let (ink, paper) = (cx.theme().foreground, cx.theme().background);
+    // One line of letters follows the ink exactly; a longer message turns light all at once.
+    let letters: Option<Vec<String>> = (text.chars().count() <= 56)
+        .then(|| text.chars().map(|c| if c == ' ' { '\u{a0}' } else { c }.to_string()).collect());
+    let ease = |time: f32| 1. - (1. - time.clamp(0., 1.)).powi(3);
+    let soft = 0.14;
+    let ask = bubble(cx).with_animation(
+        ("sent", index),
+        Animation::new(Duration::from_millis(680)),
+        move |ask, time| {
+            let lift = ease(time / 0.4);
+            let edge = 1. + soft - ease((time - 0.15) / 0.85) * (1. + 2. * soft);
+            let ask = ask.relative().top(px(18. * (1. - lift))).opacity(0.3 + 0.7 * lift).bg(
+                linear_gradient(
+                    90.,
+                    linear_color_stop(ink.opacity(0.08), edge),
+                    linear_color_stop(ink, edge + soft),
+                ),
+            );
+            let lit = |at: f32| mix(ink, paper, ((at - edge) / soft).clamp(0., 1.));
+            match &letters {
+                Some(letters) => {
+                    let count = letters.len().max(1) as f32;
+                    ask.child(h_flex().children(letters.iter().enumerate().map(|(i, letter)| {
+                        div().text_color(lit((i as f32 + 0.5) / count)).child(letter.clone())
+                    })))
+                }
+                None => ask.text_color(lit(0.5)).child(text.clone()),
+            }
+        },
+    );
+    h_flex().w_full().pt_4().pb_1().justify_end().child(ask)
+}
+
 fn mix(from: Hsla, to: Hsla, by: f32) -> Hsla {
     let at = |a: f32, b: f32| a + (b - a) * by;
     Hsla { h: at(from.h, to.h), s: at(from.s, to.s), l: at(from.l, to.l), a: at(from.a, to.a) }
@@ -1696,16 +1733,11 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
     let content = match line {
         Line::Ask(text) => {
             let (back, front) = (cx.theme().foreground, cx.theme().background);
-            let ask = bubble(cx).bg(back).text_color(front).child(text);
-            let row = h_flex().w_full().pt_4().pb_1().justify_end().child(ask);
+            let ask = bubble(cx).bg(back).text_color(front).child(text.clone());
             if open.fresh != Some(index) || cx.reduce_motion() {
-                div().w_full().child(row)
+                div().w_full().child(h_flex().w_full().pt_4().pb_1().justify_end().child(ask))
             } else {
-                // Rises out of the message box and settles, like a sent iMessage.
-                let rise = Animation::new(Duration::from_millis(420)).with_easing(ease_out_back);
-                div().w_full().child(row.with_animation(("sent", index), rise, |row, time| {
-                    row.relative().top(px(56. * (1. - time))).opacity((time * 1.4).clamp(0., 1.))
-                }))
+                div().w_full().child(inked(index, text, cx))
             }
         }
         Line::Note(text)
