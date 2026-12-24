@@ -2,6 +2,7 @@
 import Base from "../../layouts/Base.astro";
 import Face from "../../components/Face.astro";
 import Maker from "../../components/Maker.astro";
+import BotCard from "../../components/BotCard.astro";
 import { bots, KINDS } from "../../data/bots";
 ---
 <Base title="Directory" description="Numo's 24 ready-made specialist bots, from receipts and contracts to code review. The same library is in the app. Search, filter, and open any of them.">
@@ -25,12 +26,7 @@ import { bots, KINDS } from "../../data/bots";
       <ul class="grid" data-grid>
         {bots.map((bot) => (
           <li data-kind={bot.kind} data-text={`${bot.name} ${bot.blurb} ${bot.role} ${bot.kind}`.toLowerCase()}>
-            <a href={`/directory/${bot.slug}/`}>
-              <Face shape={bot.shape} color={bot.color} size={52} />
-              <b>{bot.name}</b>
-              <small>{bot.blurb}</small>
-              <span class="tag">{bot.kind}</span>
-            </a>
+            <BotCard bot={bot} headed="h2" />
           </li>
         ))}
       </ul>
@@ -63,18 +59,12 @@ import { bots, KINDS } from "../../data/bots";
   .kinds button { height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: none; cursor: pointer; font-size: 15px; }
   .kinds button:hover { border-color: var(--quiet); }
   .kinds button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
-  .grid a { display: grid; justify-items: start; align-content: start; gap: 8px; height: 100%; padding: 20px; border: 1px solid var(--line); border-radius: 20px; background: var(--raised); text-decoration: none; transition: border-color 0.15s, transform 0.15s; }
-  .grid a:hover { color: inherit; border-color: var(--quiet); transform: translateY(-2px); }
-  .grid :global(.face) { margin-bottom: 8px; }
-  .grid b { font-size: 18px; font-stretch: 108%; }
-  .grid small { color: var(--quiet); font-size: 15px; line-height: 1.4; }
-  .grid .tag { margin-top: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 0; padding: 0; list-style: none; }
   .empty { display: grid; justify-items: center; gap: 14px; padding: 48px 20px; text-align: center; color: var(--quiet); }
   .empty b { color: var(--text); }
   @media (max-width: 1000px) { .grid { grid-template-columns: repeat(3, 1fr); } }
-  @media (max-width: 760px) { .grid { grid-template-columns: 1fr 1fr; } }
-  @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr 1fr; gap: 12px; } }
+  @media (max-width: 340px) { .grid { grid-template-columns: 1fr; } }
 </style>
 
 <script>

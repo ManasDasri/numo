@@ -52,16 +52,6 @@ open target/Numo.app
 
 Numo runs the Claude Code already on your computer. If you aren't signed in, it opens Claude Code's own sign-in page, and never sees that login. Replies count towards your Claude plan's limits. You can use an Anthropic API key instead, and then each run stops at $5, plus $1 for each helper.
 
-## On the web
-
-[numobots.vercel.app/app](https://numobots.vercel.app/app/) runs the team in your browser, with your own Anthropic API key. That key stays in the browser and goes only to Anthropic.
-
-- **Numo runs the team.** It uses Claude Opus 5.6 and hands work to bots from the library on Claude Sonnet 5.6. You can change both in Settings.
-- **Open a folder** in Chrome or Edge, and the bots can read its files. Saving a file always asks you first.
-- **Call it.** The browser hears you and reads replies out. In Chrome and Edge, speech goes to the browser maker's service to be turned into text.
-
-There's no undo, journal or Claude Code here; that's the Mac app. `scripts/web-check` drives the page against a stand-in API.
-
 ## In a code folder
 
 - Bots search your code and skip hidden files, `node_modules` and whatever `.gitignore` names.
@@ -103,7 +93,7 @@ Sponsors help keep Numo free and open source. If it helps you or your team, you 
 - `crates/core`: bots, tools, the encrypted record and the Claude Code connection. No window needed.
 - `crates/app`: the window.
 - `web`: the website, built with Astro into plain files: `cd web && npm ci && npm run build` writes `web/dist`.
-- `site`: what the website and the app share: the browser version (`site/app`), the bots' pictures and the library. They come from the app: `NUMO_DRAW=1 cargo test -p numo` draws them again.
+- `site`: what the website and the app share: the bots' pictures and the library. They come from the app: `NUMO_DRAW=1 cargo test -p numo` draws them again.
 
 To run a job without the window, saying yes to every change:
 

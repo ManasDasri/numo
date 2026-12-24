@@ -37,6 +37,7 @@ const card = new URL(image, Astro.site);
       // Before anything is drawn, so the page never flashes the wrong theme.
       const saved = localStorage.getItem("numo-theme");
       document.documentElement.dataset.theme = saved ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("motion");
     </script>
   </head>
   <body>
@@ -48,6 +49,7 @@ const card = new URL(image, Astro.site);
     <Footer />
     <script>
       import "../scripts/site";
+      import "../scripts/motion";
     </script>
   </body>
 </html>

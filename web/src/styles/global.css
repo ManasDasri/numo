@@ -32,6 +32,7 @@
   --wide: 116%;
   --page: min(1240px, 100% - 48px);
   --radius: 14px;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 
@@ -140,7 +141,7 @@ figcaption { margin-top: 12px; font-size: 14px; color: var(--quiet); }
 .rules p { color: var(--quiet); font-size: 16px; }
 .numbers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; margin: 0 0 24px; }
 .numbers div { display: grid; gap: 4px; }
-.numbers dt { font-size: clamp(36px, 4.6vw, 64px); font-weight: 600; font-stretch: 112%; letter-spacing: -0.04em; line-height: 1; }
+.numbers dt { font-size: clamp(34px, 3.9vw, 58px); white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; font-stretch: 112%; letter-spacing: -0.04em; line-height: 1; }
 .numbers dd { margin: 0; color: var(--quiet); }
 .table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 16px; }
 .table th, .table td { padding: 14px 12px 14px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -161,6 +162,9 @@ figcaption { margin-top: 12px; font-size: 14px; color: var(--quiet); }
   .rules { grid-template-columns: 1fr; }
   body { font-size: 16px; }
 }
+.motion [data-enter] { visibility: hidden; animation: enter-anyway 0s 2.5s forwards; }
+@keyframes enter-anyway { to { visibility: visible; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

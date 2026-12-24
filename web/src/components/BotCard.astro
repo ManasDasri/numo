@@ -1,0 +1,82 @@
+---
+import Face from "./Face.astro";
+import { COLORS, type Bot } from "../data/bots";
+
+// A specialist as a card: its lantern glowing on a grainy wash of its own colour.
+interface Props {
+  bot: Bot;
+  headed?: "h2" | "h3";
+}
+const { bot, headed = "h3" } = Astro.props;
+const Title = headed;
+---
+<a class="bot-card" href={`/directory/${bot.slug}/`} style={`--c:${COLORS[bot.color]?.[1]}`} data-tilt>
+  <span class="art">
+    <span class="kind">{bot.kind}</span>
+    <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 16 16 8M9.5 8H16v6.5" /></svg></span>
+    <span class="lamp"><Face shape={bot.shape} color={bot.color} size="100%" /></span>
+  </span>
+  <span class="words">
+    <Title class="name">{bot.name}</Title>
+    <span class="blurb">{bot.blurb}</span>
+  </span>
+</a>
+
+<style>
+  .bot-card { --art: #0f1119; display: grid; gap: 14px; align-content: start; height: 100%; padding: 8px 8px 18px; border-radius: 26px; border: 1px solid var(--line); background: var(--raised); color: inherit; text-decoration: none; transition: border-color 0.2s, box-shadow 0.3s, translate 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); will-change: transform; }
+  .bot-card:hover { color: inherit; translate: 0 -4px; border-color: color-mix(in srgb, var(--c) 45%, var(--line)); box-shadow: 0 24px 48px -24px color-mix(in srgb, var(--c) 55%, #0008); }
+  .bot-card:focus-visible { outline-offset: 4px; border-radius: 26px; }
+  .art {
+    position: relative; isolation: isolate; display: grid; place-items: center; aspect-ratio: 5 / 4; overflow: hidden; border-radius: 20px;
+    background:
+      radial-gradient(60% 55% at 24% 18%, color-mix(in srgb, var(--c) 72%, transparent), transparent 72%),
+      radial-gradient(55% 60% at 86% 92%, color-mix(in srgb, var(--c) 40%, #7a4dff 25%), transparent 70%),
+      radial-gradient(45% 45% at 50% 52%, color-mix(in srgb, var(--c) 30%, transparent), transparent 80%),
+      var(--art);
+  }
+  :root[data-theme="light"] .art {
+    --art: color-mix(in srgb, var(--c) 12%, #eef0f6);
+    background:
+      radial-gradient(60% 55% at 24% 18%, color-mix(in srgb, var(--c) 60%, #fff), transparent 72%),
+      radial-gradient(55% 60% at 86% 92%, color-mix(in srgb, var(--c) 45%, #b9a8ff), transparent 70%),
+      var(--art);
+  }
+  .art::after { content: ""; position: absolute; inset: 0; z-index: 2; background: var(--grain); opacity: 0.45; mix-blend-mode: overlay; pointer-events: none; }
+  .lamp { position: relative; width: 38%; filter: drop-shadow(0 0 18px color-mix(in srgb, var(--c) 75%, transparent)) drop-shadow(0 10px 18px #0006); transition: scale 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .lamp::before { content: ""; position: absolute; inset: -40%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 55%, transparent), transparent); filter: blur(14px); }
+  .bot-card:hover .lamp { scale: 1.07; }
+  .kind, .go { position: absolute; z-index: 3; top: 12px; }
+  .kind { left: 12px; padding: 3px 11px; border-radius: 99px; background: #0d0f1659; color: #fff; font-size: 13px; font-weight: 540; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid #ffffff2e; }
+  :root[data-theme="light"] .kind { background: #ffffffa6; color: #11131b; border-color: #ffffffcc; }
+  .go { right: 12px; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #0d0f1659; color: #fff; border: 1px solid #ffffff2e; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background 0.2s, color 0.2s, rotate 0.3s; }
+  :root[data-theme="light"] .go { background: #ffffffa6; color: #11131b; border-color: #ffffffcc; }
+  .go svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .bot-card:hover .go, .bot-card:focus-visible .go { background: var(--text); color: var(--bg); rotate: 45deg; }
+  .words { display: grid; gap: 4px; padding: 0 10px; }
+  .name { margin: 0; font-size: 19px; font-weight: 620; font-stretch: 108%; letter-spacing: -0.015em; line-height: 1.2; }
+  .blurb { color: var(--quiet); font-size: 15px; line-height: 1.4; }
+</style>
+
+<script>
+  import { gsap } from "gsap";
+
+  // A slight tilt towards the pointer, only with a mouse and when motion is welcome.
+  gsap.matchMedia().add("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)", () => {
+    const off: (() => void)[] = [];
+    for (const card of document.querySelectorAll<HTMLElement>("[data-tilt]")) {
+      gsap.set(card, { transformPerspective: 900 });
+      const x = gsap.quickTo(card, "rotationY", { duration: 0.5, ease: "power3.out" });
+      const y = gsap.quickTo(card, "rotationX", { duration: 0.5, ease: "power3.out" });
+      const move = (event: PointerEvent) => {
+        const box = card.getBoundingClientRect();
+        x(((event.clientX - box.left) / box.width - 0.5) * 9);
+        y(-((event.clientY - box.top) / box.height - 0.5) * 9);
+      };
+      const leave = () => { x(0); y(0); };
+      card.addEventListener("pointermove", move);
+      card.addEventListener("pointerleave", leave);
+      off.push(() => { card.removeEventListener("pointermove", move); card.removeEventListener("pointerleave", leave); });
+    }
+    return () => off.forEach((undo) => undo());
+  });
+</script>

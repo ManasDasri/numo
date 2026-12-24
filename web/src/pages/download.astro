@@ -3,7 +3,7 @@ import Base from "../layouts/Base.astro";
 import Face from "../components/Face.astro";
 import { REPO } from "../data/nav";
 ---
-<Base title="Get Numo" description="How to build Numo for your Mac from source, what you need, and where releases stand. Or try the browser version with your own Anthropic API key.">
+<Base title="Get Numo" description="How to build Numo for your Mac from source, what you need, and where releases stand.">
   <section class="section top">
     <div class="wrap">
       <div class="head split">
@@ -20,12 +20,6 @@ import { REPO } from "../data/nav";
           <h2>The Mac app</h2>
           <p>Everything: calls with on-device speech, Claude and ChatGPT, folders, memory, undo, and chats kept encrypted on your Mac.</p>
           <a class="button primary" href="#build">How to build it</a>
-        </section>
-        <section class="path web">
-          <span class="tag shipped">Ready</span>
-          <h2>In your browser</h2>
-          <p>The team in a tab, with your own Anthropic API key. Fewer guarantees: see the differences below.</p>
-          <a class="button" href="/app/">Open the browser version</a>
         </section>
       </div>
     </div>
@@ -68,32 +62,16 @@ open target/Numo.app</code></pre>
     </div>
   </section>
 
-  <section class="section" id="differences">
-    <div class="wrap two">
-      <div class="head">
-        <h2>Mac app or browser?</h2>
-        <p class="lede">They aren't the same, and their privacy isn't either.</p>
-      </div>
-      <ul class="list compare">
-        <li><span>AI</span><span><b>Mac:</b> Claude through your own Claude Code, or ChatGPT through Codex. <b>Browser:</b> Claude, with your own Anthropic API key.</span></li>
-        <li><span>Your key</span><span><b>Mac:</b> in your keychain. <b>Browser:</b> stored unencrypted in that browser's storage until you press Forget my key and chats.</span></li>
-        <li><span>Chats</span><span><b>Mac:</b> encrypted on your Mac. <b>Browser:</b> in that browser's storage.</span></li>
-        <li><span>Calls</span><span><b>Mac:</b> your voice is turned into text on your Mac. <b>Browser:</b> in Chrome and Edge, speech goes to the browser maker's service to be turned into text.</span></li>
-        <li><span>Files</span><span><b>Mac:</b> any folder, with undo. <b>Browser:</b> a folder you open in Chrome or Edge, saving asks first, and there's no undo.</span></li>
-      </ul>
-    </div>
-  </section>
 </Base>
 
 <style>
   .top { padding-top: clamp(40px, 6vw, 80px); }
   .intro { display: grid; gap: 20px; justify-items: start; }
-  .paths { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+  .paths { display: grid; gap: 16px; }
   .path { display: grid; gap: 14px; justify-items: start; align-content: start; padding: clamp(24px, 3vw, 40px); border: 1px solid var(--line); border-radius: 28px; background: var(--raised); }
   .path h2 { font-size: clamp(28px, 3vw, 40px); }
   .path p { color: var(--quiet); max-width: 46ch; }
   .mac { background: radial-gradient(80% 90% at 0% 0%, var(--glow), transparent 70%), var(--raised); }
   .two { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(32px, 6vw, 96px); }
-  .compare b { font-weight: 600; }
-  @media (max-width: 860px) { .paths, .two { grid-template-columns: 1fr; } }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
 </style>

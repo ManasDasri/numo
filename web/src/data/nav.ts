@@ -15,7 +15,6 @@ export const GROUPS: Group[] = [
       { href: "/product/permissions/", label: "Permissions", note: "One folder, and it asks first" },
       { href: "/product/local/", label: "Native and local", note: "Rust, and what leaves your Mac" },
     ],
-    feature: { href: "/app/", label: "Try it in your browser", note: "With your own Anthropic API key" },
   },
   {
     label: "Bots",
