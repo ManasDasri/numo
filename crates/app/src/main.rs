@@ -2,6 +2,7 @@ mod audio;
 mod call;
 mod chat;
 mod face;
+mod keys;
 mod library;
 mod look;
 mod trial;

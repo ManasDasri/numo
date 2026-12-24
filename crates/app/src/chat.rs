@@ -23,14 +23,11 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey, UsePlan,
-    call::{Call, VOICE, VOICE_KEY},
+    call::{Call, VOICE},
     face::{COLORS, SHAPES},
+    keys::{self, Keys},
     library::Entry,
 };
-
-// The names of Numo's entries in the Mac's keychain.
-const KEY: &str = "numo-anthropic-api-key";
-const RECORD_KEY: &str = "numo-record-key";
 
 pub enum Start {
     Fresh,
@@ -117,6 +114,8 @@ pub struct Chat {
     pub call: Option<Call>,
     // The user's ElevenLabs key, which gives calls a natural voice.
     pub voice_key: Option<String>,
+    // The secrets in the keychain, rewritten whole when one changes.
+    pub keys: Keys,
     pub voice_input: Entity<InputState>,
     pub voice_problem: Option<SharedString>,
     // The ElevenLabs voice calls use, and the ones the user's account offers as ids and names.
@@ -283,6 +282,7 @@ impl Chat {
             chatgpt_check: None,
             call: None,
             voice_key: None,
+            keys: Keys::default(),
             voice_input,
             voice_problem: None,
             voice: VOICE.into(),
@@ -298,45 +298,32 @@ impl Chat {
             chat.start_trial(cx);
             return chat;
         }
-        let (record, saved) = (open_record(cx), cx.read_credentials(KEY));
+        let record = open_record(cx);
         // Anything left from a call when Numo last quit or crashed.
         crate::call::clear_voice();
-        let voice = cx.read_credentials(VOICE_KEY);
-        cx.spawn(async move |chat, cx| {
-            let saved = match voice.await {
-                Ok(saved) => saved,
-                Err(error) => {
-                    _ = chat.update(cx, |chat, cx| {
-                        chat.voice_problem = Some(format!("Numo couldn't read your ElevenLabs key from the keychain ({error}). Allow Numo when your Mac asks, or add the key again.").into());
-                        cx.notify();
-                    });
-                    None
-                }
-            };
-            let Some((voice, key)) =
-                saved.and_then(|(voice, key)| Some((voice, String::from_utf8(key).ok()?)))
-            else {
-                return;
-            };
-            _ = chat.update(cx, |chat, _| {
-                // Keys saved before voices could be picked were kept as "api-key".
-                if voice != "api-key" {
-                    chat.voice = voice;
-                }
-                chat.voice_key = Some(key.clone());
-            });
-            let listed = cx.background_spawn(async move { crate::call::voices(&key) }).await;
-            _ = chat.update(cx, |chat, cx| {
-                chat.voices = listed.unwrap_or_default();
-                cx.notify();
-            });
-        })
-        .detach();
         cx.spawn_in(window, async move |chat, cx| {
-            let record = record.await;
+            let (record, keys) = match record.await {
+                Ok((bots, record, keys)) => (Ok((bots, record)), keys),
+                Err(error) => (Err(error), Keys::default()),
+            };
             _ = chat.update_in(cx, |chat, window, cx| chat.show(record, start, window, cx));
-            let saved = saved.await.ok().flatten();
-            let key = saved.and_then(|(_, key)| String::from_utf8(key).ok());
+            let key = keys.get("anthropic");
+            if let Some(voice_key) = keys.get("voice_key") {
+                _ = chat.update(cx, |chat, _| {
+                    // Keys saved before voices could be picked were kept as "api-key".
+                    if let Some(voice) = keys.get("voice").filter(|voice| voice != "api-key") {
+                        chat.voice = voice;
+                    }
+                    chat.voice_key = Some(voice_key.clone());
+                });
+                let listed =
+                    cx.background_spawn(async move { crate::call::voices(&voice_key) }).await;
+                _ = chat.update(cx, |chat, cx| {
+                    chat.voices = listed.unwrap_or_default();
+                    cx.notify();
+                });
+            }
+            _ = chat.update(cx, |chat, _| chat.keys = keys);
             _ = chat.update_in(cx, |chat, window, cx| match key {
                 Some(_) => chat.connect_with(key, window, cx),
                 None => chat.check_account(window, cx),
@@ -672,7 +659,8 @@ impl Chat {
         if key.is_empty() {
             return;
         }
-        let saved = cx.write_credentials(KEY, "api-key", key.as_bytes());
+        self.keys.set("anthropic", Some(key.clone()));
+        let saved = keys::save(cx, &self.keys);
         cx.spawn_in(window, async move |chat, cx| {
             let saved = saved.await;
             _ = chat.update_in(cx, |chat, window, cx| {
@@ -692,7 +680,8 @@ impl Chat {
         if self.api_key.is_none() {
             return self.sign_in(window, cx);
         }
-        let deleted = cx.delete_credentials(KEY);
+        self.keys.set("anthropic", None);
+        let deleted = keys::save(cx, &self.keys);
         cx.spawn_in(window, async move |chat, cx| {
             let deleted = deleted.await;
             _ = chat.update_in(cx, |chat, window, cx| {
@@ -1224,33 +1213,40 @@ pub fn home() -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-fn open_record(cx: &App) -> Task<Result<(Vec<Bot>, Record)>> {
-    let saved = cx.read_credentials(RECORD_KEY);
+fn open_record(cx: &App) -> Task<Result<(Vec<Bot>, Record, Keys)>> {
     cx.spawn(async move |cx| {
         let path = home()?.join("numo.db");
         // Test runs stay out of the real keychain.
         let given = if cfg!(feature = "driver") { env::var("NUMO_KEY").ok() } else { None };
-        let key = match given {
+        let mut keys = match given {
+            Some(key) => {
+                let mut keys = Keys::default();
+                keys.set("record", Some(key));
+                keys
+            }
+            None => keys::load(cx).await?,
+        };
+        let key = match keys.get("record") {
             Some(key) => key,
-            None => match saved.await? {
-                Some((_, key)) => String::from_utf8(key)?,
-                None => make_key(&path, cx).await?,
-            },
+            None => {
+                let key = make_key(&path)?;
+                keys.set("record", Some(key.clone()));
+                cx.update(|cx| keys::save(cx, &keys)).await?;
+                key
+            }
         };
         let record = Record::open(&path, &key)?;
         if let Err(error) = record.recover_assignments() {
             eprintln!("Couldn't recover assignments: {error}");
         }
-        Ok((record.bots()?, record))
+        Ok((record.bots()?, record, keys))
     })
 }
 
-async fn make_key(path: &Path, cx: &AsyncApp) -> Result<String> {
+fn make_key(path: &Path) -> Result<String> {
     // A new key would never open what the lost one locked.
     if path.exists() && !is_plain(path)? {
         return Err(io::Error::other("their key is missing from your keychain").into());
     }
-    let key = new_key()?;
-    cx.update(|cx| cx.write_credentials(RECORD_KEY, "record-key", key.as_bytes())).await?;
-    Ok(key)
+    Ok(new_key()?)
 }
