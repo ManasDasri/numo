@@ -29,7 +29,7 @@ The gear next to a bot's name opens its settings beside the chat.
 
 ## Calls
 
-Press the phone in the message box and just talk. The call floats over the chat, so what's said stays on screen.
+Press the phone in the message box. It rings, then just talk. The bot fills the top of the chat, and shrinks to a small bar when you ask, when the window is short, or when it needs a click from you.
 
 - **It gives you room to think.** A pause doesn't end your turn. Numo learns how long you pause during the call, waits longer when you sound mid-thought, and waits a little longer still before starting work, in case a "but only…" follows. Say "go ahead", or press Send now, to hand over at once.
 - **Talk over it to cut in.** It stops at once and keeps what you said. A nod like "mm-hm" doesn't stop it.
@@ -39,11 +39,13 @@ Press the phone in the message box and just talk. The call floats over the chat,
 - **Voices.** Replies use your Mac's voice, or any voice on your ElevenLabs account once you add your own key. Then each reply's text goes to ElevenLabs.
 - **A spoken "yes" never approves a change.** That still takes a click.
 
+**Better hearing.** Run `scripts/install-speech.sh` once to install a speech model, Cohere Transcribe 2.0 Nano, and the Silero speech detector (about 387 MB). Start a new call. When it says “Checked on this Mac”, Numo checks your words again when you pause. Apple supplies live captions and works on its own if the models are missing. Open **Voice → Test microphone** to try a phrase without sending it to your bot. Click **Done** to resume the call.
+
 Speech is turned into text on your Mac. [docs/voice-engine.md](docs/voice-engine.md) has how calls work, what's measured and what isn't, and a list of checks to do by hand.
 
 ## Run it
 
-You need a Mac, [Rust](https://rustup.rs) and [Claude Code](https://code.claude.com/docs/en/setup). Full Xcode isn't needed, only the command line tools.
+You need a Mac, CMake, [Rust](https://rustup.rs) and [Claude Code](https://code.claude.com/docs/en/setup). Full Xcode isn't needed, only the command line tools.
 
 ```sh
 scripts/bundle.sh

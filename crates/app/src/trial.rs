@@ -115,6 +115,7 @@ impl Chat {
                 _ = chat.update(cx, |chat, cx| chat.on_update(0, Update::Added(line), cx));
             }
         });
+        self.me.name = "Sam Rivera".into();
         self.bots = vec![
             bot.clone(),
             other(1, "Bank", "The March statement is in", Look { shape: 3, color: 8 }),

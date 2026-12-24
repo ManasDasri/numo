@@ -4,6 +4,7 @@
 
 - **Your files** stay in the folders you picked. Numo has no server, no account and no analytics.
 - **Your chats, plans and undo copies** are in one database on your Mac, encrypted with [SQLCipher](https://www.zetetic.net/sqlcipher/) (AES-256). Its key is made on your Mac and kept in your keychain, as is an API key if you use one.
+- **Your name and picture** in the sidebar are read from your Mac's own user account each time Numo opens. They aren't saved or sent anywhere.
 - **Your Mac's keychain** holds the database key, and any API key you give Numo: Anthropic's, or ElevenLabs'.
 
 ## What leaves your Mac, and where it goes
@@ -13,7 +14,7 @@ Each bot thinks with one AI, picked in its settings. Only give a bot files you'r
 - **Claude bots**: your messages and what the bot reads go to Anthropic, through the Claude Code on your Mac. [Anthropic's rules](https://code.claude.com/docs/en/data-usage) apply. Claude Code runs without its own chat history, and with its usage reports and other optional traffic switched off.
 - **ChatGPT bots**: your messages and what the bot reads go to OpenAI, through Codex. [OpenAI's rules](https://openai.com/policies/privacy-policy/) apply. Numo gives Codex its own folder, away from your own Codex setup. Its conversations aren't saved, and its own tools, including web search, are switched off.
 - **Bots helping each other**: when your main bot brings in another bot, that bot's AI gets the task and what that bot reads. So a Claude main bot that brings in a ChatGPT bot sends that part of the job to OpenAI.
-- **Calls**: your voice is turned into text on your Mac by macOS, which Numo asks to do it on the device. It's never recorded. Replies are read by your Mac's own voice, unless you add an ElevenLabs key. Then each reply's text goes to ElevenLabs to be spoken, and [ElevenLabs' rules](https://elevenlabs.io/privacy-policy) apply. The key and the text go to ElevenLabs through curl's standard input, never through a file or the list of running programs. The sound comes back as a file only you can read, which is deleted once it has played. Any that are left over are deleted when the call ends or Numo starts.
+- **Calls**: Apple's speech recognizer runs in on-device mode. If installed, the local Cohere Transcribe and Silero models run in a separate Numo process connected by pipes. Numo keeps mic audio in memory only and never uploads it. The final transcript goes to the bot's provider like a typed message. Microphone test phrases stay local and out of the chat. Replies are read by your Mac's own voice, unless you add an ElevenLabs key. Then each reply's text goes to ElevenLabs to be spoken, and [ElevenLabs' rules](https://elevenlabs.io/privacy-policy) apply. The key and the text go to ElevenLabs through curl's standard input, never through a file or the list of running programs. ElevenLabs audio stays in memory. The Mac voice uses a private temporary file which Numo removes after reading it.
 - **Usage**: the ring that shows your plan's limits reads them from Claude Code and Codex, without sending anything new.
 
 ## What encryption doesn't cover

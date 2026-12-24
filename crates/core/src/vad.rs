@@ -1,13 +1,15 @@
 //! Whether the mic hears a voice, from the echo-cancelled 16 kHz audio, 20 ms at a time. Only
 //! whether there's speech, never what it means: `floor` decides that.
 
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 pub const RATE: usize = 16_000;
 const FRAME: usize = RATE / 50;
 // Frames of speech before it counts, and of quiet before it has stopped.
 const ON_AFTER: u32 = 3;
 const OFF_AFTER: u32 = 12;
+// The room is the quietest moment of the last 1.5 s, so one silent instant can't stick.
+const ROOM_FRAMES: usize = 75;
 
 #[derive(Debug, PartialEq)]
 pub enum Edge {
@@ -17,10 +19,10 @@ pub enum Edge {
     Off(Duration),
 }
 
-// ponytail: loudness over a tracked noise floor, not a trained model; Silero VAD if noisy rooms need it.
+// Fast edges for turn timing. The second pass checks for speech with Silero.
 #[derive(Default)]
 pub struct Vad {
-    noise: Option<f32>,
+    recent: VecDeque<f32>,
     loud: u32,
     quiet: u32,
     on: bool,
@@ -34,6 +36,12 @@ fn at(frames: u64) -> Duration {
 }
 
 impl Vad {
+    // Offset of the end of the last callback, including a partial frame. This lets
+    // the app anchor edges to the audio thread even if a chunk was dropped.
+    pub fn elapsed(&self) -> Duration {
+        at(self.frames) + Duration::from_secs_f64(self.left.len() as f64 / RATE as f64)
+    }
+
     pub fn speaking(&self) -> bool {
         self.on
     }
@@ -45,12 +53,13 @@ impl Vad {
         for frame in self.left[..whole].as_chunks::<FRAME>().0 {
             let power = frame.iter().map(|x| x * x).sum::<f32>() / FRAME as f32;
             let db = 10. * (power + 1e-12).log10();
-            // The room is learned from the first frame, then drops at once to anything quieter and
-            // rises about a decibel a second, so a steady hum stops counting but speech, with its
-            // gaps, doesn't.
-            let noise = self.noise.map_or(db, |noise| if db < noise { db } else { noise + 0.02 });
-            let loud = db > noise + 9. && db > -55.;
-            self.noise = Some(noise);
+            // Leaves headroom for speech just a few 16-bit levels above digital silence.
+            if self.recent.len() == ROOM_FRAMES {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(db.max(-94.));
+            let noise = self.recent.iter().copied().fold(f32::INFINITY, f32::min);
+            let loud = db > noise + 8. && db > -84.;
             if loud {
                 (self.loud, self.quiet, self.last_loud) = (self.loud + 1, 0, self.frames + 1);
             } else {
@@ -93,6 +102,44 @@ mod tests {
             edges,
             [Edge::On(Duration::from_millis(500)), Edge::Off(Duration::from_millis(1500))]
         );
+    }
+
+    #[test]
+    fn quiet_speech_over_a_quiet_room_is_not_lost() {
+        let mut audio = tone(0.5, 0.00015);
+        audio.extend(tone(0.7, 0.0013));
+        audio.extend(tone(0.5, 0.00015));
+        assert_eq!(Vad::default().push(&audio), [Edge::On(at(25)), Edge::Off(at(60))]);
+    }
+
+    #[test]
+    fn very_soft_onsets_are_detected_and_a_new_hum_cannot_hold_the_floor() {
+        let mut vad = Vad::default();
+        let mut audio = vec![0.; RATE];
+        audio.extend(tone(0.4, 0.00014));
+        audio.extend(vec![0.; RATE]);
+        assert_eq!(vad.push(&audio), [Edge::On(at(50)), Edge::Off(at(70))]);
+        vad.push(&tone(2., 0.001));
+        assert!(!vad.speaking());
+        assert!(vad.push(&tone(1., 0.001)).is_empty());
+    }
+
+    #[test]
+    fn a_silent_start_cannot_turn_a_real_room_into_a_voice() {
+        // The mic opens on digital silence, then hears a room whose level jumps about 2.5 dB.
+        let mut vad = Vad::default();
+        let mut audio = vec![0.; RATE / 5];
+        let mut seed = 1u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        for _ in 0..200 {
+            let gain = 0.75 + 0.58 * next();
+            audio.extend((0..FRAME).map(|_| 0.0006 * gain * (next() - 0.5)));
+        }
+        vad.push(&audio);
+        assert!(!vad.speaking(), "the room still counts as a voice");
     }
 
     #[test]

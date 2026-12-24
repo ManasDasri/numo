@@ -109,8 +109,22 @@ pub fn cancels_work(heard: &str) -> bool {
         "never mind",
     ];
     let all: Vec<_> = words(heard).collect();
-    let said = format!(" {} ", all.join(" "));
-    all.len() <= 6 && ASKS.iter().any(|ask| said.contains(&format!(" {ask} ")))
+    let mut request = all.as_slice();
+    while request.first().is_some_and(|w| {
+        matches!(w.as_str(), "please" | "ok" | "okay" | "hey" | "numo" | "actually")
+    }) {
+        request = &request[1..];
+    }
+    if let [verb, you, rest @ ..] = request
+        && matches!(verb.as_str(), "can" | "could")
+        && you == "you"
+    {
+        request = if rest.first().is_some_and(|s| s == "please") { &rest[1..] } else { rest };
+    }
+    while request.last().is_some_and(|w| matches!(w.as_str(), "please" | "now" | "thanks")) {
+        request = &request[..request.len() - 1];
+    }
+    ASKS.contains(&request.join(" ").as_str())
 }
 
 // What the user heard of an answer they cut off: the sentences that finished, and about as much
@@ -243,11 +257,20 @@ impl Ear {
     // The session's final words, once: without the bot's echo at the front, and nothing at all
     // if the user only said "stop".
     pub fn take(&mut self, heard: &str) -> Option<String> {
+        self.take_answer(heard, false)
+    }
+
+    pub fn take_answer(&mut self, heard: &str, answering: bool) -> Option<String> {
         if std::mem::replace(&mut self.taken, true) {
             return None;
         }
         let text = self.own(heard);
-        (words(text).next().is_some() && !holding_only(text)).then(|| text.to_owned())
+        let negative = answering
+            && matches!(
+                words(text).collect::<Vec<_>>().join(" ").as_str(),
+                "no" | "nope" | "no please"
+            );
+        (words(text).next().is_some() && (negative || !holding_only(text))).then(|| text.to_owned())
     }
 
     // The user cut in with only "wait", "stop" or the like: a person would stop and hand the
@@ -429,14 +452,31 @@ mod tests {
     }
 
     #[test]
+    fn no_answers_a_question_and_still_stops_a_monologue() {
+        let mut ear = Ear::default();
+        assert_eq!(ear.take_answer("No.", true).as_deref(), Some("No."));
+        assert_eq!(ear.take_answer("No.", true), None);
+        ear.started();
+        assert_eq!(ear.take_answer("No.", false), None);
+    }
+
+    #[test]
     fn only_a_short_clear_ask_cancels_the_work() {
         for heard in
             ["Cancel the job.", "stop working", "OK, never mind", "abort", "cancel that please"]
         {
             assert!(cancels_work(heard), "{heard}");
         }
-        for heard in ["stop", "stop talking", "never mind the March ones, do April", "cancel items"]
-        {
+        for heard in [
+            "stop",
+            "stop talking",
+            "never mind the March ones, do April",
+            "cancel items",
+            "don't cancel the job",
+            "never mind the March ones",
+            "do not stop working",
+            "why did you stop working?",
+        ] {
             assert!(!cancels_work(heard), "{heard}");
         }
     }

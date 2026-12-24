@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState};
+use gpui_kit::component::speech::{SpeechError, SpeechEvent, SpeechState, SystemRecognizer};
 use gpui_kit::*;
 use numo_core::floor::{Decision, Floor, State, Turn};
 use numo_core::turn::{self, Act, Ear, Speech};
@@ -17,6 +17,7 @@ use numo_core::{Bot, Ended, Line, Status, Update, progress, prompts, smart_turn}
 
 use crate::audio::{Audio, RATE};
 use crate::chat::{Chat, Stage, home};
+use crate::transcribe::{Clip, Review};
 
 // A job still quiet after this long gets an "On it", so the user knows it's in hand, but at most
 // once in a while so it doesn't become a habit.
@@ -44,6 +45,8 @@ pub struct Call {
     pub started: Instant,
     // The mic and the voice, on one engine so the mic doesn't hear the bot.
     pub audio: Audio,
+    // The ring is playing, so nothing is heard yet.
+    pub ringing: bool,
     // A sentence is playing.
     playing: bool,
     // Everything said in this go, so the mic can tell its echo from the user cutting in.
@@ -64,6 +67,15 @@ pub struct Call {
     ear: Ear,
     // Whether the user is still holding the floor, or has finished their turn.
     floor: Floor,
+    review: Option<Review>,
+    // Bots and tools the user is likely to name.
+    names: Vec<String>,
+    pub local_only: bool,
+    // While checking, only the most recent test phrase is shown. Never sent to a job.
+    pub mic_check: Option<String>,
+    // First mic activity while the bot is speaking, before the words identify a cut-in.
+    overlap: Option<Instant>,
+    softened: bool,
     // The recognizer's current session, as a segment of the turn.
     segment: u64,
     // A quiet "mm-hm", made once per call, and whether it's playing.
@@ -82,9 +94,6 @@ pub struct Call {
     cancelling: bool,
     // How far into which reply line has been said, so words appear as they're spoken.
     shown: Option<(usize, usize)>,
-    // The floor was handed back after this cut-in, so it isn't handed back twice.
-    yielded: bool,
-    _yield: Option<Task<()>>,
     acked: Option<Instant>,
     // The voice is paused while it's unclear whether the user is cutting in.
     paused: bool,
@@ -97,6 +106,7 @@ pub struct Call {
     _ack: Option<Task<()>>,
     _voice: Option<Task<()>>,
     _tick: Option<Task<()>>,
+    _ring: Option<Task<()>>,
     _heard: Subscription,
 }
 
@@ -113,11 +123,20 @@ struct Clock {
     before: Duration,
     since: Option<Instant>,
     length: Duration,
+    envelope: Vec<f32>,
 }
 
 impl Clock {
-    fn start(length: Duration) -> Self {
-        Clock { before: Duration::ZERO, since: Some(Instant::now()), length }
+    fn start(samples: &[f32]) -> Self {
+        let length = Duration::from_secs_f32(samples.len() as f32 / RATE as f32);
+        let envelope = samples
+            .chunks(RATE as usize / 20)
+            .map(|chunk| {
+                let power = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32;
+                (power.sqrt() * 7.).min(1.)
+            })
+            .collect();
+        Clock { before: Duration::ZERO, since: Some(Instant::now()), length, envelope }
     }
 
     fn pause(&mut self, on: bool) {
@@ -146,6 +165,53 @@ pub enum Phase {
 }
 
 impl Call {
+    pub fn voice_level(&self) -> f32 {
+        if self.playing && !self.paused {
+            let at = (self.clock.played() * self.clock.envelope.len() as f32) as usize;
+            self.clock.envelope.get(at).copied().unwrap_or_default()
+        } else {
+            self.audio.level()
+        }
+    }
+
+    pub fn caption(&self) -> String {
+        self.floor.text()
+    }
+
+    pub fn reviewing(&self) -> bool {
+        self.review.as_ref().is_some_and(Review::waiting)
+    }
+
+    pub fn enhanced(&self) -> bool {
+        self.review.as_ref().is_some_and(Review::ready)
+    }
+
+    fn soften(&mut self, on: bool) {
+        if self.softened != on {
+            self.audio.soften(on);
+            self.softened = on;
+        }
+    }
+
+    fn reset_input(&mut self) {
+        self.soften(false);
+        self._finish = None;
+        self._score = None;
+        self.overlap = None;
+        if let Some(result) = &mut self.mic_check {
+            result.clear();
+        }
+        if let Some(review) = &mut self.review {
+            review.cancel();
+        }
+        self.floor.reset();
+        self.audio.clear_turn();
+        self.ear.started();
+        if std::mem::take(&mut self.cueing) {
+            self.audio.hush();
+        }
+    }
+
     pub fn phase(&self) -> Phase {
         if self.playing || self.preparing { Phase::Speaking } else { Phase::Listening }
     }
@@ -160,6 +226,7 @@ impl Call {
 
 impl Call {
     fn hush(&mut self) {
+        self.soften(false);
         self.audio.hush();
         (self.playing, self.preparing, self.paused, self._voice, self._hold) =
             (false, false, false, None, None);
@@ -217,6 +284,16 @@ fn ready(reply: &str, from: usize, done: bool) -> Option<(usize, String)> {
     Some((cut, spoken(&reply[from..cut])))
 }
 
+// Waits for a sound to end, but never for good if the Mac's audio changed under it.
+async fn wait_for(played: async_channel::Receiver<()>, most: Duration, cx: &mut AsyncApp) {
+    let start = Instant::now();
+    while start.elapsed() < most
+        && matches!(played.try_recv(), Err(async_channel::TryRecvError::Empty))
+    {
+        cx.background_executor().timer(Duration::from_millis(30)).await;
+    }
+}
+
 impl Drop for Call {
     fn drop(&mut self) {
         self.audio.close();
@@ -233,8 +310,26 @@ impl Chat {
         }
         self.end_call(cx);
         let (audio, trouble) = Audio::new(cx);
-        let hearing = cx.new(|cx| SpeechState::new(cx).input(audio.clone()));
-        // Leave the live captions in SpeechState exactly as heard.
+        let mut names: Vec<String> = ["Numo", "ChatGPT", "Codex", "Claude Code", "GitHub"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for name in self.bots.iter().map(|bot| bot.name.trim()).take(12) {
+            if !name.is_empty()
+                && name.len() <= 32
+                && !names.iter().any(|n| n.eq_ignore_ascii_case(name))
+            {
+                names.push(name.to_owned());
+            }
+        }
+        let recognizer = SystemRecognizer::new().expected_phrases(names.clone());
+        let hearing = cx.new(|cx| SpeechState::new(cx).input(audio.clone()).recognizer(recognizer));
+        let review = self
+            .open
+            .get(&bot)
+            .and_then(|open| open.job.as_ref())
+            .and_then(|_| Review::start(home().ok()?.join("models")));
+        // Apple drives quick interruptions. Each pause is reviewed independently.
         let heard = cx.subscribe(&hearing, |chat, _, event: &SpeechEvent, cx| match event {
             SpeechEvent::Started => {
                 if let Some(call) = &mut chat.call {
@@ -257,6 +352,7 @@ impl Chat {
             muted: false,
             started: Instant::now(),
             audio,
+            ringing: false,
             playing: false,
             saying: String::new(),
             now: String::new(),
@@ -267,6 +363,12 @@ impl Chat {
             preparing: false,
             ear: Ear::default(),
             floor: Floor::default(),
+            review,
+            names,
+            local_only: false,
+            mic_check: None,
+            overlap: None,
+            softened: false,
             segment: 0,
             cue: None,
             cueing: false,
@@ -278,8 +380,6 @@ impl Chat {
             cancelling: false,
             acked: None,
             shown: None,
-            yielded: false,
-            _yield: None,
             paused: false,
             _finish: None,
             _floor: None,
@@ -290,6 +390,7 @@ impl Chat {
             _ack: None,
             _voice: None,
             _tick: None,
+            _ring: None,
             _heard: heard,
         });
         // The call's clock moves on each second.
@@ -303,7 +404,15 @@ impl Chat {
                         && !call.audio.running()
                     {
                         call.hush();
+                        call.reset_input();
+                        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
                         call.trouble = call.audio.restart(cx).err().map(Into::into);
+                        if call.trouble.is_none()
+                            && !call.ringing
+                            && chat.open.get(&call.bot).is_some_and(|open| open.job.is_some())
+                        {
+                            chat.listen(cx);
+                        }
                     }
                     chat.call.is_some()
                 });
@@ -349,16 +458,59 @@ impl Chat {
             (call._tick, call._floor, call._cue) = (Some(tick), Some(floor), Some(cue));
             call._model = Some(model);
         }
-        // A demo bot can't answer, so there's nothing to listen for.
-        if self.open.get(&bot).is_some_and(|open| open.job.is_some()) {
-            self.listen(cx);
+        // The call rings once, and listening starts as it ends, so the mic never hears it.
+        let answers = self.open.get(&bot).is_some_and(|open| open.job.is_some());
+        if let Some(call) = &mut self.call {
+            call.audio.listen(false);
+            let rang = call.audio.play(&crate::tones::ring());
+            call.ringing = rang.is_some();
+            call._ring = Some(cx.spawn(async move |chat, cx| {
+                if let Some(rang) = rang {
+                    wait_for(rang, Duration::from_secs(4), cx).await;
+                }
+                _ = chat.update(cx, |chat, cx| {
+                    let Some(call) = chat.call.as_mut().filter(|call| call.bot == bot) else {
+                        return;
+                    };
+                    call.ringing = false;
+                    call.audio.listen(!call.muted);
+                    // A demo bot can't answer, so there's nothing to listen for.
+                    if answers {
+                        chat.listen(cx);
+                    }
+                    cx.notify();
+                });
+            }));
         }
         cx.notify();
     }
 
     pub fn end_call(&mut self, cx: &mut Context<Self>) {
-        if let Some(call) = self.call.take() {
+        if let Some(mut call) = self.call.take() {
             call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+            call.audio.listen(false);
+            call.hush();
+            // Lets go of the mic and the Mac's call mode once the hang-up sound has played. Taken
+            // out of the call, whose own end would cut the sound off.
+            let audio = std::mem::take(&mut call.audio);
+            match audio.play(&crate::tones::hang_up()) {
+                Some(played) => cx
+                    .spawn(async move |_, cx| {
+                        wait_for(played, Duration::from_secs(2), cx).await;
+                        audio.close();
+                    })
+                    .detach(),
+                None => audio.close(),
+            }
+            // Its picture stays a moment to fade out.
+            let fade = cx.spawn(async move |chat, cx| {
+                cx.background_executor().timer(Duration::from_millis(550)).await;
+                _ = chat.update(cx, |chat, cx| {
+                    chat.ended = None;
+                    cx.notify();
+                });
+            });
+            self.ended = Some((call.bot, call.started.elapsed().as_secs(), fade));
         }
         cx.notify();
     }
@@ -367,10 +519,14 @@ impl Chat {
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         call.muted = !call.muted;
+        // While it rings nothing is heard anyway, and answering looks at this.
+        if call.ringing {
+            return cx.notify();
+        }
         call.audio.listen(!call.muted);
         if call.muted {
-            (call._finish, call._hold) = (None, None);
-            call.floor.reset();
+            call._hold = None;
+            call.reset_input();
             call.pause(false);
             call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
         } else {
@@ -379,15 +535,44 @@ impl Chat {
         cx.notify();
     }
 
+    // Discard both recognizers' in-flight audio when crossing the test boundary.
+    pub fn check_mic(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = &mut self.call else { return };
+        if call.mic_check.is_none()
+            && (call.muted
+                || call.ringing
+                || call.trouble.is_some()
+                || call.waiting
+                || matches!(call.phase(), Phase::Speaking))
+        {
+            return;
+        }
+        call.mic_check = call.mic_check.is_none().then(String::new);
+        call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+        call.audio.listen(false);
+        call.reset_input();
+        if !call.muted {
+            call.audio.listen(true);
+            self.listen(cx);
+        }
+        cx.notify();
+    }
+
     // Tapping the bot while it talks cuts it off, and after a problem tries again.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
+        // Tapping while it rings answers at once.
+        if call.ringing {
+            return call.hush();
+        }
         call.cut |= matches!(call.phase(), Phase::Speaking);
         call.note_cut_off();
         call.hush();
         call.saying.clear();
         call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
         call.trouble = None;
+        call.local_only = false;
+        call.reset_input();
         self.listen(cx);
         cx.notify();
     }
@@ -405,21 +590,14 @@ impl Chat {
         self.mention(say, cx);
     }
 
-    // Cut off with only "wait" or "hold on", the bot stops and hands the floor back out loud, as a
-    // person would, instead of going quiet. A session is given when a timer asks, so a stale one
-    // does nothing, and nothing is said while the user is still talking.
-    fn hand_back(&mut self, session: Option<u64>, cx: &mut Context<Self>) {
+    // A bare "wait" has now committed. Don't talk over a correction still being checked.
+    fn hand_back(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
-        let heard = call.hearing.read(cx).transcript();
-        let stale = session.is_some_and(|session| session != call.ear.session());
-        let talking = session.is_some() && (call.audio.voice_now() || !call.ear.yields(&heard));
-        if call.yielded || stale || talking || !matches!(call.phase(), Phase::Listening) {
+        if call.muted || call.audio.voice_now() || !matches!(call.phase(), Phase::Listening) {
             return;
         }
-        call.yielded = true;
         const SAYS: [&str; 4] = ["Yeah, go on.", "Sorry, go ahead.", "Mm-hm, go on.", "Yes?"];
         let say = SAYS[call.started.elapsed().subsec_nanos() as usize % SAYS.len()];
-        call.saying += &format!("{say} ");
         call.queue.push_front(Said { text: say.into(), sound: None, upto: None });
         self.say_first(cx);
         cx.notify();
@@ -429,7 +607,7 @@ impl Chat {
     // the answer, so the job still ends with one.
     fn mention(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(call) = &self.call else { return };
-        let talking = !call.hearing.read(cx).transcript().is_empty();
+        let talking = call.floor.holding() || call.audio.voice_now();
         if !call.waiting || !matches!(call.phase(), Phase::Listening) || talking {
             return;
         }
@@ -450,11 +628,11 @@ impl Chat {
 
     fn listen(&mut self, cx: &mut Context<Self>) {
         match &self.call {
-            Some(call) if call.muted => {}
-            Some(call) if self.on_screen(call.bot) => {
+            Some(call) if !self.on_screen(call.bot) => self.end_call(cx),
+            Some(call) if call.muted || call.local_only => {}
+            Some(call) => {
                 call.hearing.update(cx, |hearing, cx| hearing.start(cx));
             }
-            Some(_) => self.end_call(cx),
             None => {}
         }
     }
@@ -471,6 +649,9 @@ impl Chat {
             return self.end_call(cx);
         }
         let Some(call) = &mut self.call else { return };
+        if call.muted {
+            return;
+        }
         match event {
             SpeechEvent::Partial(heard) => {
                 let speaking = matches!(call.phase(), Phase::Speaking);
@@ -480,20 +661,26 @@ impl Chat {
                 let now = call.started.elapsed();
                 if act == Act::Cut {
                     call.cut = true;
+                    if let Some(review) = &mut call.review {
+                        review.cancel();
+                    }
                     call.note_cut_off();
+                    call.floor.asked |= call.now.trim_end().ends_with('?');
                     call.hush();
                     call.saying.clear();
                     // The user has the floor now, with their first words kept.
+                    call.audio.start_turn(call.overlap.take());
                     call.floor.voice_on(now);
+                    if !call.audio.voice_now() {
+                        // Short words can finish before their first partial arrives.
+                        call.floor.voice_off(now);
+                    }
                     act = Act::Nothing;
-                    call.yielded = false;
-                    let session = call.ear.session();
-                    call._yield = Some(cx.spawn(async move |chat, cx| {
-                        cx.background_executor().timer(YIELD).await;
-                        _ = chat.update(cx, |chat, cx| chat.hand_back(Some(session), cx));
-                    }));
                 }
                 if !matches!(call.phase(), Phase::Speaking) {
+                    if !heard.is_empty() && !call.floor.holding() {
+                        call.audio.start_turn(None);
+                    }
                     call.floor.partial(heard, now);
                 }
                 match act {
@@ -512,16 +699,42 @@ impl Chat {
                     Act::Nothing | Act::Cut | Act::Wait(_) => {}
                 }
             }
-            SpeechEvent::Final(_) if matches!(call.phase(), Phase::Speaking) => self.listen(cx),
+            SpeechEvent::Final(text) if matches!(call.phase(), Phase::Speaking) => {
+                // A short interruption may arrive as a final without any partial.
+                if matches!(
+                    turn::cut_in(text, &call.saying, &call.now),
+                    turn::CutIn::Stop | turn::CutIn::Turn
+                ) {
+                    self.heard(&SpeechEvent::Partial(text.clone()), cx);
+                    if let Some(call) = &mut self.call {
+                        call.floor.segment(call.segment, text);
+                    }
+                }
+                self.listen(cx);
+            }
             SpeechEvent::Final(text) => {
                 call._finish = None;
+                if !call.floor.holding() && !text.is_empty() {
+                    call.audio.start_turn(None);
+                    call.floor.partial(text, call.started.elapsed());
+                }
                 // A final segment isn't the end of the turn, unless the floor says it is.
                 match call.floor.segment(call.segment, text) {
                     Some(turn) => self.send_turn(turn, cx),
                     None => self.listen(cx),
                 }
             }
-            SpeechEvent::Error(error) => call.trouble = Some(trouble(error).into()),
+            SpeechEvent::Error(SpeechError::Unsupported | SpeechError::Recognizer(_))
+                if call.review.as_ref().is_some_and(Review::available) =>
+            {
+                // An unavailable dictation pack must not disable local voice input.
+                // Explicit permission denials and microphone errors still stop listening.
+                call.local_only = true;
+            }
+            SpeechEvent::Error(error) => {
+                call.reset_input();
+                call.trouble = Some(trouble(error).into());
+            }
             _ => {}
         }
         cx.notify();
@@ -530,13 +743,29 @@ impl Chat {
     // The user's finished turn goes to the bot.
     fn send_turn(&mut self, turn: Turn, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
+        crate::audio::trace(format_args!(
+            "send turn, {} words",
+            turn.text.split_whitespace().count()
+        ));
         call.audio.clear_turn();
+        if std::mem::take(&mut call.cueing) {
+            call.audio.hush();
+        }
+        if let Some(review) = &mut call.review {
+            review.cancel();
+        }
+        if let Some(result) = &mut call.mic_check {
+            *result = turn.text;
+            self.listen(cx);
+            cx.notify();
+            return;
+        }
         {
-            let Some(text) = call.ear.take(&turn.text) else {
+            let Some(text) = call.ear.take_answer(&clean(&turn.text), turn.answering) else {
                 let back = call.cut && call.ear.yields(&turn.text);
                 self.listen(cx);
                 if back {
-                    self.hand_back(None, cx);
+                    self.hand_back(cx);
                 }
                 return;
             };
@@ -602,8 +831,26 @@ impl Chat {
     fn drive_floor(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
         let speaking = matches!(call.phase(), Phase::Speaking);
+        if call.local_only && !call.review.as_ref().is_some_and(Review::available) {
+            call.local_only = false;
+            call.reset_input();
+            call.trouble = Some(trouble(&SpeechError::Unsupported).into());
+            cx.notify();
+        }
+        if !call.muted
+            && !cx.reduce_motion()
+            && (call.playing || call.audio.level() > 0.05 || call.reviewing())
+        {
+            cx.notify();
+        }
         for (on, at) in call.audio.voice() {
-            if speaking || call.muted {
+            if speaking && on {
+                if call.local_only {
+                    call.ear.started();
+                }
+                call.overlap = Some(at);
+            }
+            if speaking || call.muted || call.trouble.is_some() {
                 continue;
             }
             let since = at.saturating_duration_since(call.started);
@@ -612,7 +859,13 @@ impl Chat {
                 continue;
             }
             if !call.floor.holding() {
-                call.audio.start_turn(at);
+                if call.local_only {
+                    call.ear.started();
+                }
+                call.audio.start_turn(Some(at));
+            }
+            if let Some(review) = &mut call.review {
+                review.cancel();
             }
             call.floor.voice_on(since);
             // The user going on stops a listening noise at once.
@@ -620,15 +873,71 @@ impl Chat {
                 call.audio.hush();
             }
         }
-        if speaking {
+        if call.muted || call.trouble.is_some() {
             return;
+        }
+        if speaking {
+            // Apple normally handles interruptions immediately. Let the local model hear a
+            // short word Apple missed, including when Dictation isn't available.
+            let Some(start) = call.overlap else { return };
+            let live = call.audio.voice_now();
+            let age = start.elapsed();
+            let clear = call.audio.echo_cancelled();
+            call.soften(
+                clear
+                    && live
+                    && call.audio.level() > 0.25
+                    && (Duration::from_millis(160)..Duration::from_secs(2)).contains(&age),
+            );
+            if (clear || call.local_only)
+                && (!live || age >= Duration::from_millis(750))
+                && let Some(review) = &mut call.review
+                && let Some(text) =
+                    review.poll(Clip::Overlap(start, live), || Some(call.audio.overlap(start)))
+                && matches!(
+                    turn::cut_in(&text, &call.saying, &call.now),
+                    turn::CutIn::Stop | turn::CutIn::Turn
+                )
+            {
+                self.heard(&SpeechEvent::Partial(text.into()), cx);
+            }
+            return;
+        }
+        let now = call.started.elapsed();
+        let pause = call.floor.paused_for(now).unwrap_or_default();
+        if pause >= Duration::from_millis(150)
+            && let Some(review) = &mut call.review
+        {
+            let generation = call.floor.generation();
+            let reviewed = review.poll(Clip::Turn(generation), || call.audio.recording());
+            if reviewed.is_some() {
+                crate::audio::trace(format_args!(
+                    "transcript checked, pause {} ms",
+                    pause.as_millis()
+                ));
+            }
+            if let Some(text) = reviewed
+                && prefer_review(&call.floor.captions(), &text)
+            {
+                let text = keep_names(&call.floor.captions(), &spelled(&text), &call.names);
+                call.floor.revise(generation, text);
+                cx.notify();
+            }
         }
         // A reply that came while the user was mid-thought waits until they're done.
         if !call.floor.holding() && !call.queue.is_empty() && !call.cueing {
             return self.say_first(cx);
         }
-        match call.floor.tick(call.started.elapsed()) {
-            Decision::Finish => self.finish(cx),
+        let holding = call.floor.holding();
+        let pending = call.reviewing();
+        if call.cut && !pending && pause >= YIELD && call.ear.yields(&call.floor.text()) {
+            return self.send_now(cx);
+        }
+        match call.floor.tick_while_reviewing(now, pending) {
+            Decision::Finish => {
+                crate::audio::trace(format_args!("finish, pause {} ms", pause.as_millis()));
+                self.finish(cx)
+            }
             Decision::Cue => {
                 if let Some(cue) = &call.cue {
                     call.cueing = call.audio.play(cue).is_some();
@@ -653,13 +962,28 @@ impl Chat {
                     });
                 }));
             }
-            Decision::Wait => {}
+            Decision::Wait => {
+                if holding && call.floor.state() == State::Idle {
+                    call.audio.clear_turn();
+                }
+            }
         }
     }
 
     // The turn is over: the recognizer's final words end it, or what was heard if they don't come.
     fn finish(&mut self, cx: &mut Context<Self>) {
         let Some(call) = &mut self.call else { return };
+        if call.floor.checked() || call.local_only {
+            // Dictation may have added a late correction while we waited for the floor.
+            let captions = call.floor.captions();
+            if let Some(mut turn) = call.floor.take() {
+                if !captions.is_empty() && !prefer_review(&captions, &turn.text) {
+                    turn.text = captions;
+                }
+                call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
+                return self.send_turn(turn, cx);
+            }
+        }
         call.hearing.update(cx, |hearing, cx| hearing.stop(cx));
         call._finish = Some(cx.spawn(async move |chat, cx| {
             cx.background_executor().timer(Duration::from_millis(1500)).await;
@@ -801,7 +1125,7 @@ impl Chat {
             return;
         }
         call.spoke = true;
-        call.saying += &format!("{text} ");
+        crate::audio::trace(format_args!("reply sentence queued"));
         call.queue.push_back(Said { text, sound: None, upto });
         if matches!(call.phase(), Phase::Listening) && !call.floor.holding() {
             self.listen(cx);
@@ -845,6 +1169,10 @@ impl Chat {
         let Some(said) = call.queue.pop_front() else {
             // Words heard over the bot are only its echo, unless the user started talking as it
             // finished: then they're kept and sent after a pause.
+            call.soften(false);
+            if let Some(review) = &mut call.review {
+                review.cancel();
+            }
             let heard = call.hearing.read(cx).transcript();
             let kept = call.ear.speech_ended(&heard, &call.saying);
             // After a question, a short "yeah" is an answer to it.
@@ -852,6 +1180,8 @@ impl Chat {
             call.saying.clear();
             call.now.clear();
             if !kept {
+                call.overlap = None;
+                call.audio.clear_turn();
                 call.hearing.update(cx, |hearing, cx| hearing.cancel(cx));
             }
             // It keeps listening while the bot works, so the user can add to the job.
@@ -859,6 +1189,7 @@ impl Chat {
             // The user started as the bot finished: their turn has begun.
             if kept && let Some(call) = &mut self.call {
                 let now = call.started.elapsed();
+                call.audio.start_turn(call.overlap.take());
                 call.floor.voice_on(now);
                 call.floor.partial(&heard, now);
                 if !call.audio.voice_now() {
@@ -921,8 +1252,11 @@ impl Chat {
         let call = self.call.as_mut()?;
         let samples = sound.ok()?.samples;
         let heard = call.audio.play(&samples)?;
+        crate::audio::trace(format_args!("playing reply audio"));
+        // A queued sentence can't be echo before the speaker has played it.
+        call.saying += &format!("{} ", call.now);
         call.playing = true;
-        call.clock = Clock::start(Duration::from_secs_f32(samples.len() as f32 / RATE as f32));
+        call.clock = Clock::start(&samples);
         // A voice that's ready while the user may be cutting in waits paused.
         if call.ear.held() {
             call.pause(true);
@@ -1086,7 +1420,7 @@ fn wave(file: &[u8]) -> &[u8] {
 }
 
 // 16-bit little-endian sound as the engine's samples.
-fn samples(pcm: &[u8]) -> Vec<f32> {
+pub(crate) fn samples(pcm: &[u8]) -> Vec<f32> {
     pcm.as_chunks::<2>()
         .0
         .iter()
@@ -1249,8 +1583,118 @@ fn trouble(error: &SpeechError) -> String {
     }
 }
 
+// A second pass may recover missing speech, but never silently drop a negation or
+// substitute an abbreviated ending for a longer request.
+fn prefer_review(caption: &str, review: &str) -> bool {
+    let (caption, review) = (&*spelled(caption), &*spelled(review));
+    let words = |text: &str| text.split_whitespace().count();
+    if words(review) * 2 < words(caption) || clean(review).is_empty() {
+        return false;
+    }
+    let restrictions = |text: &str| {
+        let mut counts = [0u32; 4];
+        for word in text.split_whitespace() {
+            let word =
+                word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().replace('’', "'");
+            match word.as_str() {
+                "only" => counts[1] += 1,
+                "except" => counts[2] += 1,
+                "without" => counts[3] += 1,
+                "no" | "nope" | "not" | "never" | "cannot" => counts[0] += 1,
+                other if other.ends_with("n't") => counts[0] += 1,
+                _ => {}
+            }
+        }
+        counts
+    };
+    if restrictions(caption)
+        .into_iter()
+        .zip(restrictions(review))
+        .any(|(before, after)| before > after)
+    {
+        return false;
+    }
+    !turn::cancels_work(review) || turn::cancels_work(caption)
+}
+
+// Only Apple is told which names to expect. One it heard replaces a near miss in the second
+// reading, so "codecs" is "Codex" again.
+fn keep_names(caption: &str, review: &str, names: &[String]) -> String {
+    let bare = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let mut out: Vec<String> = review.split_whitespace().map(str::to_owned).collect();
+    let has = |words: &[String], name: &str| words.iter().any(|word| bare(word) == name);
+    for name in names.iter().filter(|name| name.len() >= 4 && !name.contains(' ')) {
+        let low = name.to_lowercase();
+        if has(&out, &low) || !caption.split_whitespace().any(|word| bare(word) == low) {
+            continue;
+        }
+        let near = out.iter().position(|word| {
+            let word = bare(word);
+            word.chars().next() == low.chars().next()
+                && !caption.split_whitespace().any(|said| bare(said) == word)
+                && edits(&word, &low) <= 2
+        });
+        if let Some(at) = near {
+            let word = out[at].clone();
+            out[at] = word.replace(word.trim_matches(|c: char| !c.is_alphanumeric()), name);
+        }
+    }
+    out.join(" ")
+}
+
+// How many letters to change, add or drop to turn one word into the other.
+fn edits(from: &str, to: &str) -> usize {
+    let to: Vec<char> = to.chars().collect();
+    let mut row: Vec<usize> = (0..=to.len()).collect();
+    for (i, a) in from.chars().enumerate() {
+        let mut diagonal = std::mem::replace(&mut row[0], i + 1);
+        for (j, b) in to.iter().enumerate() {
+            let next = (diagonal + usize::from(a != *b)).min(row[j] + 1).min(row[j + 1] + 1);
+            diagonal = std::mem::replace(&mut row[j + 1], next);
+        }
+    }
+    row[to.len()]
+}
+
+// Letters said one by one become the word they spell: "R-I-G-H-T" or "R I G H T" is "RIGHT".
+fn spelled(text: &str) -> String {
+    fn flush(run: &mut Vec<&str>, out: &mut Vec<String>) {
+        let letters: String =
+            run.iter().flat_map(|word| word.chars()).filter(|c| c.is_alphabetic()).collect();
+        if letters.chars().count() >= 3 {
+            let end = run.last().map_or("", |word| word.trim_start_matches(char::is_alphabetic));
+            let end = end.rsplit(char::is_alphabetic).next().unwrap_or_default();
+            out.push(letters.to_uppercase() + end.trim_matches(['-', ',']));
+        } else {
+            out.extend(run.iter().map(|word| word.to_string()));
+        }
+        run.clear();
+    }
+    let single = |part: &str| {
+        let mut chars = part.chars();
+        chars.next().is_some_and(char::is_alphabetic) && chars.next().is_none()
+    };
+    let (mut out, mut run) = (Vec::new(), Vec::new());
+    for word in text.split_whitespace() {
+        let body = word.trim_end_matches([',', '.', '?', '!', '-']);
+        if !body.is_empty() && body.split(['-', '.']).all(single) {
+            run.push(word);
+            // A sentence that ends here isn't joined to the next.
+            if word.ends_with(['?', '!']) {
+                flush(&mut run, &mut out);
+            }
+        } else {
+            flush(&mut run, &mut out);
+            out.push(word.to_owned());
+        }
+    }
+    flush(&mut run, &mut out);
+    out.join(" ")
+}
+
 // Leave ambiguous words like "like" and "well" for the bot to interpret.
 fn clean(text: &str) -> String {
+    let text = &*spelled(text);
     let mut out = String::new();
     let mut previous = "";
     let mut quoted = false;
@@ -1297,7 +1741,10 @@ fn spoken(reply: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ready, refusal, samples, speech_request, spoken, tail, voice_name, wave};
+    use super::{
+        edits, keep_names, ready, refusal, samples, speech_request, spelled, spoken, tail,
+        voice_name, wave,
+    };
 
     // Cuts a streaming reply into pieces the way a call reads it out.
     fn pieces(reply: &str) -> Vec<String> {
@@ -1310,6 +1757,35 @@ mod tests {
         }
         said.extend(ready(reply, from, true).map(|(_, piece)| piece));
         said.into_iter().filter(|piece| !piece.trim().is_empty()).collect()
+    }
+
+    #[test]
+    fn a_name_apple_heard_survives_the_second_reading() {
+        let names = ["Numo", "Codex", "Claude Code", "Bank"].map(str::to_owned);
+        for (caption, review, kept) in [
+            ("ask codex to check", "Ask codecs to check.", "Ask Codex to check."),
+            ("hey Numo stop", "Hey, Nemo, stop.", "Hey, Numo, stop."),
+            ("compare the codecs", "Compare the codecs.", "Compare the codecs."),
+            ("tell bank the codex", "Tell Bank the codex.", "Tell Bank the codex."),
+            ("the bank is back", "The band is back.", "The Bank is back."),
+        ] {
+            assert_eq!(keep_names(caption, review, &names), kept);
+        }
+        assert_eq!(edits("kitten", "sitting"), 3);
+    }
+
+    #[test]
+    fn letters_said_one_by_one_become_the_word() {
+        for (said, meant) in [
+            ("it's R-I-G-H-T, not W-R-I-T-E.", "it's RIGHT not WRITE."),
+            ("spell it K U D I please", "spell it KUDI please"),
+            ("K, U, D, I.", "KUDI."),
+            ("I have a plan", "I have a plan"),
+            ("the U.S. team and an A I bot", "the U.S. team and an A I bot"),
+            ("a well-known e-mail", "a well-known e-mail"),
+        ] {
+            assert_eq!(spelled(said), meant);
+        }
     }
 
     #[test]
@@ -1394,6 +1870,18 @@ mod tests {
         let reply =
             "## Found\n\n- **March** has `three`\n| File | Total |\n|---|---|\n```\nls\n```\nDone.";
         assert_eq!(spoken(reply), "Found March has three Done.");
+    }
+
+    #[test]
+    fn a_review_must_not_truncate_or_reverse_a_request() {
+        use super::prefer_review;
+        assert!(prefer_review("in bend", "improve it"));
+        assert!(prefer_review("", "Which folder is it in?"));
+        assert!(!prefer_review("I don’t want you to send it", "I want you to send it"));
+        assert!(!prefer_review("Only do the March ones", "Do the March ones"));
+        assert!(!prefer_review("Only review, don't write", "Only review and write"));
+        assert!(!prefer_review("please check the receipts for April", "For April."));
+        assert!(!prefer_review("Can you explain the job?", "Cancel the job."));
     }
 
     #[test]
