@@ -505,6 +505,7 @@ mod tests {
         assert!(batch.undone);
         assert_eq!(folder.list("", 1).unwrap(), before);
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "old");
+        drop(record);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -537,6 +538,7 @@ mod tests {
         assert_eq!(now(), "fn a() {\n    10\n}\nfn b() {\n    20\n}\n");
         undo(&mut batch, &backups).unwrap();
         assert_eq!(now(), code);
+        drop(record);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -566,6 +568,7 @@ mod tests {
             );
             assert_eq!(folder.list("", 1).unwrap(), before);
         }
+        drop(record);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -585,6 +588,7 @@ mod tests {
         assert!(undo(&mut batch, &backups).is_err());
         assert!(root.join("b.txt").exists() && !batch.undone);
         assert_eq!(fs::read_to_string(root.join("sheet.csv")).unwrap(), "edited by the user");
+        drop(record);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -618,6 +622,7 @@ mod tests {
         let seen = check(&folder, &changes).unwrap();
         apply(&folder, &backups, "", changes, &seen, &|_| Ok(())).unwrap();
         assert_eq!(fs::read_to_string(root.join("totals.csv")).unwrap(), "new");
+        drop(record);
         fs::remove_dir_all(base).unwrap();
     }
 
@@ -708,6 +713,7 @@ mod tests {
         assert_eq!((line, kept), (0, journal[3].clone()), "the journal holds the latest");
         record.end_journal(0).unwrap();
         assert!(record.journal(0).unwrap().is_none());
+        drop(record);
         fs::remove_dir_all(base).unwrap();
     }
 }
