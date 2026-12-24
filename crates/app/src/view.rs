@@ -1,7 +1,7 @@
 use std::{path::Path, time::Duration};
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, TitleBar,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     clipboard::Clipboard,
     h_flex,
@@ -657,7 +657,7 @@ impl Chat {
                 .rounded(PILL)
                 .h(px(34.))
                 .px_3()
-                .icon(assets::IconName::PhoneOff)
+                .child(Icon::empty().path(crate::HANG_UP).size_5().text_color(white()))
                 .tooltip("End call")
                 .on_click(cx.listener(|chat, _, _, cx| chat.end_call(cx))),
         );
@@ -1395,6 +1395,46 @@ fn greeting(open: &OpenBot, leads: bool, cx: &mut Context<Chat>) -> impl IntoEle
 }
 
 // Overshoots a little before settling.
+// The step being worked on: its letters rise in one after another, then a light keeps sweeping
+// across them until the step is done.
+fn live_note(key: String, text: String, cx: &App) -> Div {
+    let (dim, bright) = (cx.theme().muted_foreground, cx.theme().foreground);
+    let letters: Vec<String> =
+        text.chars().map(|c| if c == ' ' { '\u{a0}' } else { c }.to_string()).collect();
+    let width = letters.len() as f32;
+    let sweep = Animation::new(Duration::from_millis(1800)).repeat();
+    let row =
+        h_flex().flex_wrap().with_animation(SharedString::from(format!("{key}-sweep")), sweep, {
+            let key = key.clone();
+            move |row, time| {
+                let at = time * (width + 12.) - 6.;
+                row.children(letters.iter().enumerate().map(|(i, letter)| {
+                    let glow = (1. - (i as f32 - at).abs() / 4.).max(0.);
+                    let delay = i as f32 * 0.02;
+                    let rise = Animation::new(Duration::from_secs_f32(0.28 + delay));
+                    div()
+                        .relative()
+                        .text_color(mix(dim, bright, glow))
+                        .child(letter.clone())
+                        .with_animation(
+                            SharedString::from(format!("{key}-{i}")),
+                            rise,
+                            move |letter, time| {
+                                let shown = ((time * (0.28 + delay) - delay) / 0.28).clamp(0., 1.);
+                                letter.top(px(5. * (1. - ease_out_back(shown)))).opacity(shown)
+                            },
+                        )
+                }))
+            }
+        });
+    div().min_w_0().px_3().py_1().text_sm().child(row)
+}
+
+fn mix(from: Hsla, to: Hsla, by: f32) -> Hsla {
+    let at = |a: f32, b: f32| a + (b - a) * by;
+    Hsla { h: at(from.h, to.h), s: at(from.s, to.s), l: at(from.l, to.l), a: at(from.a, to.a) }
+}
+
 fn ease_out_back(time: f32) -> f32 {
     let lift = 1.4;
     1. + (lift + 1.) * (time - 1.).powi(3) + lift * (time - 1.).powi(2)
@@ -1668,8 +1708,22 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
                 }))
             }
         }
+        Line::Note(text)
+            if index + 1 == open.lines.len() && open.working && !cx.reduce_motion() =>
+        {
+            live_note(format!("note-{id}-{index}"), text, cx)
+        }
         Line::Note(text) => quiet(text),
         Line::Reply(text) => {
+            // On a call, a reply shows as it's said, not ahead of the voice.
+            let said = chat.read(cx).call.as_ref().filter(|call| call.bot == id);
+            let text = match said.and_then(|call| call.shown(index)) {
+                Some(upto) => text.get(..upto).unwrap_or(&text).to_owned(),
+                None => text,
+            };
+            if text.trim().is_empty() {
+                return Empty.into_any_element();
+            }
             let key = SharedString::from(format!("reply-{id}-{index}"));
             reply(key, text, cx)
         }

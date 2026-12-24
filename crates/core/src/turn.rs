@@ -16,6 +16,22 @@ const STOP: &[&str] = &[
     "stop", "wait", "no", "nope", "actually", "hold", "hang", "pause", "quiet", "shush", "enough",
     "cancel", "sorry", "hey",
 ];
+// With a stop word, these still only ask the bot to hold on: "hold on", "one sec", "give me a moment".
+const HOLDING: &[&str] = &[
+    "on", "a", "sec", "second", "moment", "minute", "me", "give", "one", "just", "please", "uh",
+    "um", "oh",
+];
+const FILLERS: &[&str] = &["a", "me", "just", "please", "uh", "um", "oh", "on", "one", "give"];
+
+// Only a request to stop or hold on, with nothing else to act on.
+fn holding_only(text: &str) -> bool {
+    let all: Vec<_> = words(text).collect();
+    let fits = |word: &String| STOP.contains(&word.as_str()) || HOLDING.contains(&word.as_str());
+    !all.is_empty()
+        && all.iter().all(fits)
+        && !all.iter().all(|word| FILLERS.contains(&word.as_str()))
+}
+
 // Listening noises. A nod while the bot talks isn't a turn, unless the bot just asked something.
 const NODS: &[&str] = &[
     "yeah", "yes", "yep", "yup", "ok", "okay", "mm", "mhm", "mm-hm", "mm-hmm", "uh-huh", "hmm",
@@ -230,16 +246,21 @@ impl Ear {
         if std::mem::replace(&mut self.taken, true) {
             return None;
         }
-        let text = match &self.echo {
+        let text = self.own(heard);
+        (words(text).next().is_some() && !holding_only(text)).then(|| text.to_owned())
+    }
+
+    // The user cut in with only "wait", "stop" or the like: a person would stop and hand the
+    // floor back, not go quiet.
+    pub fn yields(&self, heard: &str) -> bool {
+        holding_only(self.own(heard))
+    }
+
+    fn own<'a>(&self, heard: &'a str) -> &'a str {
+        match &self.echo {
             Some(said) => without_echo(heard, said),
             None => heard.trim(),
-        };
-        let mut all = words(text).peekable();
-        all.peek()?;
-        if all.all(|word| STOP.contains(&word.as_str())) {
-            return None;
         }
-        Some(text.to_owned())
     }
 }
 
@@ -372,6 +393,22 @@ mod tests {
         assert!(!ear.speech_ended("a spreadsheet", SAID));
         assert!(ear.speech_ended("a spreadsheet yes please", SAID));
         assert_eq!(ear.take("a spreadsheet yes please").as_deref(), Some("yes please"));
+    }
+
+    #[test]
+    fn a_bare_stop_hands_the_floor_back_and_words_do_not() {
+        let saying = "I found three receipts from March";
+        let speech = || Some(Speech { said: saying, now: saying });
+        let mut ear = Ear::default();
+        assert_eq!(ear.partial("wait", speech()), Act::Cut);
+        assert!(ear.yields("wait"));
+        assert!(ear.yields("hold on, sorry"));
+        assert!(ear.yields("I found three wait"));
+        assert!(!ear.yields("wait, use the April ones"));
+        assert!(!ear.yields("I found three"));
+        assert!(ear.yields("one sec") && ear.yields("give me a moment"));
+        assert!(!ear.yields("") && !ear.yields("um") && !ear.yields("give me the total"));
+        assert_eq!(ear.take("hold on"), None);
     }
 
     #[test]
