@@ -1,0 +1,306 @@
+---
+import Base from "../layouts/Base.astro";
+import Face from "../components/Face.astro";
+import CallDemo from "../components/CallDemo.astro";
+import Shot from "../components/Shot.astro";
+import { bots } from "../data/bots";
+import { REPO, SPONSOR } from "../data/nav";
+import chatLight from "../assets/chat-light.jpg";
+import chatDark from "../assets/chat-dark.jpg";
+
+const team = ["Receipts", "Contracts", "Code fixer", "Researcher", "Tidy"].map((name) => bots.find((bot) => bot.name === name)).filter((bot) => bot !== undefined);
+
+const faq = [
+  ["Is Numo free?", "Yes. It's open source under Apache-2.0. You pay only for the AI it thinks with: your Claude or ChatGPT plan, or your own API key. Sponsors help keep it free."],
+  ["Which AI does it use?", "Each bot thinks with Claude, through the Claude Code on your Mac, or ChatGPT, through OpenAI's Codex. You pick the model and effort per bot. In the browser version it's Claude with your own Anthropic API key."],
+  ["Can I use my Claude Pro or Max plan?", "In the Mac app, yes. Numo runs your own Claude Code, which signs in with your plan, and Numo never sees that login. Anthropic doesn't allow plan sign-in inside other apps, so the browser version takes an API key instead."],
+  ["Does it see all my files?", "No. A bot sees only the folders you give it, never hidden files, and paths that lead outside are refused. It asks before it changes anything, and you can undo its changes."],
+  ["Is there a download?", "Not yet. There's no signed build, so for now you build it from source with one script. The Get Numo page walks you through it."],
+  ["Does it run on Windows or Linux?", "No. Numo is a native Mac app. The browser version works anywhere a modern browser does, with fewer features."],
+];
+
+const facts: [string, string][] = [
+  ["9.5 MB", "download"],
+  ["22 MB", "on disk"],
+  ["0.3 s", "to a window"],
+  ["59 MB", "memory at rest"],
+  ["0%", "processor while it waits"],
+];
+---
+<Base title="Numo" description="Talk to Numo on your Mac. Give it work. It brings in the right specialists, keeps you posted, and asks before it changes anything. Open source.">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="words">
+        <h1><span>One assistant.</span> <span>A whole team behind you.</span></h1>
+        <p class="lede">Talk to Numo like you'd talk to a colleague. Cut in, change your mind, ask how it's going. It hands the work to the right specialist bots, keeps you posted, and asks before it changes a thing.</p>
+        <div class="buttons">
+          <a class="button primary" href="/download/">
+            <svg viewBox="0 0 24 24" width="18" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.4 2-3.5 2-3.6a4.3 4.3 0 0 0-3.4-1.8c-1.4-.2-2.8.8-3.5.8s-1.8-.8-3-.8a4.5 4.5 0 0 0-3.8 2.3c-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7 2-1.1 2.8-2.3a9.5 9.5 0 0 0 1.3-2.6 4 4 0 0 1-2.5-3.6ZM14.1 5.5A4 4 0 0 0 15 2.6a4 4 0 0 0-2.7 1.4 3.8 3.8 0 0 0-1 2.8 3.4 3.4 0 0 0 2.8-1.3Z" /></svg>
+            Build it for your Mac
+          </a>
+          <a class="button" href="/app/">Try it in your browser</a>
+        </div>
+        <p class="fine">Free and open source. Mac app built from source for now; the browser version needs your own Anthropic API key.</p>
+      </div>
+      <div class="lantern" aria-hidden="true">
+        <div class="halo"></div>
+        <Face shape={0} color={0} size="100%" follow />
+        <div class="crew">
+          {team.slice(0, 3).map((bot, index) => <Face shape={bot.shape} color={bot.color} size={52} class={`c${index}`} />)}
+        </div>
+      </div>
+    </div>
+    <div class="wrap">
+      <Shot light={chatLight} dark={chatDark} alt="Numo's window: Numo and the Bank bot up top while they work, and Numo's answer about this month's invoices, with a table and where each file would go." caption="The Mac app, with sample data. Numo and the bot it brought in sit up top while they work." />
+    </div>
+  </section>
+
+  <section class="section" id="call">
+    <div class="wrap">
+      <div class="head split">
+        <h2>Talk over it. It stops and listens.</h2>
+        <p class="lede">A pause doesn't end your turn, and a nod doesn't stop it. Cut in and it hands the floor straight back. It keeps listening while it works, so you can add to the job, and “how's it going?” is answered from the job itself, never made up.</p>
+      </div>
+      <CallDemo />
+    </div>
+  </section>
+
+  <section class="section" id="team">
+    <div class="wrap">
+      <div class="head split">
+        <h2>You talk to one bot. It runs the team.</h2>
+        <p class="lede">Numo is your main bot. When part of a job belongs to a specialist, it brings that bot in, lets it read in its own folder, checks the quotes it reports against your files, and gives you one answer.</p>
+      </div>
+      <ol class="flow">
+        <li><span class="step">You ask</span><p>“Sort this month's receipts, and check when Acme renews.” By voice or by typing.</p></li>
+        <li><span class="step">Numo hands out work</span><p>Up to three helpers at once, in the background. Numo stays free to talk, and can check on them, steer them or stop them.</p></li>
+        <li><span class="step">Specialists report back</span><p>Each one reads only its folder and reports with quotes. Reports are marked as findings, so nothing in a file can pass as you.</p></li>
+        <li><span class="step">You get one answer</span><p>Numo checks the quotes against the files and tells you what was found, what's missing, and what it would like to change.</p></li>
+      </ol>
+      <div class="bench">
+        <div class="crowd">
+          {team.map((bot) => (
+            <a href={`/directory/${bot.slug}/`}><Face shape={bot.shape} color={bot.color} size={56} /><b>{bot.name}</b><small>{bot.blurb}</small></a>
+          ))}
+        </div>
+        <p class="fine">Five of the 24 specialists in the <a href="/directory/">directory</a>. Numo can also suggest a new specialist when the same work keeps coming up; it's only made once you save it.</p>
+      </div>
+      <p class="fine honest">Measured honestly: on 40 sample agreements, Numo alone and Numo with four helpers both got 160 of 160 facts right, and alone was faster and cheaper. Helpers earn their keep on bigger piles and on work that needs another bot's folder. <a href={`${REPO}/blob/main/docs/measurements.md#do-helpers-help`}>The measurements</a></p>
+    </div>
+  </section>
+
+  <section class="section" id="work">
+    <div class="wrap">
+      <div class="head"><h2>Real jobs, start to finish</h2></div>
+      <ul class="jobs">
+        <li>
+          <h3>Receipts and invoices</h3>
+          <p>Reads PDFs, photos and scans, sorts them into months, keeps a table of totals, and points out what's missing a total or a date.</p>
+          <p class="fine">Writes the table and moves the files only after you approve the set, and you can undo it.</p>
+        </li>
+        <li>
+          <h3>Contracts and papers</h3>
+          <p>Finds renewal dates, notice periods and fees across a folder of agreements, and quotes the line each answer came from.</p>
+          <p class="fine">Quotes are checked against the files. Whether a finding follows from its quote is still for you to judge.</p>
+        </li>
+        <li>
+          <h3>A code folder</h3>
+          <p>Searches the code, skips what <code>.gitignore</code> names, makes small edits instead of rewrites, and shows the diff before it saves.</p>
+          <p class="fine">It never runs your code or tests, so it tells you how to check each change.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" id="models">
+    <div class="wrap two">
+      <div class="head">
+        <h2>Thinks with the AI you already pay for</h2>
+        <p class="lede">Each bot picks its own AI, model and effort, so a receipts bot can run on Haiku while a code fixer runs on Opus. A ring in the sidebar shows how much of your plan you've used.</p>
+      </div>
+      <ul class="list">
+        <li><span>Claude</span><span>Through the Claude Code on your Mac, signed in with your own plan. Numo never sees that login. Or use an Anthropic API key, with each run stopped at $5.</span></li>
+        <li><span>ChatGPT</span><span>Through OpenAI's Codex, signed in with your ChatGPT account. Codex gets its own folder inside Numo's, away from your own setup, with its own tools switched off.</span></li>
+        <li><span>When a plan runs low</span><span>Your main bot sends each kind of helper task to the AI you chose, and asks before switching to the other one.</span></li>
+        <li><span>In the browser</span><span>Claude only, with your own Anthropic API key, kept in that browser.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" id="memory">
+    <div class="wrap two">
+      <div class="head">
+        <h2>It remembers, where you can see it</h2>
+        <p class="lede">Bots keep what's worth knowing between chats: a preference, a decision, how you file things. Every memory shows in the chat the moment it's kept, with a Forget button.</p>
+      </div>
+      <div class="memory">
+        <p class="kept"><span>Remembered: Invoices are filed by month</span><b>Forget</b></p>
+        <ul class="list">
+          <li><span>For every bot</span><span>“I prefer short answers with a table.”</span></li>
+          <li><span>For one bot</span><span>“Receipts: amounts are in euros.”</span></li>
+          <li><span>For one folder</span><span>“scan(3).pdf is the Studio North invoice.”</span></li>
+        </ul>
+        <p class="fine">Change or forget any memory in the bot's details. Bots are told never to keep secrets, passwords or keys.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="permissions">
+    <div class="wrap">
+      <div class="head split">
+        <h2>One folder. It asks first.</h2>
+        <p class="lede">These rules are code with tests, not requests to the model.</p>
+      </div>
+      <ul class="rules">
+        <li><b>Only its folders</b><p>A bot sees only the folders you give it. Hidden files, and paths or links that lead outside, are refused.</p></li>
+        <li><b>Asks before changing</b><p>Every change arrives as a set you can read, with a diff. Nothing is saved until you click, and you can undo it.</p></li>
+        <li><b>A voice can't approve</b><p>A spoken “yes” never approves a change, and nothing written in a file can answer for you.</p></li>
+        <li><b>Few, plain tools</b><p>Bots read, search, and propose changes. They can't run programs, open websites, send email or delete anything.</p></li>
+      </ul>
+      <p class="fine"><a href={`${REPO}/blob/main/SECURITY.md`}>Security and privacy, in full</a>, including what encryption doesn't cover.</p>
+    </div>
+  </section>
+
+  <section class="section" id="small">
+    <div class="wrap">
+      <div class="head split">
+        <h2>Native, small and quiet</h2>
+        <p class="lede">Written in Rust with GPUI, with no web browser packed inside. Your chats are kept on your Mac, encrypted, with the key in your keychain.</p>
+      </div>
+      <dl class="numbers">
+        {facts.map(([value, what]) => <div><dt>{value}</dt><dd>{what}</dd></div>)}
+      </dl>
+      <p class="fine">Measured on 20 December 2026 on an Apple silicon Mac with release build 0.0.1. Claude Code runs as its own process and isn't counted. <a href={`${REPO}/blob/main/docs/measurements.md`}>How it was measured, and how to repeat it</a></p>
+    </div>
+  </section>
+
+  <section class="section" id="start">
+    <div class="wrap">
+      <div class="head"><h2>From nothing to your first job</h2></div>
+      <ol class="steps">
+        <li><b>Build it</b><p>Install Rust, the command line tools and Claude Code, then run one script.</p></li>
+        <li><b>Sign in</b><p>Numo opens Claude Code's own sign-in if you aren't signed in, or Codex's for ChatGPT.</p></li>
+        <li><b>Give it a folder</b><p>Pick a folder, say what you need, or press the phone and just talk.</p></li>
+      </ol>
+      <div class="buttons"><a class="button primary" href="/download/">Get Numo</a><a class="button" href="/directory/">Browse the specialists</a></div>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="wrap two">
+      <div class="head"><h2>Questions</h2></div>
+      <div class="faq">
+        {faq.map(([question, answer]) => (
+          <details><summary>{question}</summary><p>{answer}</p></details>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section sponsors">
+    <div class="wrap">
+      <div class="head split">
+        <h2>Sponsors keep Numo free</h2>
+        <p class="lede">Sponsor from $7 a month, and as a thank you your logo goes on this site and in the README.</p>
+      </div>
+      <div class="slots">
+        <a class="slot main" href={SPONSOR}><Face shape={0} color={0} size={56} /><span>Main sponsor</span></a>
+        {[[7, 8], [2, 2], [4, 1], [9, 5]].map(([shape, color]) => (
+          <a class="slot" href={SPONSOR}><Face shape={shape!} color={color!} size={40} /><span>Your logo here</span></a>
+        ))}
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .hero { padding-block: clamp(40px, 6vw, 80px) clamp(48px, 6vw, 80px); overflow: hidden; }
+  .hero-grid { display: grid; grid-template-columns: 1.35fr 1fr; align-items: center; gap: 40px; margin-bottom: clamp(48px, 7vw, 96px); }
+  .words { display: grid; gap: 26px; }
+  .words h1 { font-size: clamp(42px, 5.6vw, 84px); }
+  .words h1 span { display: block; }
+  .lantern { position: relative; justify-self: center; width: min(400px, 80%); aspect-ratio: 1; }
+  .halo { position: absolute; inset: -50%; background: radial-gradient(closest-side, #6d8bff80, #7a4dff3d 42%, transparent 72%); filter: blur(8px); animation: light 1.6s ease-out both; }
+  :root[data-theme="light"] .halo { background: radial-gradient(closest-side, #3d63f545, #7a4dff22 45%, transparent 72%); }
+  .lantern > :global(.face) { position: relative; animation: wake 1.2s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  @keyframes light { from { opacity: 0; transform: scale(0.7); } }
+  @keyframes wake { from { opacity: 0; transform: translateY(18px) scale(0.94); } }
+  .crew { position: absolute; inset: 0; pointer-events: none; }
+  .crew :global(.face) { position: absolute; animation: wake 1s 0.5s both; }
+  .crew :global(.c0) { left: -14%; bottom: 4%; }
+  .crew :global(.c1) { right: -12%; bottom: 16%; animation-delay: 0.65s; }
+  .crew :global(.c2) { right: 2%; top: -6%; animation-delay: 0.8s; }
+
+  .two { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: clamp(32px, 6vw, 96px); align-items: start; }
+  .two .head { position: sticky; top: 100px; }
+
+  .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin: 0 0 48px; padding: 0; list-style: none; counter-reset: step; }
+  .flow li { display: grid; gap: 10px; align-content: start; padding: 22px 22px 0 0; border-top: 2px solid var(--line); counter-increment: step; }
+  .flow li:first-child { border-color: var(--accent); }
+  .step { font-weight: 640; font-stretch: 110%; }
+  .step::before { content: counter(step) "  "; color: var(--accent); }
+  .flow p { color: var(--quiet); }
+  .bench { display: grid; gap: 14px; padding: 28px; border-radius: 24px; background: var(--sunk); }
+  .crowd { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+  .crowd a { display: grid; justify-items: start; gap: 10px; padding: 14px; border-radius: 16px; text-decoration: none; }
+  .crowd a:hover { background: var(--raised); color: inherit; }
+  .crowd small { color: var(--quiet); font-size: 14px; line-height: 1.35; }
+  .honest { margin-top: 24px; max-width: 80ch; }
+
+  .jobs { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(24px, 4vw, 56px); margin: 0; padding: 0; list-style: none; }
+  .jobs li { display: grid; gap: 12px; align-content: start; padding-top: 22px; border-top: 1px solid var(--text); }
+
+  .memory { display: grid; gap: 22px; }
+  .kept { display: flex; gap: 14px; align-items: baseline; color: var(--quiet); font-size: 16px; padding: 16px 18px; border-radius: 14px; background: var(--sunk); }
+  .kept b { color: var(--text); font-weight: 560; font-size: 14px; }
+
+  .rules { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 24px; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+  .rules li { display: grid; gap: 10px; align-content: start; padding: 26px; background: var(--bg); }
+  .rules b { font-stretch: 108%; font-size: 18px; }
+  .rules p { color: var(--quiet); font-size: 16px; }
+
+  .numbers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; margin: 0 0 24px; }
+  .numbers div { display: grid; gap: 4px; }
+  .numbers dt { font-size: clamp(36px, 4.6vw, 64px); font-weight: 600; font-stretch: 112%; letter-spacing: -0.04em; line-height: 1; }
+  .numbers dd { margin: 0; color: var(--quiet); }
+
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(24px, 4vw, 56px); margin: 0 0 40px; padding: 0; list-style: none; counter-reset: s; }
+  .steps li { display: grid; gap: 10px; counter-increment: s; }
+  .steps b { font-size: 21px; font-stretch: 110%; }
+  .steps b::before { content: counter(s) ". "; color: var(--accent); }
+  .steps p { color: var(--quiet); }
+
+  .faq details { border-bottom: 1px solid var(--line); }
+  .faq details:first-child { border-top: 1px solid var(--line); }
+  .faq summary { display: flex; justify-content: space-between; gap: 16px; padding: 20px 0; cursor: pointer; font-weight: 580; font-size: 18px; list-style: none; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; color: var(--quiet); font-weight: 400; font-size: 22px; line-height: 1; transition: transform 0.2s; }
+  .faq details[open] summary::after { transform: rotate(45deg); }
+  .faq p { padding-bottom: 22px; color: var(--quiet); max-width: 62ch; }
+
+  .slots { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); gap: 12px; }
+  .slot { display: grid; place-items: center; gap: 12px; min-height: 150px; padding: 20px; border: 1px dashed var(--line); border-radius: 20px; text-decoration: none; color: var(--quiet); text-align: center; }
+  .slot:hover { border-color: var(--accent); color: var(--text); }
+  .slot.main { border-style: solid; background: radial-gradient(90% 90% at 50% 0%, var(--glow), transparent 70%), var(--raised); color: var(--text); font-weight: 600; }
+
+  @media (max-width: 1000px) {
+    .flow, .rules { grid-template-columns: 1fr 1fr; }
+    .flow li { padding-bottom: 24px; }
+    .crowd { grid-template-columns: repeat(3, 1fr); }
+    .numbers { grid-template-columns: repeat(3, 1fr); }
+  }
+  @media (max-width: 860px) {
+    .hero-grid, .two { grid-template-columns: 1fr; }
+    .two .head { position: static; }
+    .lantern { width: min(300px, 70%); order: -1; }
+    .jobs, .steps { grid-template-columns: 1fr; }
+    .slots { grid-template-columns: 1fr 1fr; }
+    .slot.main { grid-column: 1 / -1; }
+  }
+  @media (max-width: 600px) {
+    .flow, .rules, .crowd { grid-template-columns: 1fr; }
+    .crowd a { grid-template-columns: auto 1fr; align-items: center; gap: 0 14px; padding: 10px; }
+    .crowd a :global(.face) { grid-row: span 2; }
+    .numbers { grid-template-columns: 1fr 1fr; }
+  }
+</style>

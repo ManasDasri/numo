@@ -1,0 +1,27 @@
+---
+import { COLORS, faces } from "../data/bots";
+
+// A bot is a lantern: a dark shell, a core that glows in its colour, and two dark eyes. The
+// drawings come from the app (site/bots), so only the core's colour changes here.
+const drawings = import.meta.glob<string>("../../../site/bots/*.svg", { query: "?raw", import: "default", eager: true });
+
+interface Props {
+  shape: number;
+  color: number;
+  size?: number | string;
+  label?: string;
+  follow?: boolean;
+  class?: string;
+}
+const { shape, color, size = 40, label, follow = false, class: name = "" } = Astro.props;
+const raw = drawings[`../../../site/bots/${shape}.svg`] ?? drawings["../../../site/bots/0.svg"]!;
+const id = `shine${++faces.drawn}`;
+let paths = 0;
+const svg = raw
+  .replaceAll('id="shine"', `id="${id}"`)
+  .replaceAll("url(#shine)", `url(#${id})`)
+  .replace(/<path fill="#[0-9A-Fa-f]{6}"/g, (match) => (++paths === 2 ? `<path fill="${COLORS[color]?.[1] ?? COLORS[0]![1]}"` : match))
+  .replace("<svg ", `<svg aria-hidden="true" `);
+const width = typeof size === "number" ? `${size}px` : size;
+---
+<i class:list={["face", name]} style={`width:${width};--c:${COLORS[color]?.[1]}`} data-follow={follow ? "" : undefined} role={label ? "img" : undefined} aria-label={label} set:html={svg} />

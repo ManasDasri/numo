@@ -1,0 +1,28 @@
+// Things you might say to each library bot. Examples of requests, written for this site; the bots
+// themselves come from the app's library.
+export const ASKS: Record<string, string[]> = {
+  Tidy: ["Tidy up my Downloads folder", "Which of these look like duplicates?", "Suggest folders for these project files"],
+  Renamer: ["Rename these scans by date and sender", "Show me the new names before you change anything", "Use the pattern 2026-03 Supplier invoice.pdf"],
+  Duplicates: ["Find photos that are near copies", "Which copy of this contract is the newest?", "Move the extra copies into Duplicates"],
+  "Photo sorter": ["Sort these photos by trip", "Which pictures couldn't you place?", "Put the Lisbon ones in their own folder"],
+  Receipts: ["Sort this month's receipts", "What's my total for March?", "Which receipts are missing a date?"],
+  "Invoice matcher": ["Match these invoices to the March statement", "Was anything paid twice?", "Which invoices haven't been paid yet?"],
+  Budget: ["Make a spending table by month", "What grew the most since last month?", "How much went on groceries this quarter?"],
+  "Tax pack": ["Gather everything for this year's return", "What still seems to be missing?", "Make me a checklist for the accountant"],
+  "Docs writer": ["Check the README against the code", "Write a getting-started section", "Which docs mention options that no longer exist?"],
+  Editor: ["Tighten this draft without changing my voice", "Cut this post to 300 words", "Show me every change before you make it"],
+  "Meeting notes": ["Sum up today's notes", "Who's doing what, and by when?", "What did we leave undecided?"],
+  "Launch copy": ["Write a launch post from the docs", "Give me five headline options", "List each claim with the file it came from"],
+  "Code fixer": ["Fix the failing date parsing", "Why does upload crash on empty files?", "How do I check this fix?"],
+  Reviewer: ["Review the changes in src/auth", "Any security problems in this module?", "What could be deleted here?"],
+  "Test writer": ["Which functions have no tests?", "Write a test that would catch this bug", "How do I run the new tests?"],
+  Explainer: ["Write an ARCHITECTURE.md for this project", "How does a request flow through it?", "Where should a newcomer start reading?"],
+  Researcher: ["What do these papers agree on?", "Sum up the evidence on short naps", "Where are you not sure?"],
+  Contracts: ["When does each contract renew?", "Which ones end in the next 90 days?", "Quote the notice clause for Acme"],
+  "Fact checker": ["Check every claim in this draft", "Which claims have no source?", "Is the 40% figure backed up?"],
+  "Study buddy": ["Make flashcards from week 3", "Sum up each topic on one page", "Quiz me on the slides about enzymes"],
+  Recipes: ["Gather these into one cookbook", "Write the ingredients out the same way", "Which recipes are vegetarian?"],
+  "Trip planner": ["Make a day-by-day itinerary", "Are there any clashes or gaps?", "What's the hotel's address and booking number?"],
+  "Job hunt": ["Tailor my CV for this ad", "Write a short cover letter for each job", "Keep each one in its own folder"],
+  "Home admin": ["What's renewing in the next two months?", "Make a table of our warranties", "When does the car insurance end?"],
+};

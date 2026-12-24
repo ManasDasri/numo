@@ -1,0 +1,111 @@
+---
+import Base from "../../layouts/Base.astro";
+import Face from "../../components/Face.astro";
+import Maker from "../../components/Maker.astro";
+import { bots, KINDS } from "../../data/bots";
+---
+<Base title="Directory" description="Numo's 24 ready-made specialist bots, from receipts and contracts to code review. The same library is in the app. Search, filter, and open any of them.">
+  <section class="section top">
+    <div class="wrap">
+      <div class="head split">
+        <h1>The specialists</h1>
+        <p class="lede">The same 24 bots as the library in the app. Pick one, change anything you like, and Numo brings it in when a job needs it. Each works only in the folders you give it.</p>
+      </div>
+      <div class="tools" role="search">
+        <label class="find">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="m16 16 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          <input type="search" placeholder="Search by name or job" aria-label="Search bots" data-find autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="kinds" role="group" aria-label="Kind of work">
+          <button type="button" aria-pressed="true" data-kind="">All</button>
+          {KINDS.map((kind) => <button type="button" aria-pressed="false" data-kind={kind}>{kind}</button>)}
+        </div>
+      </div>
+      <p class="sr" aria-live="polite" data-count></p>
+      <ul class="grid" data-grid>
+        {bots.map((bot) => (
+          <li data-kind={bot.kind} data-text={`${bot.name} ${bot.blurb} ${bot.role} ${bot.kind}`.toLowerCase()}>
+            <a href={`/directory/${bot.slug}/`}>
+              <Face shape={bot.shape} color={bot.color} size={52} />
+              <b>{bot.name}</b>
+              <small>{bot.blurb}</small>
+              <span class="tag">{bot.kind}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <div class="empty" data-empty hidden>
+        <Face shape={6} color={0} size={56} />
+        <p><b>No specialist does that yet.</b> Make your own below and say what it should do, or ask Numo, which can suggest one.</p>
+        <button class="button small" type="button" data-clear>Show all bots</button>
+      </div>
+    </div>
+  </section>
+  <section class="section" id="make">
+    <div class="wrap">
+      <div class="head split">
+        <h2>Or make your own</h2>
+        <p class="lede">Every bot has a shape, a colour, a name, a job and a soul: how it talks and what it cares about. A soul is plain Markdown, so an OpenClaw <code>SOUL.md</code> pastes straight in.</p>
+      </div>
+      <Maker />
+    </div>
+  </section>
+</Base>
+
+<style>
+  .top { padding-top: clamp(40px, 6vw, 80px); }
+  .tools { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; margin-bottom: 28px; }
+  .find { display: flex; align-items: center; gap: 10px; width: min(380px, 100%); height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); }
+  .find:focus-within { border-color: var(--accent); }
+  .find svg { width: 18px; color: var(--quiet); }
+  .find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+  .kinds button { height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: none; cursor: pointer; font-size: 15px; }
+  .kinds button:hover { border-color: var(--quiet); }
+  .kinds button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+  .grid a { display: grid; justify-items: start; align-content: start; gap: 8px; height: 100%; padding: 20px; border: 1px solid var(--line); border-radius: 20px; background: var(--raised); text-decoration: none; transition: border-color 0.15s, transform 0.15s; }
+  .grid a:hover { color: inherit; border-color: var(--quiet); transform: translateY(-2px); }
+  .grid :global(.face) { margin-bottom: 8px; }
+  .grid b { font-size: 18px; font-stretch: 108%; }
+  .grid small { color: var(--quiet); font-size: 15px; line-height: 1.4; }
+  .grid .tag { margin-top: 6px; }
+  .empty { display: grid; justify-items: center; gap: 14px; padding: 48px 20px; text-align: center; color: var(--quiet); }
+  .empty b { color: var(--text); }
+  @media (max-width: 1000px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
+</style>
+
+<script>
+  const find = document.querySelector<HTMLInputElement>("[data-find]")!;
+  const kinds = [...document.querySelectorAll<HTMLButtonElement>("[data-kind]:is(button)")];
+  const cards = [...document.querySelectorAll<HTMLElement>("[data-grid] > li")];
+  const empty = document.querySelector<HTMLElement>("[data-empty]")!;
+  const count = document.querySelector<HTMLElement>("[data-count]")!;
+  // The kind and search live in the address, so a filtered view can be shared or reloaded.
+  const params = new URLSearchParams(location.search);
+  let kind = params.get("kind") ?? "";
+  find.value = params.get("q") ?? "";
+
+  function show() {
+    const words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const card of cards) {
+      const fits = (!kind || card.dataset.kind === kind) && words.every((word) => card.dataset.text!.includes(word));
+      card.hidden = !fits;
+      shown += Number(fits);
+    }
+    for (const button of kinds) button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
+    empty.hidden = shown > 0;
+    count.textContent = `${shown} ${shown === 1 ? "bot" : "bots"} shown`;
+    const query = new URLSearchParams();
+    if (kind) query.set("kind", kind);
+    if (find.value.trim()) query.set("q", find.value.trim());
+    history.replaceState(null, "", `${location.pathname}${query.size ? `?${query}` : ""}${location.hash}`);
+  }
+  find.addEventListener("input", show);
+  for (const button of kinds) button.addEventListener("click", () => { kind = button.dataset.kind!; show(); });
+  document.querySelector("[data-clear]")!.addEventListener("click", () => { kind = ""; find.value = ""; show(); find.focus(); });
+  if (kind || find.value) show();
+</script>

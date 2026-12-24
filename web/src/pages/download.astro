@@ -1,0 +1,99 @@
+---
+import Base from "../layouts/Base.astro";
+import Face from "../components/Face.astro";
+import { REPO } from "../data/nav";
+---
+<Base title="Get Numo" description="How to build Numo for your Mac from source, what you need, and where releases stand. Or try the browser version with your own Anthropic API key.">
+  <section class="section top">
+    <div class="wrap">
+      <div class="head split">
+        <div class="intro">
+          <Face shape={0} color={0} size={72} follow />
+          <h1>Get Numo</h1>
+        </div>
+        <p class="lede">There's no signed download yet, so for now you build Numo yourself, with one script.</p>
+      </div>
+
+      <div class="paths">
+        <section class="path mac">
+          <span class="tag preview">Build from source</span>
+          <h2>The Mac app</h2>
+          <p>Everything: calls with on-device speech, Claude and ChatGPT, folders, memory, undo, and chats kept encrypted on your Mac.</p>
+          <a class="button primary" href="#build">How to build it</a>
+        </section>
+        <section class="path web">
+          <span class="tag shipped">Ready</span>
+          <h2>In your browser</h2>
+          <p>The team in a tab, with your own Anthropic API key. Fewer guarantees: see the differences below.</p>
+          <a class="button" href="/app/">Open the browser version</a>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="build">
+    <div class="wrap two">
+      <div class="head">
+        <h2>Build it</h2>
+        <p class="lede">Four tools, then one script.</p>
+      </div>
+      <div class="prose">
+        <h3>You need</h3>
+        <ul>
+          <li>A Mac running macOS 13 or later. Measured on Apple silicon; Intel Macs haven't been tested.</li>
+          <li>Apple's command line tools. Full Xcode isn't needed.</li>
+          <li><a href="https://rustup.rs">Rust</a>. The project pins its own version, and rustup fetches it.</li>
+          <li>For Claude bots, <a href="https://code.claude.com/docs/en/setup">Claude Code</a>, signed in with your plan or an API key. For ChatGPT bots, OpenAI's Codex.</li>
+        </ul>
+        <h3>Then</h3>
+        <pre><code>xcode-select --install
+git clone {REPO}.git
+cd numo
+scripts/bundle.sh
+open target/Numo.app</code></pre>
+        <p>The script builds <code>target/Numo.app</code> and a zip of it. If Claude Code isn't signed in, Numo opens Claude Code's own sign-in page, and never sees that login.</p>
+        <h3>The keychain asks once</h3>
+        <p>Numo keeps its secrets in one keychain entry, so macOS asks you once to allow it. A build you make yourself is signed only for your Mac, so macOS asks again after each rebuild. A signed release won't need that.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="releases">
+    <div class="wrap two">
+      <div class="head"><h2>Releases</h2></div>
+      <div class="prose">
+        <p><b>No release has been published yet.</b> When one is, it will be a draft first, checked by a person before anyone can download it, and listed on <a href={`${REPO}/releases`}>GitHub releases</a> with its checksum.</p>
+        <p>Until then there are no checksums to publish, and no Windows or Linux builds. Numo is a Mac app.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="differences">
+    <div class="wrap two">
+      <div class="head">
+        <h2>Mac app or browser?</h2>
+        <p class="lede">They aren't the same, and their privacy isn't either.</p>
+      </div>
+      <ul class="list compare">
+        <li><span>AI</span><span><b>Mac:</b> Claude through your own Claude Code, or ChatGPT through Codex. <b>Browser:</b> Claude, with your own Anthropic API key.</span></li>
+        <li><span>Your key</span><span><b>Mac:</b> in your keychain. <b>Browser:</b> stored unencrypted in that browser's storage until you press Forget my key and chats.</span></li>
+        <li><span>Chats</span><span><b>Mac:</b> encrypted on your Mac. <b>Browser:</b> in that browser's storage.</span></li>
+        <li><span>Calls</span><span><b>Mac:</b> your voice is turned into text on your Mac. <b>Browser:</b> in Chrome and Edge, speech goes to the browser maker's service to be turned into text.</span></li>
+        <li><span>Files</span><span><b>Mac:</b> any folder, with undo. <b>Browser:</b> a folder you open in Chrome or Edge, saving asks first, and there's no undo.</span></li>
+      </ul>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .top { padding-top: clamp(40px, 6vw, 80px); }
+  .intro { display: grid; gap: 20px; justify-items: start; }
+  .paths { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+  .path { display: grid; gap: 14px; justify-items: start; align-content: start; padding: clamp(24px, 3vw, 40px); border: 1px solid var(--line); border-radius: 28px; background: var(--raised); }
+  .path h2 { font-size: clamp(28px, 3vw, 40px); }
+  .path p { color: var(--quiet); max-width: 46ch; }
+  .mac { background: radial-gradient(80% 90% at 0% 0%, var(--glow), transparent 70%), var(--raised); }
+  .two { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(32px, 6vw, 96px); }
+  .compare b { font-weight: 600; }
+  @media (max-width: 860px) { .paths, .two { grid-template-columns: 1fr; } }
+</style>

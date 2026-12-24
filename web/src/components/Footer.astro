@@ -1,0 +1,43 @@
+---
+import Face from "./Face.astro";
+import { GROUPS, REPO } from "../data/nav";
+
+const parade: [number, number][] = [[0, 0], [7, 8], [2, 2], [8, 5], [4, 1], [9, 7], [10, 3], [11, 6]];
+---
+<footer class="foot">
+  <div class="wrap">
+    <div class="brand">
+      <div class="parade" aria-hidden="true">{parade.map(([shape, color]) => <Face shape={shape} color={color} size={30} />)}</div>
+      <p>One assistant for your Mac, with a team of specialist bots behind it. Open source and local first.</p>
+      <p class="fine">Numo is an independent project, not affiliated with or endorsed by Anthropic or OpenAI.</p>
+    </div>
+    {GROUPS.map((group) => (
+      <nav aria-label={group.label}>
+        <h2>{group.label}</h2>
+        <ul>
+          {[...group.links, ...(group.feature ? [group.feature] : [])].map((link) => <li><a href={link.href}>{link.label}</a></li>)}
+        </ul>
+      </nav>
+    ))}
+  </div>
+  <div class="wrap base fine">
+    <span>Apache-2.0. Made by <a href="https://github.com/ManasDasri">Manas</a>.</span>
+    <span><a href={`${REPO}/blob/main/SECURITY.md`}>Report a security problem</a></span>
+  </div>
+</footer>
+
+<style>
+  .foot { border-top: 1px solid var(--line); padding-block: 64px 28px; }
+  .wrap:first-child { display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); gap: 40px; }
+  .brand { display: grid; gap: 14px; align-content: start; max-width: 36ch; }
+  .parade { display: flex; gap: 6px; margin-bottom: 6px; }
+  h2 { font-size: 14px; font-stretch: 100%; letter-spacing: 0; font-weight: 600; margin-bottom: 12px; }
+  ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+  ul a { color: var(--quiet); text-decoration: none; }
+  ul a:hover { color: var(--text); }
+  .base { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); }
+  @media (max-width: 860px) {
+    .wrap:first-child { grid-template-columns: 1fr 1fr; }
+    .brand { grid-column: 1 / -1; }
+  }
+</style>

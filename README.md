@@ -102,7 +102,8 @@ Sponsors help keep Numo free and open source. If it helps you or your team, you 
 
 - `crates/core`: bots, tools, the encrypted record and the Claude Code connection. No window needed.
 - `crates/app`: the window.
-- `site`: the website. Its bots come from the app: `NUMO_DRAW=1 cargo test -p numo` draws them again.
+- `web`: the website, built with Astro into plain files: `cd web && npm ci && npm run build` writes `web/dist`.
+- `site`: what the website and the app share: the browser version (`site/app`), the bots' pictures and the library. They come from the app: `NUMO_DRAW=1 cargo test -p numo` draws them again.
 
 To run a job without the window, saying yes to every change:
 
