@@ -1,0 +1,120 @@
+---
+import Base from "../../layouts/Base.astro";
+import PageHead from "../../components/PageHead.astro";
+import { REPO } from "../../data/nav";
+
+const crumbs = [{ href: "/product/", label: "Product" }];
+
+const facts: [string, string][] = [
+  ["23.3 MB", "download"],
+  ["48 MB", "on disk"],
+  ["59 MB", "memory at rest"],
+  ["+87 MB", "during a call"],
+];
+
+const leaves: [string, string, string][] = [
+  ["Your messages, and what a Claude bot reads", "Anthropic, through your Claude Code", "Every turn with a Claude bot"],
+  ["Your messages, and what a ChatGPT bot reads", "OpenAI, through Codex", "Every turn with a ChatGPT bot"],
+  ["A helper's task, and what it reads", "The helper's own AI", "When your main bot brings in a bot that uses another AI"],
+  ["The text of each spoken reply", "ElevenLabs", "Only if you added an ElevenLabs key"],
+];
+
+const stays: [string, string][] = [
+  ["Your files", "In the folders you picked. Numo has no server, no account and no analytics."],
+  ["Your voice", "Turned into text by macOS, which Numo asks to do it on the device. It's never recorded."],
+  ["When you've finished speaking", "Decided by a model in Numo's own process, with no network."],
+  ["Chats, memories, plans and undo copies", "In one encrypted record on your Mac."],
+  ["Your keys", "In one entry in your keychain."],
+];
+---
+<Base title="Native and local" description="Numo is a Rust app built with GPUI, with no browser inside. Your chats are in an encrypted record on your Mac, Claude Code and Codex run as their own locked-down processes, and here's exactly what leaves your Mac.">
+  <PageHead title="Native, and on your Mac" lede="Numo is written in Rust with GPUI, with no web browser packed inside. Your chats stay on your Mac, encrypted. The AI runs through programs you already have, each in its own process, with its extras switched off." crumbs={crumbs}>
+    <dl class="numbers">
+      {facts.map(([value, what]) => <div><dt>{value}</dt><dd>{what}</dd></div>)}
+    </dl>
+    <p class="fine">Release build 0.0.1 on an Apple silicon Mac. Sizes include the built-in turn model and were measured on 23 December 2026, memory on 20 December. Claude Code and Codex run as their own processes and aren't counted. <a href={`${REPO}/blob/main/docs/measurements.md`}>How it was measured</a> and <a href={`${REPO}/blob/main/docs/voice-engine.md`}>the turn model's numbers</a>.</p>
+  </PageHead>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head"><h2>Two parts</h2></div>
+      <ul class="list">
+        <li><span><code>numo-core</code></span><span>The rules and the record, with no window in sight: folders, tools, approvals, undo, memory, assignments, and the voice engine's turn taking. The permission rules are tested here.</span></li>
+        <li><span><code>numo</code></span><span>The Mac app: windows, the chat, faces, calls, the keychain.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head">
+        <h2>What's kept, and how</h2>
+        <p class="lede">Encrypted at rest, with a key that never leaves your Mac.</p>
+      </div>
+      <ul class="list">
+        <li><span>One record</span><span>Chats, plans, memories, assignments and undo copies are in one database, encrypted with <a href="https://www.zetetic.net/sqlcipher/">SQLCipher</a> (AES-256).</span></li>
+        <li><span>One keychain entry</span><span>The record's key is made on your Mac. It's kept in your keychain in a single entry, with an Anthropic or ElevenLabs key if you add one, so the Mac asks about it once.</span></li>
+        <li><span>If the key is lost</span><span>Your chats can't be read again. Numo says so, and never replaces the key by itself.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head">
+        <h2>The AI, at arm's length</h2>
+        <p class="lede">Numo never sees your Claude or ChatGPT login.</p>
+      </div>
+      <ul class="list">
+        <li><span>Claude Code</span><span>Your own Claude Code runs as a separate program. Numo starts it with none of its own tools and no settings from your setup, so it can use only Numo's tools. Its chat history, usage reports and other optional traffic are off. With an API key, each run has a spending cap.</span></li>
+        <li><span>Codex</span><span>Codex's app server runs with its own folder, away from your own Codex setup, that only you can read. Its shell, web search and other tools of its own are off, and its conversations aren't saved.</span></li>
+        <li><span>The turn model</span><span><a href="https://github.com/pipecat-ai/smart-turn">Smart Turn v3.2</a> runs inside Numo in <a href="https://github.com/sonos/tract">tract</a>, pure Rust on the processor. It's built into the app, checked against its published checksum before every load, loaded when a call starts and freed when it ends.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="head split">
+        <h2>What leaves your Mac</h2>
+        <p class="lede">All of it, in one table. Only give a bot files you're willing to send to its AI.</p>
+      </div>
+      <div class="scroll">
+        <table class="table">
+          <thead><tr><th scope="col">What</th><th scope="col">Where it goes</th><th scope="col">When</th></tr></thead>
+          <tbody>{leaves.map(([what, where, when]) => <tr><td>{what}</td><td>{where}</td><td>{when}</td></tr>)}</tbody>
+        </table>
+      </div>
+      <p class="fine">The ring that shows your plan's limits reads them from Claude Code and Codex, without sending anything new. Each company's own rules apply to what it gets: <a href="https://code.claude.com/docs/en/data-usage">Anthropic</a>, <a href="https://openai.com/policies/privacy-policy/">OpenAI</a>, <a href="https://elevenlabs.io/privacy-policy">ElevenLabs</a>.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head"><h2>What stays</h2></div>
+      <ul class="list">
+        {stays.map(([what, where]) => <li><span>{what}</span><span>{where}</span></li>)}
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head"><h2>What encryption doesn't cover</h2></div>
+      <div class="prose">
+        <ul>
+          <li>The files in your folders, and the ones a bot makes, are ordinary files. Turn on <a href="https://support.apple.com/guide/mac-help/mh11785/mac">FileVault</a> to encrypt your disk.</li>
+          <li>A program that can already act as you on your Mac may be able to ask for Numo's key, as with any app.</li>
+          <li>The browser version keeps chats in that browser, and your API key unencrypted there until you forget it.</li>
+        </ul>
+        <p><a href={`${REPO}/blob/main/SECURITY.md`}>Security and privacy, in full</a>.</p>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .numbers { grid-template-columns: repeat(4, 1fr); margin-top: 40px; }
+  @media (max-width: 600px) { .numbers { grid-template-columns: 1fr 1fr; } }
+  .scroll { overflow-x: auto; }
+</style>

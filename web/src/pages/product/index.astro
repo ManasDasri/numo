@@ -1,0 +1,29 @@
+---
+import Base from "../../layouts/Base.astro";
+import PageHead from "../../components/PageHead.astro";
+import { GROUPS } from "../../data/nav";
+
+const product = GROUPS[0];
+---
+<Base title="Product" description="How Numo works: calls you can cut into, a team of specialist bots behind one assistant, memory you can see, permissions that ask first, and a native app that keeps your chats on your Mac.">
+  <PageHead title="How Numo works" lede="One assistant you can talk to, a team of specialists behind it, and rules that keep you in charge of your files. Each page says what it does, and what it doesn't." />
+
+  <section class="section first">
+    <div class="wrap">
+      <ul class="pages">
+        {product.links.map((link) => (
+          <li><a href={link.href}><b>{link.label}</b><span>{link.note}</span></a></li>
+        ))}
+      </ul>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .first { padding-top: 0; border-top: 0 !important; }
+  .pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+  .pages a { display: grid; gap: 8px; height: 100%; padding: 26px; border: 1px solid var(--line); border-radius: 20px; background: var(--raised); color: inherit; text-decoration: none; }
+  .pages a:hover, .pages a:focus-visible { border-color: var(--text); }
+  .pages b { font-stretch: 108%; font-size: 20px; }
+  .pages span { color: var(--quiet); }
+</style>

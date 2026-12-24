@@ -9,11 +9,11 @@ export const GROUPS: Group[] = [
   {
     label: "Product",
     links: [
-      { href: "/#call", label: "Calls", note: "Talk, cut in, carry on" },
-      { href: "/#team", label: "One assistant, a team", note: "Specialists work behind Numo" },
-      { href: "/#memory", label: "Memory", note: "Kept, shown, and yours to change" },
-      { href: "/#permissions", label: "Permissions", note: "One folder, and it asks first" },
-      { href: "/#small", label: "Native and small", note: "Rust, no browser inside" },
+      { href: "/product/calls/", label: "Calls", note: "Talk, cut in, carry on" },
+      { href: "/product/team/", label: "One assistant, a team", note: "Specialists work behind Numo" },
+      { href: "/product/memory/", label: "Memory", note: "Kept, shown, and yours to change" },
+      { href: "/product/permissions/", label: "Permissions", note: "One folder, and it asks first" },
+      { href: "/product/local/", label: "Native and local", note: "Rust, and what leaves your Mac" },
     ],
     feature: { href: "/app/", label: "Try it in your browser", note: "With your own Anthropic API key" },
   },
