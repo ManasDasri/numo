@@ -13,6 +13,7 @@ Taken on 20 December 2026, on an Apple silicon Mac running macOS 27.2.1, with th
 | Processor, idle or waiting for you | 0% | not measured |
 | Processor, writing a reply | 10 to 22% of one core | not measured |
 
+- Since 23 December the app carries its own turn model, which takes the download to 23.3 MB and the size on disk to 48 MB. [voice-engine.md](voice-engine.md) has those numbers, and the model's memory during a call.
 - OpenMausBot does more than Numo, so a smaller size isn't the whole story. Its sizes are for `OpenMausBot-0.1.213-arm64.dmg` and the app inside it.
 - Its memory and speed aren't here because `spctl` rejected that build as not notarized, so it wasn't opened.
 - Memory is what `footprint` reports for Numo's own process. Claude Code runs as a separate process and isn't included.
