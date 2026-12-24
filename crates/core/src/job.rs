@@ -821,12 +821,15 @@ impl Inner {
             if key != "soul" && text.contains(['\n', '\r']) {
                 return Err(format!("Keep {key} on one line."));
             }
-            // These go into notes the bots trust, so they can't carry markup or hidden characters.
-            let hidden = |c: char| {
-                (c.is_control() && c != '\n')
-                    || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+            // These go into notes the bots trust, so only plain writing: no markup, nothing hidden.
+            let plain = |c: char| {
+                c == ' '
+                    || (c == '\n' && key == "soul")
+                    || c.is_alphanumeric()
+                    || (c.is_ascii_punctuation() && !matches!(c, '<' | '>'))
+                    || "‘’“”–—…•·€£₹°".contains(c)
             };
-            if text.contains(['<', '>']) || text.chars().any(hidden) {
+            if !text.chars().all(plain) {
                 return Err(format!("Use plain text for {key}, without < or >."));
             }
             Ok(text.trim().to_owned())
