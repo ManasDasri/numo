@@ -726,7 +726,10 @@ fn encrypt(path: &Path, key: &str) -> Result<()> {
 
 pub fn new_key() -> io::Result<String> {
     let mut random = [0; 32];
+    #[cfg(unix)]
     File::open("/dev/urandom")?.read_exact(&mut random)?;
+    #[cfg(windows)]
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
     Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 

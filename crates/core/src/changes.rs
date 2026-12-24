@@ -1,7 +1,10 @@
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs,
     io::{self, Write as _},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -348,7 +351,7 @@ pub fn undo(batch: &mut Batch, backups: &Backups) -> io::Result<()> {
 // Every folder on the way is a real one. A link swapped in could lead the change somewhere else.
 fn direct(path: &Path) -> io::Result<()> {
     let parent = path.ancestors().skip(1).find(|parent| parent.exists()).unwrap_or(path);
-    if parent.canonicalize()? != parent {
+    if dunce::canonicalize(parent)? != parent {
         return Err(refuse(
             "a folder on the way is a link, and Numo doesn't follow links to change files",
         ));
@@ -368,7 +371,11 @@ fn writable(target: &Path) -> io::Result<()> {
 }
 
 // macOS's O_NOFOLLOW.
+#[cfg(unix)]
 const NO_FOLLOW: i32 = 0x0100;
+// Windows's FILE_FLAG_OPEN_REPARSE_POINT, which opens a link itself, not what it points to.
+#[cfg(windows)]
+const NO_FOLLOW: u32 = 0x0020_0000;
 
 // Writes beside the file and swaps it in, so a crash leaves the old file or the new one, never
 // half of each. A swap replaces a link rather than writing through it.
@@ -376,12 +383,18 @@ fn replace(target: &Path, content: &[u8]) -> io::Result<()> {
     writable(target)?;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     let temp = target.with_file_name(format!(".{name}.numo-{}", std::process::id()));
+    #[cfg(unix)]
     let mode = fs::metadata(target).map_or(0o644, |old| old.permissions().mode() & 0o777);
     let written = (|| {
         // Private until it's whole, then given the old file's permissions.
-        let mut file =
-            fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        // ponytail: Windows gives the new file its folder's permissions, not the old file's.
+        let mut file = options.open(&temp)?;
         file.write_all(content)?;
+        #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.sync_all()?;
         fs::rename(&temp, target)
@@ -408,9 +421,17 @@ fn remove_empty(folders: &[PathBuf]) {
     }
 }
 
+#[cfg(unix)]
 fn fingerprint(path: &Path) -> io::Result<String> {
     let file = fs::symlink_metadata(path)?;
     Ok(format!("{}-{}-{}.{}", file.ino(), file.len(), file.mtime(), file.mtime_nsec()))
+}
+
+// ponytail: stable Rust has no file id on Windows, so this goes by size and time alone.
+#[cfg(windows)]
+fn fingerprint(path: &Path) -> io::Result<String> {
+    let file = fs::symlink_metadata(path)?;
+    Ok(format!("{}-{}", file.len(), file.last_write_time()))
 }
 
 #[cfg(test)]
@@ -578,6 +599,8 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 
+    // ponytail: Unix only, for its file modes. A Windows twin waits until links matter there.
+    #[cfg(unix)]
     #[test]
     fn changes_never_go_through_links() {
         use std::os::unix::fs::symlink;

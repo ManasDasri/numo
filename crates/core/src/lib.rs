@@ -20,7 +20,7 @@ pub use assignment::{Assignment, AssignmentState, NewAssignment};
 pub use changes::{Batch, Change, Swap};
 pub use claude_code::{CHATGPT, CLAUDE, EFFORTS, Limit, MODELS, PROVIDERS, Places};
 pub use door::relay;
-pub use folder::Folder;
+pub use folder::{Folder, make_private};
 pub use job::{Answer, Ended, Job, ON_SCREEN, Update};
 pub use prompts::SKILLS;
 pub use record::{

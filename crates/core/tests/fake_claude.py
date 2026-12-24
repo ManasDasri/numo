@@ -8,8 +8,16 @@ say = lambda message: print(json.dumps(message), flush=True)
 text = lambda words: say({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": words}}})
 
 assert "--no-session-persistence" in args and os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
-door = socket.socket(socket.AF_UNIX)
-door.connect(json.loads(option("--mcp-config"))["mcpServers"]["numo"]["args"][1])
+path = json.loads(option("--mcp-config"))["mcpServers"]["numo"]["args"][1]
+if os.name == "nt":
+    # On Windows the door is a local port, named in the file with its password.
+    address, password = open(path).read().split()
+    host, port = address.rsplit(":", 1)
+    door = socket.create_connection((host, int(port)))
+    door.sendall((password + "\n").encode())
+else:
+    door = socket.socket(socket.AF_UNIX)
+    door.connect(path)
 replies = door.makefile()
 
 def call(name, arguments):

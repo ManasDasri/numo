@@ -1,7 +1,6 @@
 use std::{
     fs, io,
     io::{BufRead, BufReader, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -16,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     claude_code::{Account, Event, Limit, Places, Setup, find_program},
+    folder::make_private,
     mcp::SERVER,
 };
 
@@ -102,7 +102,7 @@ impl SignIn {
         let mut server = Server::start(codex, home)?;
         let login = server.call("account/login/start", json!({ "type": "chatgpt" }))?;
         let url = login["authUrl"].as_str().ok_or_else(|| io::Error::other("No sign-in page."))?;
-        Command::new("open").arg(url).status()?;
+        open(url)?;
         let done = Arc::new(Mutex::new(None));
         let finished = done.clone();
         server.listen(move |message, _| {
@@ -312,6 +312,17 @@ fn parse(message: &Value) -> Option<Event> {
     }
 }
 
+#[cfg(not(windows))]
+fn open(url: &str) -> io::Result<()> {
+    Command::new("open").arg(url).status().map(drop)
+}
+
+// Not `cmd /c start`, which would cut the address at its first `&`.
+#[cfg(windows)]
+fn open(url: &str) -> io::Result<()> {
+    Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).status().map(drop)
+}
+
 // `codex app-server`, which speaks JSON one line at a time.
 struct Server {
     child: Child,
@@ -322,8 +333,7 @@ struct Server {
 
 impl Server {
     fn start(codex: &Path, home: &Path) -> io::Result<Self> {
-        fs::create_dir_all(home)?;
-        fs::set_permissions(home, fs::Permissions::from_mode(0o700))?;
+        make_private(home)?;
         let mut command = Command::new(codex);
         command.arg("app-server");
         for feature in OFF {

@@ -2,7 +2,6 @@ use std::{
     collections::VecDeque,
     fs,
     io::{self, Write as _},
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -1102,8 +1101,7 @@ pub fn clear_voice() {
 
 fn voice_folder() -> io::Result<PathBuf> {
     let folder = home()?.join("voice");
-    fs::create_dir_all(&folder)?;
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+    numo_core::make_private(&folder)?;
     Ok(folder)
 }
 

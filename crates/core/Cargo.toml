@@ -10,6 +10,7 @@ publish = false
 base64 = "0.22"
 encoding_rs = "0.8"
 ignore = "0.4"
+dunce = "1"
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -21,3 +22,8 @@ tract-onnx = "=0.23.12"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
 objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFDocument"] }
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "0.4"
+# SQLCipher needs OpenSSL on Windows. This builds it in, so there's no DLL to find or ship.
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
