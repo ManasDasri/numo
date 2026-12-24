@@ -2,7 +2,7 @@
 
 ## Where your data is
 
-- **Your files** stay in the folders you picked. Numo has no server, no account and no analytics.
+- **Your files** stay in the folders you picked. The app has no server, no account and no analytics.
 - **Your chats, plans and undo copies** are in one database on your Mac, encrypted with [SQLCipher](https://www.zetetic.net/sqlcipher/) (AES-256). Its key is made on your Mac and kept in your keychain, as is an API key if you use one.
 - **Your Mac's keychain** holds the database key, and any API key you give Numo: Anthropic's, or ElevenLabs'.
 
@@ -30,6 +30,10 @@ Each bot thinks with one AI, picked in its settings. Only give a bot files you'r
 - Nothing in a file can answer for you. Only a click or a message from you counts as a yes.
 
 These rules are code with tests, in [`crates/core`](crates/core), not requests to the model.
+
+## The website
+
+The website is separate from the app. Its pages are static files, plus one small function for the demo below, with no analytics and no cookies. The only thing it keeps in your browser is your light or dark choice. The "your turn" demo on the home page and the Permissions page sends what you type there to [Groq](https://groq.com/privacy-policy/), which plans changes to a pretend folder. That text isn't stored by the site, and the demo's files aren't real. If Groq can't be reached, a plan written ahead of time is shown and labelled as such.
 
 ## Report a problem
 

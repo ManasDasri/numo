@@ -1,0 +1,327 @@
+---
+import Face from "./Face.astro";
+import { FILES, PREPARED, SUGGESTIONS, MAX_ASK, describe } from "../data/folder.mjs";
+
+// The moment Numo hands over: it lines up changes to a pretend folder, then it's your turn.
+// Without script it shows a prepared plan, still.
+const still = PREPARED[SUGGESTIONS[0]!]!;
+const stillSaid = describe(still);
+const target = (name: string) => still.find((change) => change.from === name)?.to ?? "";
+const ext = (name: string) => name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+const day = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+---
+<figure class="handoff" data-handoff data-state="still" aria-labelledby="handoff-title">
+  <div class="card-head">
+    <b id="handoff-title">Demo · a pretend folder</b>
+    <span class="pill" data-pill><i aria-hidden="true"></i><span data-pill-text>Prepared example</span></span>
+  </div>
+  <p class="say" data-say aria-live="polite">{stillSaid.summary}</p>
+  <p class="note" data-note>A plan written ahead of time.</p>
+
+  <div class="stage" aria-hidden="false">
+    <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="win" data-win>
+      <div class="bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="title">Inbox</span><span class="ghost" aria-hidden="true"></span></div>
+      <div class="body">
+        <div class="side" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <ul class="files" data-files aria-label="Files in the pretend folder">
+          {FILES.map((file) => (
+            <li data-name={file.name} class:list={{ planned: target(file.name) }}>
+              <span class={`ico ${ext(file.name)}`} aria-hidden="true">{ext(file.name)}</span>
+              <span class="name" data-label>{file.name}</span>
+              <span class="to" data-to>{target(file.name) && <><span class="sr">will move to </span>→ {target(file.name)}</>}</span>
+              <span class="meta">{file.kind} · {day(file.date)}</span>
+            </li>
+          ))}
+          <li class="new" data-new hidden>
+            <span class="ico csv" aria-hidden="true" data-new-ico>csv</span>
+            <span class="name" data-label></span>
+            <span class="to"></span>
+            <span class="meta">new file</span>
+          </li>
+        </ul>
+      </div>
+      <span class="hand" data-hand aria-hidden="true">
+        <svg viewBox="0 0 20 20"><path d="M3 2.5 16 9l-5.6 1.6L8 16.2Z" /></svg>
+        <Face shape={0} color={0} size={26} />
+      </span>
+    </div>
+  </div>
+  <pre class="preview" data-preview hidden></pre>
+
+  <div class="controls">
+    <form class="ask" data-form hidden>
+      <label class="sr" for="handoff-ask">What should Numo do with these files?</label>
+      <input id="handoff-ask" name="ask" maxlength={MAX_ASK} placeholder="Ask Numo, like “sort these by month”" autocomplete="off" spellcheck="true" enterkeyhint="send" />
+      <button class="button primary small" type="submit">Ask</button>
+    </form>
+    <div class="chips" data-chips hidden role="group" aria-label="Try one of these"></div>
+    <div class="choices" data-choices hidden>
+      <button class="button primary small" type="button" data-yes>{stillSaid.button}</button>
+      <button class="button small" type="button" data-no>Don't</button>
+    </div>
+    <div class="choices" data-done hidden>
+      <button class="button small" type="button" data-undo>{stillSaid.undo}</button>
+      <span class="undone" data-undone hidden>Undone</span>
+      <button class="button small quiet" type="button" data-again>Ask something else</button>
+    </div>
+  </div>
+  <figcaption data-caption>
+    <span data-nojs>Without JavaScript this is a still, prepared example.</span>
+    What you type is sent to <a href="https://groq.com/privacy-policy/">Groq</a> to plan this demo, and isn't kept by this site. The files are pretend, and nothing on your computer changes. The real app thinks with Claude or ChatGPT, and can't delete files.
+  </figcaption>
+</figure>
+
+<style>
+  .handoff { display: grid; gap: 14px; margin: 0; padding: clamp(16px, 2.4vw, 22px); border: 1px solid var(--line); border-radius: 26px; background: var(--raised); box-shadow: var(--shadow); text-align: left; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .card-head b { font-weight: 560; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 10px; border-radius: 99px; background: var(--sunk); font-size: 14px; white-space: nowrap; }
+  .pill i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--quiet); border-right-color: transparent; }
+  [data-state="planning"] .pill i { border-color: var(--accent); border-right-color: transparent; animation: spin 0.8s linear infinite; }
+  [data-state="turn"] .pill { background: color-mix(in srgb, var(--accent) 16%, var(--sunk)); color: var(--text); }
+  [data-state="turn"] .pill i { border: 0; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); animation: beat 1.4s ease-in-out infinite; }
+  [data-state="done"] .pill i { border: 0; background: var(--green); }
+  .say { font-size: 17px; }
+  .note { margin-top: -10px; font-size: 14px; color: var(--quiet); }
+  .note:empty { display: none; }
+
+  .stage { position: relative; isolation: isolate; overflow: hidden; padding: clamp(16px, 4vw, 34px) clamp(12px, 5vw, 48px); border-radius: 18px; background: #0b0d14; }
+  .sky i { position: absolute; z-index: -1; border-radius: 50%; filter: blur(40px); }
+  .sky i:nth-child(1) { left: -10%; top: -30%; width: 60%; height: 120%; background: radial-gradient(closest-side, #3d63f599, transparent); }
+  .sky i:nth-child(2) { right: -12%; bottom: -50%; width: 55%; height: 130%; background: radial-gradient(closest-side, #7a4dff80, transparent); }
+  .sky i:nth-child(3) { right: 18%; top: -40%; width: 30%; height: 80%; background: radial-gradient(closest-side, #e9a10047, transparent); }
+  .stage::after { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(1px 1px at 12% 22%, #fff9, transparent), radial-gradient(1px 1px at 84% 14%, #fff8, transparent), radial-gradient(1px 1px at 68% 78%, #fff6, transparent), radial-gradient(1px 1px at 28% 86%, #fff7, transparent), var(--grain); opacity: 0.22; mix-blend-mode: screen; }
+
+  .win { position: relative; overflow: hidden; border-radius: 14px; background: #10121bd9; border: 1px solid #ffffff17; box-shadow: 0 30px 60px -30px #000, 0 1px 0 #ffffff12 inset; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: #e6e8f0; font-size: 14px; }
+  .bar { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid #ffffff10; }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 9px; height: 9px; border-radius: 50%; background: #ffffff26; }
+  .title { font-weight: 560; font-size: 13px; color: #c6cad6; }
+  .ghost { flex: 1; max-width: 160px; height: 8px; margin-left: auto; border-radius: 99px; background: #ffffff10; }
+  .body { display: grid; grid-template-columns: 110px 1fr; }
+  .side { display: grid; align-content: start; gap: 10px; padding: 14px 12px; border-right: 1px solid #ffffff0d; }
+  .side i { height: 7px; border-radius: 99px; background: #ffffff14; }
+  .side i:nth-child(2) { width: 70%; } .side i:nth-child(3) { width: 85%; } .side i:nth-child(4) { width: 55%; }
+  .files { display: grid; gap: 2px; margin: 0; padding: 8px; list-style: none; }
+  .files li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: "ico name meta" "ico to to"; align-items: center; column-gap: 10px; padding: 6px 8px; border-radius: 9px; transition: background 0.3s; }
+  .ico { grid-area: ico; display: grid; place-items: center; width: 26px; height: 30px; border-radius: 5px; background: #2a2f44; font-size: 8.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #c6cad6; }
+  .ico.pdf { background: #5b2a33; color: #ffb4bd; } .ico.jpg { background: #20434a; color: #9fe6df; } .ico.docx { background: #233457; color: #a9c1ff; } .ico.csv, .ico.md { background: #24442f; color: #a6e8b8; }
+  .name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { grid-area: meta; color: #8a90a3; font-size: 12.5px; white-space: nowrap; }
+  .to { grid-area: to; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9fb2ff; font-size: 12.5px; }
+  .to:empty { display: none; }
+  .planned { background: #3d63f51f; }
+  .applied { animation: filed 0.7s ease-out; }
+  .applied .name { color: #fff; }
+  .new { background: #2baf591a; }
+  .new:not(.applied) .name { opacity: 0.75; font-style: italic; }
+  @keyframes filed { 0% { background: #2baf5955; } 100% { background: transparent; } }
+
+  .hand { position: absolute; left: 0; top: 0; z-index: 3; display: flex; align-items: flex-start; gap: 0; pointer-events: none; translate: 70% 120px; transition: translate 0.6s cubic-bezier(0.45, 0, 0.2, 1); filter: drop-shadow(0 6px 10px #0009); }
+  .hand svg { width: 18px; fill: #fff; stroke: #0b0d14; stroke-width: 1.2; stroke-linejoin: round; }
+  .hand :global(.face) { margin: 12px 0 0 -4px; }
+  [data-state="still"] .hand { display: none; }
+  .win.yours { cursor: none; }
+  .win.yours .hand { transition: translate 0.08s linear; }
+
+  .preview { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--sunk); font-size: 12.5px; line-height: 1.6; overflow-x: auto; }
+  .controls { display: grid; gap: 10px; }
+  .ask { display: flex; gap: 8px; }
+  .ask input { flex: 1; min-width: 0; height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg); }
+  .ask input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--glow); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips :global(button) { padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; background: none; font-size: 14px; cursor: pointer; }
+  .chips :global(button:hover) { border-color: var(--quiet); }
+  .choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .quiet { border-color: transparent; background: none; color: var(--quiet); }
+  .undone { color: var(--quiet); font-size: 14px; padding: 0 8px; }
+  figcaption { margin: 0; font-size: 13.5px; }
+  @keyframes spin { to { rotate: 360deg; } }
+  @keyframes beat { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 10%, transparent); } }
+  @media (max-width: 560px) {
+    .body { grid-template-columns: 1fr; }
+    .side, .ghost { display: none; }
+    .meta { display: none; }
+  }
+</style>
+
+<script>
+  import { FIXED, SUGGESTIONS, MAX_ASK, preparedFor } from "../data/folder.mjs";
+
+  type Change = { from: string; to: string; make: string; content?: string };
+  type Answer = { mode: "live" | "prepared" | "fixed"; note?: string; reason?: string; line?: string; choices?: string[]; summary?: string; button?: string; undo?: string; changes?: Change[]; lines?: unknown };
+  const NOTES: Record<string, string> = {
+    "no-key": "Live planning isn't set up here, so this is a plan written ahead of time.",
+    busy: "Lots of asks just now, so this is a plan written ahead of time.",
+    refused: "The live plan didn't pass our checks, so this is a plan written ahead of time.",
+    failed: "Groq didn't answer, so this is a plan written ahead of time.",
+  };
+
+  for (const demo of document.querySelectorAll<HTMLElement>("[data-handoff]")) {
+    const $ = <T extends HTMLElement>(selector: string) => demo.querySelector<T>(selector)!;
+    const win = $("[data-win]");
+    const hand = $("[data-hand]");
+    const say = $("[data-say]");
+    const note = $("[data-note]");
+    const pill = $("[data-pill-text]");
+    const form = $<HTMLFormElement>("[data-form]");
+    const input = $<HTMLInputElement>("input");
+    const chips = $("[data-chips]");
+    const choices = $("[data-choices]");
+    const done = $("[data-done]");
+    const yes = $<HTMLButtonElement>("[data-yes]");
+    const undo = $<HTMLButtonElement>("[data-undo]");
+    const undone = $("[data-undone]");
+    const preview = $("[data-preview]");
+    const fresh = $("[data-new]");
+    const rows = new Map([...demo.querySelectorAll<HTMLElement>("[data-name]")].map((row) => [row.dataset.name!, row]));
+    const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, calm() ? 0 : ms));
+    let answer: Answer | undefined;
+    let run = 0;
+
+    $("[data-nojs]").remove();
+    const state = (name: string, label: string) => { demo.dataset.state = name; pill.textContent = label; };
+    const show = (...parts: HTMLElement[]) => { for (const part of [form, chips, choices, done]) part.hidden = !parts.includes(part); };
+    function offer(list: string[]) {
+      chips.replaceChildren(...list.map((text) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.textContent = text;
+        chip.addEventListener("click", () => { input.value = text; void ask(text); });
+        return chip;
+      }));
+    }
+    function reset() {
+      for (const [name, row] of rows) {
+        row.classList.remove("planned", "applied");
+        row.querySelector("[data-label]")!.textContent = name;
+        row.querySelector("[data-to]")!.textContent = "";
+      }
+      fresh.hidden = true;
+      fresh.classList.remove("applied");
+      preview.hidden = true;
+      win.classList.remove("yours");
+    }
+    function point(row: HTMLElement) {
+      const box = win.getBoundingClientRect();
+      const at = row.getBoundingClientRect();
+      hand.style.translate = `${Math.round(at.left - box.left + Math.min(at.width * 0.42, 220))}px ${Math.round(at.top - box.top + at.height * 0.45)}px`;
+    }
+    function idle() {
+      state("idle", "Your ask");
+      say.textContent = "Ask Numo what to do with these files, or try one of these.";
+      note.textContent = "";
+      offer(SUGGESTIONS);
+      show(form, chips);
+    }
+
+    async function ask(text: string) {
+      const mine = ++run;
+      reset();
+      state("planning", "Numo is planning");
+      say.textContent = `“${text.slice(0, MAX_ASK)}”`;
+      note.textContent = "";
+      show();
+      const wander = setInterval(() => { const list = [...rows.values()]; point(list[Math.floor(Math.random() * list.length)]!); }, 700);
+      let got: Answer;
+      try {
+        const response = await fetch("/api/plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ask: text.slice(0, MAX_ASK + 1) }), signal: AbortSignal.timeout(25000) });
+        got = response.ok ? await response.json() : preparedFor(text, "failed");
+      } catch {
+        got = preparedFor(text, "failed");
+      }
+      clearInterval(wander);
+      if (mine !== run) return;
+      answer = got;
+      if (got.mode === "fixed") {
+        const words = FIXED[got.reason as keyof typeof FIXED] ?? FIXED.off_topic;
+        state("idle", "Your ask");
+        say.textContent = words.line;
+        offer(words.choices);
+        show(form, chips);
+        return;
+      }
+      await line(got, mine);
+    }
+
+    async function line(got: Answer, mine: number) {
+      say.textContent = got.summary ?? "";
+      note.textContent = got.mode === "prepared" ? NOTES[got.note ?? "failed"] ?? NOTES.failed! : "Planned live by Groq, then checked by this site.";
+      for (const change of got.changes ?? []) {
+        if (mine !== run) return;
+        const row = change.make === "none" ? rows.get(change.from) : fresh;
+        if (!row) continue;
+        if (row === fresh) {
+          fresh.hidden = false;
+          fresh.querySelector("[data-label]")!.textContent = change.to;
+          const kind = change.to.split(".").pop()!.toLowerCase();
+          $("[data-new-ico]").className = `ico ${kind}`;
+          $("[data-new-ico]").textContent = kind;
+        }
+        point(row);
+        await wait(560);
+        row.classList.add("planned");
+        if (row !== fresh) row.querySelector("[data-to]")!.textContent = `→ ${change.to}`;
+        await wait(260);
+      }
+      if (mine !== run) return;
+      state("turn", "Your turn");
+      yes.textContent = got.button ?? "Make changes";
+      undo.textContent = got.undo ?? "Undo";
+      show(choices);
+      win.classList.add("yours");
+      yes.focus({ preventScroll: true });
+    }
+
+    yes.addEventListener("click", () => {
+      if (!answer?.changes) return;
+      win.classList.remove("yours");
+      for (const change of answer.changes) {
+        const row = change.make === "none" ? rows.get(change.from) : fresh;
+        if (!row) continue;
+        row.classList.remove("planned");
+        row.classList.add("applied");
+        row.querySelector("[data-label]")!.textContent = change.to;
+        if (row !== fresh) row.querySelector("[data-to]")!.textContent = "";
+        if (change.content) { preview.textContent = `${change.to}\n${change.content}`; preview.hidden = false; }
+      }
+      state("done", "Done");
+      say.textContent = `Done: ${answer.summary?.replace(/\.$/, "").replace(/^./, (c) => c.toLowerCase())}. Only on the page.`;
+      undo.hidden = false;
+      undone.hidden = true;
+      show(done);
+      undo.focus({ preventScroll: true });
+    });
+    $("[data-no]").addEventListener("click", () => {
+      reset();
+      idle();
+      say.textContent = "Left as it was. Nothing changed.";
+      input.focus({ preventScroll: true });
+    });
+    undo.addEventListener("click", () => {
+      reset();
+      state("idle", "Undone");
+      say.textContent = "Everything is back where it was.";
+      undo.hidden = true;
+      undone.hidden = false;
+      $<HTMLButtonElement>("[data-again]").focus({ preventScroll: true });
+    });
+    $("[data-again]").addEventListener("click", () => { reset(); idle(); input.value = ""; input.focus({ preventScroll: true }); });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (text) void ask(text);
+    });
+    // While it's your turn, the cursor is yours.
+    win.addEventListener("pointermove", (event) => {
+      if (!win.classList.contains("yours") || event.pointerType !== "mouse") return;
+      const box = win.getBoundingClientRect();
+      hand.style.translate = `${Math.round(event.clientX - box.left)}px ${Math.round(event.clientY - box.top)}px`;
+    });
+
+    reset();
+    idle();
+  }
+</script>
