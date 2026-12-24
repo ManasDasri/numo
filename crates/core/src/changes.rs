@@ -391,18 +391,40 @@ fn replace(target: &Path, content: &[u8]) -> io::Result<()> {
         options.write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o600);
-        // ponytail: Windows gives the new file its folder's permissions, not the old file's.
         let mut file = options.open(&temp)?;
         file.write_all(content)?;
         #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.sync_all()?;
-        fs::rename(&temp, target)
+        drop(file);
+        swap(&temp, target)
     })();
     if written.is_err() {
         _ = fs::remove_file(&temp);
     }
     written
+}
+
+#[cfg(unix)]
+fn swap(temp: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(temp, target)
+}
+
+// ReplaceFileW keeps the old file's permissions and attributes, which a plain rename would lose.
+#[cfg(windows)]
+fn swap(temp: &Path, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+    if !target.exists() {
+        return fs::rename(temp, target);
+    }
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (old, new) = (wide(target), wide(temp));
+    let none: *const u16 = std::ptr::null();
+    // SAFETY: both are NUL-terminated paths that outlive the call, and the rest may be null.
+    let done =
+        unsafe { ReplaceFileW(old.as_ptr(), new.as_ptr(), none, 0, none.cast(), none.cast()) };
+    if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 fn make_parents(target: &Path) -> io::Result<Vec<PathBuf>> {

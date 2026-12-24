@@ -89,6 +89,11 @@ impl Folder {
         if full.symlink_metadata().is_ok_and(|found| found.is_symlink()) {
             return Err(refuse("that's a link, and Numo doesn't change links"));
         }
+        // A short name such as PROGRA~1 could hide what a file really is, so go by its full one.
+        #[cfg(windows)]
+        if full.exists() {
+            return self.inside(dunce::canonicalize(&full)?);
+        }
         Ok(full)
     }
 
@@ -200,6 +205,10 @@ fn plain(path: &str) -> io::Result<PathBuf> {
             Component::Normal(name) if name.to_string_lossy().starts_with('.') => {
                 return Err(refuse("Numo leaves hidden files alone"));
             }
+            // On Windows, a.txt:x names a hidden stream inside a.txt.
+            Component::Normal(name) if cfg!(windows) && name.to_string_lossy().contains(':') => {
+                return Err(refuse("Numo leaves hidden file streams alone"));
+            }
             Component::Normal(name) => clean.push(name),
             _ => return Err(outside()),
         }
@@ -265,6 +274,21 @@ pub mod tests {
         assert!(folder.target("escape/new/deep.txt").is_err());
         assert!(folder.target("new/deep/file.txt").is_ok());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_streams_and_short_names_stay_inside() {
+        let root = scratch("streams");
+        fs::write(root.join("a.txt"), "hi").unwrap();
+        fs::write(root.join(".env"), "KEY=1").unwrap();
+        let folder = Folder::open(&root).unwrap();
+        for bad in ["a.txt:secret", "a.txt::$DATA", "c:a.txt"] {
+            assert!(folder.existing(bad).is_err(), "read {bad}");
+            assert!(folder.target(bad).is_err(), "write {bad}");
+        }
+        assert_eq!(folder.target("a.txt").unwrap(), root.join("a.txt"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

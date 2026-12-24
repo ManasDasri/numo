@@ -80,17 +80,26 @@ pub fn find() -> io::Result<PathBuf> {
 }
 
 // Apps opened from Finder don't get the shell's PATH, so check the usual folders too.
+#[cfg(not(windows))]
 pub fn find_program(name: &str) -> Option<PathBuf> {
     let mut folders: Vec<PathBuf> =
         env::var_os("PATH").map(|path| env::split_paths(&path).collect()).unwrap_or_default();
     folders.extend(env::home_dir().map(|home| home.join(".local/bin")));
     folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    // On Windows a program ends in .exe, or in .cmd when npm installed it.
-    let names = if cfg!(windows) {
-        vec![format!("{name}.exe"), format!("{name}.cmd")]
-    } else {
-        vec![name.into()]
-    };
+    folders.into_iter().map(|folder| folder.join(name)).find(|path| path.is_file())
+}
+
+// The user's own install folders come first: Claude's installer, then npm's. After them only
+// full paths from PATH, so a claude.cmd left in some relative folder is never picked up.
+#[cfg(windows)]
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    let mut folders: Vec<PathBuf> =
+        env::home_dir().map(|home| home.join(".local").join("bin")).into_iter().collect();
+    folders.extend(env::var_os("APPDATA").map(|data| PathBuf::from(data).join("npm")));
+    let path = env::var_os("PATH").map(|path| env::split_paths(&path).collect::<Vec<_>>());
+    folders.extend(path.unwrap_or_default().into_iter().filter(|folder| folder.is_absolute()));
+    // A program ends in .exe, or in .cmd when npm installed it.
+    let names = [format!("{name}.exe"), format!("{name}.cmd")];
     let mut paths = folders.iter().flat_map(|folder| names.iter().map(|name| folder.join(name)));
     paths.find(|path| path.is_file())
 }

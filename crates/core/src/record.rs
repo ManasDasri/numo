@@ -810,6 +810,8 @@ mod tests {
         record.forget(id).unwrap();
         assert_eq!(record.bots().unwrap().len(), 1);
         assert!(record.lines(id).unwrap().is_empty());
+        // Windows can't remove a file that's still open.
+        drop(record);
         std::fs::remove_dir_all(base).unwrap();
     }
 

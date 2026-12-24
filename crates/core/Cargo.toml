@@ -25,5 +25,6 @@ objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", 
 
 [target.'cfg(windows)'.dependencies]
 getrandom = "0.4"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 # SQLCipher needs OpenSSL on Windows. This builds it in, so there's no DLL to find or ship.
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }

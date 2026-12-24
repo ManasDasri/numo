@@ -41,7 +41,11 @@ jobs:
             target
           key: ${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: cargo build --locked
+      # Windows's usual temp folder is inside AppData, where Numo refuses to work.
       - run: cargo test --locked -p numo-core
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
 
   website:
     runs-on: ubuntu-latest

@@ -15,6 +15,11 @@ pub fn read(path: &Path, page: usize) -> io::Result<Content> {
     if let Some(text) = text(path)? {
         return Ok(Content::Text(cut(&text, page)));
     }
+    picture(path)
+}
+
+#[cfg(target_os = "macos")]
+fn picture(path: &Path) -> io::Result<Content> {
     // Scans, photos and HEIC files all become one modest JPEG.
     let picture = std::env::temp_dir().join(format!(
         "numo-{}-{:?}.jpg",
@@ -31,8 +36,23 @@ pub fn read(path: &Path, page: usize) -> io::Result<Content> {
     _ = fs::remove_file(&picture);
     match bytes {
         Ok(bytes) if made.status.success() => Ok(Content::Jpeg(BASE64_STANDARD.encode(bytes))),
-        _ => Err(io::Error::other("Numo can't read this kind of file yet")),
+        _ => Err(cannot_read()),
     }
+}
+
+// Pictures and Word files are read with the Mac's own tools, so elsewhere they wait.
+#[cfg(not(target_os = "macos"))]
+fn picture(_: &Path) -> io::Result<Content> {
+    Err(cannot_read())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn word(_: &Path) -> io::Result<String> {
+    Err(cannot_read())
+}
+
+fn cannot_read() -> io::Error {
+    io::Error::other("Numo can't read this kind of file yet")
 }
 
 // None means the file has no text of its own, such as a photo or a scan.
@@ -43,19 +63,22 @@ pub fn text(path: &Path) -> io::Result<Option<String>> {
     let kind = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     match kind.as_str() {
         "pdf" => Ok(pdf_text(path).filter(|text| !text.trim().is_empty())),
-        "doc" | "docx" | "rtf" | "odt" => {
-            let output = Command::new("/usr/bin/textutil")
-                // A crafted document mustn't be able to fetch anything.
-                .args(["-convert", "txt", "-stdout", "-noload"])
-                .arg(path)
-                .output()?;
-            if !output.status.success() {
-                return Err(io::Error::other("Numo couldn't open that document"));
-            }
-            Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
-        }
+        "doc" | "docx" | "rtf" | "odt" => word(path).map(Some),
         _ => Ok(decode(fs::read(path)?)),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn word(path: &Path) -> io::Result<String> {
+    let output = Command::new("/usr/bin/textutil")
+        // A crafted document mustn't be able to fetch anything.
+        .args(["-convert", "txt", "-stdout", "-noload"])
+        .arg(path)
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other("Numo couldn't open that document"));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 // Plain text in UTF-8, UTF-16 with a byte order mark, or the Windows-1252 older exports use.
