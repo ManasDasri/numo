@@ -1,0 +1,106 @@
+---
+import Base from "../../layouts/Base.astro";
+import PageHead from "../../components/PageHead.astro";
+import CallDemo from "../../components/CallDemo.astro";
+import { REPO } from "../../data/nav";
+
+const crumbs = [{ href: "/product/", label: "Product" }];
+const timing: [string, string][] = [
+  ["A clear question, or a sure finish", "0.35 s"],
+  ["A request that starts work, like “review” or “make”", "at least 1.5 s"],
+  ["Not sure yet", "1.5 to 2.5 s, from how you've paused this call"],
+  ["Sounds unfinished", "up to 4.5 s, then sent marked as maybe unfinished"],
+  ["A quiet “mm-hm” back", "at most once a turn, and not again within 25 s"],
+];
+---
+<Base title="Calls" description="Press the phone and talk to Numo. It waits while you think, stops when you cut in, keeps listening while it works, and never takes a spoken yes as approval.">
+  <PageHead title="Calls" lede="Press the phone in the message box and talk. Numo waits while you think, stops the moment you cut in, and keeps listening while it works, so a call feels like talking to someone rather than taking turns with a machine." crumbs={crumbs} />
+
+  <section class="section first">
+    <div class="wrap"><CallDemo /></div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head">
+        <h2>Three things run side by side</h2>
+        <p class="lede">Listening, talking and the work are separate, so talking over Numo changes what's playing, never the job.</p>
+      </div>
+      <ul class="list">
+        <li><span>Listening</span><span>The mic goes through macOS voice processing, which takes Numo's own voice out, then into Apple's on-device recogniser. A voice detector times your pauses.</span></li>
+        <li><span>Talking</span><span>Each sentence is spoken as soon as it's ready, by your Mac's voice, or by ElevenLabs if you add your own key. The words on screen never run ahead of the voice.</span></li>
+        <li><span>Work</span><span>One job per bot. Only “cancel the job” or the stop button stops it. Hanging up never does: the job finishes and you'll find it in the chat.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head">
+        <h2>When your turn ends</h2>
+        <p class="lede">A pause isn't the end of your turn. Numo weighs how long you've actually been quiet, how you've paused so far this call, your words, and how your voice sounds.</p>
+      </div>
+      <div>
+        <table class="table">
+          <thead><tr><th scope="col">What it hears</th><th scope="col">How long it waits</th></tr></thead>
+          <tbody>{timing.map(([what, wait]) => <tr><td>{what}</td><td>{wait}</td></tr>)}</tbody>
+        </table>
+        <p class="fine">These are starting points, not measurements of real speech. Say “go ahead”, or press Send now, to hand over at once.</p>
+        <div class="prose more">
+          <h3>It hears how you sound, on your Mac</h3>
+          <p>An end-of-turn model, <a href="https://github.com/pipecat-ai/smart-turn">Smart Turn v3.2</a> by Daily, listens to the last eight seconds of your turn and tells a finished “review the code.” from a “review the code…” that's still going. It's built into the app, checked against its published checksum before every load, and runs in Numo's own process. It's loaded only during a call, and takes about 87 MB while it is.</p>
+          <p>On ten phrases read by the Mac's own voice, finished ones scored 0.88 to 0.95 and unfinished ones 0.006 to 0.089. That's a synthetic voice, not people: it shows the pieces work, not how accurate it is on real speech.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="head"><h2>The rules a call keeps</h2></div>
+      <ul class="rules">
+        <li><b>Cutting in stops it at once</b><p>The voice stops and everything queued is dropped. What you said is kept, and Numo is told roughly how much of its answer you heard.</p></li>
+        <li><b>A nod doesn't</b><p>“Mm-hm” or a cough lets it carry on. A bare “stop”, “wait” or “no” quiets it and sends nothing, and it hands the floor back.</p></li>
+        <li><b>Status comes from the job</b><p>“How's it going?” is answered from the job's real state: the step it's on, which helpers are working or done, and any open question. Nothing is sent to the AI to make it up.</p></li>
+        <li><b>A voice can't approve</b><p>Nothing said out loud approves a change. That still takes a click on the card.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head">
+        <h2>Where your voice goes</h2>
+        <p class="lede">Nowhere, in the Mac app.</p>
+      </div>
+      <ul class="list">
+        <li><span>Your voice</span><span>Recognised on your Mac only, with on-device recognition required. Mic sound is never written to disk and never leaves the Mac.</span></li>
+        <li><span>Replies</span><span>Spoken by your Mac's voice. With an ElevenLabs key, each reply's text goes to ElevenLabs and the sound comes back into memory.</span></li>
+        <li><span>The mic</span><span>Let go when you mute, hang up, switch bot, sign in or quit.</span></li>
+        <li><span>In the browser</span><span>Different: in Chrome and Edge, speech goes to the browser maker's service to be turned into text.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div class="head"><h2>What it can't do yet</h2></div>
+      <div class="prose">
+        <ul>
+          <li>English only. Nothing has been tested in another language.</li>
+          <li>No push-to-talk yet.</li>
+          <li>Some mics can't do voice processing; the call then says headphones work best.</li>
+          <li>AirPods switch to their call mode, which sounds lower quality. That's macOS.</li>
+          <li>In a loud room, noise can be taken for voice, which only makes it wait longer.</li>
+          <li>The turn timings haven't been tuned on recordings of real people yet.</li>
+        </ul>
+        <p><a href={`${REPO}/blob/main/docs/voice-engine.md`}>How calls work, in full</a>, with what's measured, what isn't, and checks to do by hand.</p>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .first { padding-top: 0; border-top: 0 !important; }
+  .more { margin-top: 40px; }
+</style>

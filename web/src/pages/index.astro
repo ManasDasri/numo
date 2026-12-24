@@ -231,8 +231,6 @@ const facts: [string, string][] = [
   .crew :global(.c1) { right: -12%; bottom: 16%; animation-delay: 0.65s; }
   .crew :global(.c2) { right: 2%; top: -6%; animation-delay: 0.8s; }
 
-  .two { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: clamp(32px, 6vw, 96px); align-items: start; }
-  .two .head { position: sticky; top: 100px; }
 
   .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin: 0 0 48px; padding: 0; list-style: none; counter-reset: step; }
   .flow li { display: grid; gap: 10px; align-content: start; padding: 22px 22px 0 0; border-top: 2px solid var(--line); counter-increment: step; }
@@ -254,10 +252,6 @@ const facts: [string, string][] = [
   .kept { display: flex; gap: 14px; align-items: baseline; color: var(--quiet); font-size: 16px; padding: 16px 18px; border-radius: 14px; background: var(--sunk); }
   .kept b { color: var(--text); font-weight: 560; font-size: 14px; }
 
-  .rules { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 24px; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
-  .rules li { display: grid; gap: 10px; align-content: start; padding: 26px; background: var(--bg); }
-  .rules b { font-stretch: 108%; font-size: 18px; }
-  .rules p { color: var(--quiet); font-size: 16px; }
 
   .numbers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; margin: 0 0 24px; }
   .numbers div { display: grid; gap: 4px; }
@@ -284,21 +278,20 @@ const facts: [string, string][] = [
   .slot.main { border-style: solid; background: radial-gradient(90% 90% at 50% 0%, var(--glow), transparent 70%), var(--raised); color: var(--text); font-weight: 600; }
 
   @media (max-width: 1000px) {
-    .flow, .rules { grid-template-columns: 1fr 1fr; }
+    .flow { grid-template-columns: 1fr 1fr; }
     .flow li { padding-bottom: 24px; }
     .crowd { grid-template-columns: repeat(3, 1fr); }
     .numbers { grid-template-columns: repeat(3, 1fr); }
   }
   @media (max-width: 860px) {
-    .hero-grid, .two { grid-template-columns: 1fr; }
-    .two .head { position: static; }
+    .hero-grid { grid-template-columns: 1fr; }
     .lantern { width: min(300px, 70%); order: -1; }
     .jobs, .steps { grid-template-columns: 1fr; }
     .slots { grid-template-columns: 1fr 1fr; }
     .slot.main { grid-column: 1 / -1; }
   }
   @media (max-width: 600px) {
-    .flow, .rules, .crowd { grid-template-columns: 1fr; }
+    .flow, .crowd { grid-template-columns: 1fr; }
     .crowd a { grid-template-columns: auto 1fr; align-items: center; gap: 0 14px; padding: 10px; }
     .crowd a :global(.face) { grid-row: span 2; }
     .numbers { grid-template-columns: 1fr 1fr; }

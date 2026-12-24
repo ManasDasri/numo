@@ -1,0 +1,27 @@
+---
+// The top of an inner page: where it sits, its title and what it's about.
+interface Props {
+  title: string;
+  lede: string;
+  crumbs?: { href: string; label: string }[];
+}
+const { title, lede, crumbs = [] } = Astro.props;
+---
+<header class="page-head wrap">
+  {crumbs.length > 0 && (
+    <nav class="crumbs fine" aria-label="Breadcrumb">
+      {crumbs.map((crumb) => <><a href={crumb.href}>{crumb.label}</a><span aria-hidden="true">/</span></>)}
+    </nav>
+  )}
+  <div class="head split">
+    <h1>{title}</h1>
+    <p class="lede">{lede}</p>
+  </div>
+  <slot />
+</header>
+
+<style>
+  .page-head { padding-top: clamp(40px, 6vw, 80px); }
+  .crumbs { display: flex; gap: 8px; margin-bottom: 28px; }
+  .crumbs a { text-decoration: none; }
+</style>
