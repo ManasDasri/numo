@@ -1,0 +1,161 @@
+---
+import Face from "./Face.astro";
+
+// Questions as a conversation. Every answer is written here ahead of time and sits in the page,
+// so it reads without script; script only turns it into a chat you tap through.
+type Item = { id: string; q: string; a: string; link?: [string, string]; next?: string[] };
+const items: Item[] = [
+  { id: "free", q: "Is Numo free?", a: "Yes. It's open source under Apache-2.0. You pay only for the AI it thinks with: your Claude or ChatGPT plan, or an Anthropic API key.", next: ["sponsor"] },
+  { id: "ai", q: "Which AI does it use?", a: "Each bot thinks with Claude, through the Claude Code on your Mac, or ChatGPT, through OpenAI's Codex. You pick the model and effort per bot.", next: ["models", "plan"] },
+  { id: "plan", q: "Can I use my Claude Pro or Max plan?", a: "Yes. Numo runs your own Claude Code, which signs in with your plan, and Numo never sees that login. ChatGPT bots sign in the same way, through Codex.", next: ["key"] },
+  { id: "files", q: "Does it see all my files?", a: "No. A bot sees only the folders you give it, never hidden files, and paths that lead outside are refused. It asks before it changes anything, and you can undo its changes.", next: ["delete", "chats"] },
+  { id: "download", q: "Is there a download?", a: "Not yet. There's no signed build, so for now you build it from source with one script.", link: ["/download/", "How to build it"], next: ["need"] },
+  { id: "windows", q: "Does it run on Windows or Linux?", a: "No, it's a native Mac app for now." },
+  { id: "sponsor", q: "What do sponsors get?", a: "Sponsor from $7 a month, and as a thank you your logo goes on this site and in the README." },
+  { id: "models", q: "Can each bot use a different model?", a: "Yes. A receipts bot can run on Haiku while a code fixer runs on Opus, each with its own effort." },
+  { id: "key", q: "And with an API key?", a: "That works too. With an Anthropic API key, each run stops at $5, plus $1 for each helper." },
+  { id: "delete", q: "Can it delete things?", a: "No. Bots read, search and propose changes. They can't run programs, open websites, send email or delete anything." },
+  { id: "chats", q: "Where are my chats kept?", a: "On your Mac, in one encrypted record, with the key in your keychain." },
+  { id: "need", q: "What do I need to build it?", a: "A Mac on macOS 13 or later, Apple's command line tools, Rust, and Claude Code or Codex. Then one script." },
+];
+const first = ["free", "ai", "files", "download", "windows"];
+---
+<div class="ask-numo" data-ask-numo>
+  <div class="lamp" aria-hidden="true">
+    <span class="halo"></span>
+    <Face shape={0} color={0} size="100%" class="numo" />
+  </div>
+  <div class="chat" data-chat hidden>
+    <ol class="log" data-log aria-label="Your conversation with Numo" aria-live="polite">
+      <li class="numo-says">Hi, I'm Numo. Ask me anything about me. These answers were written ahead of time; I'm not a live AI here.</li>
+    </ol>
+    <div class="chips" data-chips role="group" aria-label="Ask Numo"></div>
+  </div>
+  <details class="all" data-all open>
+    <summary>Every answer at once</summary>
+    <dl>
+      {items.map((item) => (
+        <div id={`q-${item.id}`} data-q={item.id} data-next={(item.next ?? []).join(" ")} data-first={first.includes(item.id) ? "" : undefined}>
+          <dt>{item.q}</dt>
+          <dd>{item.a}{item.link && <> <a href={item.link[0]}>{item.link[1]}</a></>}</dd>
+        </div>
+      ))}
+    </dl>
+  </details>
+</div>
+
+<style>
+  .ask-numo { overflow-x: clip; overflow-y: visible; display: grid; grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr); gap: clamp(24px, 5vw, 72px); align-items: start; }
+  .lamp { position: sticky; top: 120px; justify-self: center; width: clamp(120px, 16vw, 200px); aspect-ratio: 1; transition: scale 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .halo { position: absolute; inset: -40%; border-radius: 50%; background: radial-gradient(closest-side, var(--glow), transparent); transition: opacity 0.4s, scale 0.6s; }
+  .lamp :global(.face) { position: relative; filter: drop-shadow(0 24px 30px #0d0f1659); }
+  .lamp :global(.face g) { transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  [data-mood="look"] .lamp :global(.face g) { transform: translate(-10px, 14px); }
+  [data-mood="think"] .lamp :global(.face g) { transform: translate(12px, -16px); }
+  [data-mood="think"] .halo { animation: think 1s ease-in-out infinite; }
+  [data-mood="say"] .lamp { scale: 1.04; }
+  .ask-numo:not([data-mood]) .lamp :global(.face g ellipse), [data-mood="idle"] .lamp :global(.face g ellipse) { transform-box: fill-box; transform-origin: center; animation: blink 5s infinite; }
+
+  .chat { display: grid; gap: 16px; padding: clamp(16px, 2.4vw, 24px); border: 1px solid var(--line); border-radius: 26px; background: var(--raised); box-shadow: var(--shadow); }
+  .log { display: grid; gap: 10px; max-height: 460px; overflow-y: auto; margin: 0; padding: 0 2px; list-style: none; scrollbar-width: thin; }
+  .log :global(li) { max-width: 88%; padding: 10px 15px; border-radius: 18px; animation: pop 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .log :global(.numo-says) { justify-self: start; background: var(--sunk); border-bottom-left-radius: 6px; }
+  .log :global(.you-say) { justify-self: end; background: var(--text); color: var(--bg); border-bottom-right-radius: 6px; }
+  .log :global(.typing) { display: inline-flex !important; gap: 5px; padding: 14px 16px !important; }
+  .log :global(.typing i) { width: 7px; height: 7px; border-radius: 50%; background: var(--quiet); animation: dot 1s ease-in-out infinite; }
+  .log :global(.typing i:nth-child(2)) { animation-delay: 0.15s; } .log :global(.typing i:nth-child(3)) { animation-delay: 0.3s; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .chips :global(button) { padding: 8px 14px; border: 1px solid var(--line); border-radius: 99px; background: none; font-size: 15px; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+  .chips :global(button:hover) { border-color: var(--accent); background: var(--glow); }
+  .chips :global(.follow) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .all summary { cursor: pointer; color: var(--quiet); font-size: 15px; }
+  .all dl { display: grid; gap: 20px; margin: 16px 0 0; }
+  .all dt { font-weight: 560; }
+  .all dd { margin: 4px 0 0; color: var(--quiet); }
+  .chat:not([hidden]) + .all { grid-column: 2; margin-top: -8px; }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+  @keyframes dot { 50% { opacity: 0.3; transform: translateY(-3px); } }
+  @keyframes think { 50% { opacity: 0.6; scale: 1.1; } }
+  @keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
+  @media (max-width: 760px) {
+    .ask-numo { grid-template-columns: 1fr; }
+    .lamp { position: relative; top: 0; width: 110px; }
+    .chat:not([hidden]) + .all { grid-column: 1; }
+  }
+</style>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>("[data-ask-numo]")) {
+    const chat = root.querySelector<HTMLElement>("[data-chat]")!;
+    const log = root.querySelector<HTMLElement>("[data-log]")!;
+    const chips = root.querySelector<HTMLElement>("[data-chips]")!;
+    const all = root.querySelector<HTMLDetailsElement>("[data-all]")!;
+    const items = [...root.querySelectorAll<HTMLElement>("[data-q]")];
+    const byId = new Map(items.map((item) => [item.dataset.q!, item]));
+    const asked = new Set<string>();
+    const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const mood = (name: string) => (root.dataset.mood = name);
+    let follow: string[] = [];
+
+    chat.hidden = false;
+    all.open = false;
+    mood("idle");
+
+    const scroll = () => log.scrollTo({ top: log.scrollHeight, behavior: calm() ? "auto" : "smooth" });
+    function bubble(kind: string, nodes: Node[]) {
+      const li = document.createElement("li");
+      li.className = kind;
+      li.append(...nodes);
+      log.append(li);
+      scroll();
+      return li;
+    }
+    function offer() {
+      const next = follow.filter((id) => !asked.has(id));
+      const rest = items.filter((item) => item.hasAttribute("data-first") && !asked.has(item.dataset.q!)).map((item) => item.dataset.q!);
+      const ids = [...new Set([...next, ...rest])].slice(0, 5);
+      const buttons = ids.map((id) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = byId.get(id)!.querySelector("dt")!.textContent;
+        if (next.includes(id)) button.className = "follow";
+        button.addEventListener("click", () => void ask(id));
+        button.addEventListener("pointerenter", () => root.dataset.mood === "idle" && mood("look"));
+        button.addEventListener("pointerleave", () => root.dataset.mood === "look" && mood("idle"));
+        return button;
+      });
+      if (!ids.length) {
+        const again = document.createElement("button");
+        again.type = "button";
+        again.textContent = "Start over";
+        again.addEventListener("click", () => { asked.clear(); follow = []; log.replaceChildren(log.firstElementChild!); offer(); chips.querySelector("button")?.focus(); });
+        buttons.push(again);
+      }
+      chips.replaceChildren(...buttons);
+    }
+    async function ask(id: string) {
+      const item = byId.get(id)!;
+      asked.add(id);
+      chips.replaceChildren();
+      bubble("you-say", [document.createTextNode(item.querySelector("dt")!.textContent!)]);
+      mood("think");
+      if (!calm()) {
+        const dots = bubble("numo-says typing", [document.createElement("i"), document.createElement("i"), document.createElement("i")]);
+        dots.setAttribute("aria-label", "Numo is typing");
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        dots.remove();
+      }
+      mood("say");
+      bubble("numo-says", [...item.querySelector("dd")!.cloneNode(true).childNodes]);
+      setTimeout(() => mood("idle"), 700);
+      follow = (item.dataset.next ?? "").split(" ").filter(Boolean);
+      const open = follow.some((next) => !asked.has(next)) || items.some((each) => each.hasAttribute("data-first") && !asked.has(each.dataset.q!));
+      if (!open) {
+        bubble("numo-says", [document.createTextNode("That's everything I've got. The rest is in the docs on GitHub.")]);
+      }
+      offer();
+      chips.querySelector("button")?.focus({ preventScroll: true });
+    }
+    offer();
+  }
+</script>

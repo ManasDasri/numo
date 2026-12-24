@@ -1,6 +1,7 @@
 ---
 import Base from "../../layouts/Base.astro";
 import PageHead from "../../components/PageHead.astro";
+import HandOff from "../../components/HandOff.astro";
 import { REPO } from "../../data/nav";
 
 const crumbs = [{ href: "/product/", label: "Product" }];
@@ -9,72 +10,37 @@ const crumbs = [{ href: "/product/", label: "Product" }];
   <PageHead title="Permissions" lede="A bot sees only the folders you give it, has a handful of plain tools, and asks before it changes anything. These rules are code with tests, not requests to the model." crumbs={crumbs} />
 
   <section class="section first">
-    <div class="wrap">
-      <figure class="card-demo">
-        <div class="card">
-          <b>Move 3 files and write receipts-march.csv?</b>
-          <ul>
-            <li><span class="op">Move</span> scan(3).pdf → March/2026-03 Studio North invoice.pdf</li>
-            <li><span class="op">Move</span> IMG_2041.jpg → March/2026-03 Acme receipt.jpg</li>
-            <li><span class="op">Move</span> lunch.pdf → March/2026-03 Café receipt.pdf</li>
-            <li><span class="op add">New</span> receipts-march.csv, 14 rows</li>
-          </ul>
-          <span class="buttons"><span class="button small primary" aria-hidden="true">Make these changes</span><span class="button small" aria-hidden="true">No</span></span>
-        </div>
-        <figcaption>A change set as you'd see it, recreated with sample files. Nothing moves until you click, and the set can be undone.</figcaption>
-      </figure>
-    </div>
+    <div class="reading"><HandOff /></div>
   </section>
 
   <section class="section">
-    <div class="wrap">
-      <div class="head"><h2>What a bot can do</h2></div>
-      <ul class="rules">
-        <li><b>Read</b><p>Text, PDFs, Word files, photos and scans, in its folders.</p></li>
-        <li><b>Search</b><p>List its folders and find exact words, skipping hidden files and what <code>.gitignore</code> names.</p></li>
-        <li><b>Propose changes</b><p>Move, rename, write or edit files, as one set you approve. Small edits show as a diff.</p></li>
-        <li><b>Ask and remember</b><p>Ask you a question, and keep memories you can see.</p></li>
+    <div class="reading prose">
+      <h2>What a bot can do</h2>
+      <ul>
+        <li><b>Read:</b> text, PDFs, Word files, photos and scans, in its folders.</li>
+        <li><b>Search:</b> list its folders and find exact words, skipping hidden files and what <code>.gitignore</code> names.</li>
+        <li><b>Propose changes:</b> move, rename, write or edit files, as one set you approve. Small edits show as a diff.</li>
+        <li><b>Ask and remember:</b> ask you a question, and keep memories you can see.</li>
       </ul>
-      <p class="lede cant">It can't run programs or tests, open websites, send email, or delete anything.</p>
-    </div>
-  </section>
+      <p>It can't run programs or tests, open websites, send email, or delete anything.</p>
 
-  <section class="section">
-    <div class="wrap two">
-      <div class="head"><h2>The rules</h2></div>
-      <ul class="list">
-        <li><span>Its folders only</span><span>A bot sees only the folders you give it. Paths and links that lead outside are refused, and so are hidden files.</span></li>
-        <li><span>Asks first</span><span>Changes wait for a click. You can turn that off for a bot, and it's on again as soon as the bot gets another folder. Your main bot keeps asking once it has brought in another bot, whatever the switch says.</span></li>
-        <li><span>Only you approve</span><span>Only a click or a message from you counts as a yes. Nothing in a file, a helper's report or a memory can answer for you, and a spoken “yes” never approves a change.</span></li>
-        <li><span>Undo</span><span>Each set of changes can be undone, unless you've edited those files since. Copies kept for undo are encrypted with your chats.</span></li>
-        <li><span>Limits</span><span>Each job has a cap on tool calls and helpers. With an API key, each run stops at $5, plus $1 for each helper.</span></li>
+      <h2>The rules</h2>
+      <ul>
+        <li><b>Its folders only:</b> a bot sees only the folders you give it. Paths and links that lead outside are refused, and so are hidden files.</li>
+        <li><b>Asks first:</b> changes wait for a click. You can turn that off for a bot, and it's on again as soon as the bot gets another folder. Your main bot keeps asking once it has brought in another bot, whatever the switch says.</li>
+        <li><b>Only you approve:</b> only a click or a message from you counts as a yes. Nothing in a file, a helper's report or a memory can answer for you, and a spoken “yes” never approves a change.</li>
+        <li><b>Undo:</b> each set of changes can be undone, unless you've edited those files since. Copies kept for undo are encrypted with your chats.</li>
+        <li><b>Limits:</b> each job has a cap on tool calls and helpers. With an API key, each run stops at $5, plus $1 for each helper.</li>
       </ul>
-    </div>
-  </section>
 
-  <section class="section">
-    <div class="wrap two">
-      <div class="head">
-        <h2>What it doesn't cover</h2>
-        <p class="lede">Worth knowing before you hand over a folder.</p>
-      </div>
-      <div class="prose">
-        <ul>
-          <li>What a bot reads goes to the AI it thinks with: Anthropic for Claude bots, OpenAI for ChatGPT bots. Only give a bot files you're willing to send there.</li>
-          <li>Your folders, and files a bot makes, are ordinary files. Turn on FileVault to encrypt your disk.</li>
-          <li>A program that can already act as you on your Mac may be able to ask for Numo's key, as with any app.</li>
-        </ul>
-        <p><a href={`${REPO}/blob/main/SECURITY.md`}>Security and privacy, in full</a>, and <a href={`${REPO}/security/advisories/new`}>how to report a problem privately</a>.</p>
-      </div>
+      <h2>What it doesn't cover</h2>
+      <p>Worth knowing before you hand over a folder.</p>
+      <ul>
+        <li>What a bot reads goes to the AI it thinks with: Anthropic for Claude bots, OpenAI for ChatGPT bots. Only give a bot files you're willing to send there.</li>
+        <li>Your folders, and files a bot makes, are ordinary files. Turn on FileVault to encrypt your disk.</li>
+        <li>A program that can already act as you on your Mac may be able to ask for Numo's key, as with any app.</li>
+      </ul>
+      <p><a href={`${REPO}/blob/main/SECURITY.md`}>Security and privacy, in full</a>, and <a href={`${REPO}/security/advisories/new`}>how to report a problem privately</a>.</p>
     </div>
   </section>
 </Base>
-
-<style>
-  .first { padding-top: 0; border-top: 0 !important; }
-  .card { display: grid; gap: 14px; max-width: 680px; padding: clamp(20px, 3vw, 32px); border: 1px solid var(--line); border-radius: 24px; background: var(--raised); box-shadow: var(--shadow); }
-  .card ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 15px; overflow-wrap: anywhere; }
-  .op { display: inline-block; min-width: 52px; margin-right: 8px; color: var(--quiet); font-size: 13px; }
-  .op.add { color: var(--green); }
-  .cant { margin-top: 8px; }
-</style>

@@ -10,7 +10,7 @@ const crumbs = [{ href: "/product/", label: "Product" }];
   <PageHead title="One assistant, a team behind it" lede="You talk to one bot. When part of a job belongs to a specialist, Numo brings it in, keeps talking with you while it works, checks what it reports, and gives you one answer." crumbs={crumbs} />
 
   <section class="section first">
-    <div class="wrap">
+    <div class="reading">
       <figure class="scene" aria-label="A recreated example of Numo handing out work">
         <div class="you">Sort this month's receipts, and check when Acme renews.</div>
         <div class="numo"><Face shape={0} color={0} size={36} /><p>Starting two assignments: Receipts for the receipts, Contracts for the Acme agreement. Reports come to me as they finish.</p></div>
@@ -25,62 +25,38 @@ const crumbs = [{ href: "/product/", label: "Product" }];
   </section>
 
   <section class="section">
-    <div class="wrap two">
-      <div class="head"><h2>How work is handed out</h2></div>
-      <ul class="list">
-        <li><span>In the background</span><span>Numo starts an assignment and goes straight back to you. Up to three helpers work at once; more wait their turn.</span></li>
-        <li><span>Steer or stop</span><span>Numo can check where an assignment is, send a running helper another instruction, or cancel one. So can you, by asking.</span></li>
-        <li><span>Each in its own folder</span><span>A specialist reads only its own folders. Helpers are read-only: changes come back to Numo, and to you, as a set to approve.</span></li>
-        <li><span>Survives a restart</span><span>Assignments are kept in your encrypted record. If Numo quits mid-job, it's reminded of what was queued when it starts again.</span></li>
+    <div class="reading prose">
+      <h2>How work is handed out</h2>
+      <ul>
+        <li><b>In the background:</b> Numo starts an assignment and goes straight back to you. Up to three helpers work at once; more wait their turn.</li>
+        <li><b>Steer or stop:</b> Numo can check where an assignment is, send a running helper another instruction, or cancel one. So can you, by asking.</li>
+        <li><b>Each in its own folder:</b> a specialist reads only its own folders. Helpers are read-only: changes come back to Numo, and to you, as a set to approve.</li>
+        <li><b>Survives a restart:</b> assignments are kept in your encrypted record. If Numo quits mid-job, it's reminded of what was queued when it starts again.</li>
       </ul>
-    </div>
-  </section>
 
-  <section class="section">
-    <div class="wrap two">
-      <div class="head">
-        <h2>Checked before you hear it</h2>
-        <p class="lede">A report is findings, not instructions.</p>
-      </div>
-      <ul class="list">
-        <li><span>Quotes</span><span>Helpers report with quotes, and Numo checks each one is really in the file it names before passing it on.</span></li>
-        <li><span>Fenced off</span><span>Reports reach Numo marked as findings from files. Text inside one can't pose as you, approve a change or ask for anything.</span></li>
-        <li><span>The limit</span><span>A quote being real doesn't prove the conclusion follows from it. For anything that matters, read the quote.</span></li>
+      <h2>Checked before you hear it</h2>
+      <p>A report is findings, not instructions.</p>
+      <ul>
+        <li><b>Quotes:</b> helpers report with quotes, and Numo checks each one is really in the file it names before passing it on.</li>
+        <li><b>Fenced off:</b> reports reach Numo marked as findings from files. Text inside one can't pose as you, approve a change or ask for anything.</li>
+        <li><b>The limit:</b> a quote being real doesn't prove the conclusion follows from it. For anything that matters, read the quote.</li>
       </ul>
-    </div>
-  </section>
 
-  <section class="section">
-    <div class="wrap two">
-      <div class="head">
-        <h2>Which AI does which part</h2>
-        <p class="lede">Your main bot's settings say where each kind of helper task goes.</p>
-      </div>
-      <ul class="list">
-        <li><span>By kind of task</span><span>Quick tasks, research and code can each go to Claude or ChatGPT, so routine reading runs on a lighter model.</span></li>
-        <li><span>Near a limit</span><span>When one AI is close to its plan limit, Numo asks before using the other.</span></li>
-        <li><span>Where data goes</span><span>The task and what a helper reads go to that helper's AI. A Claude main bot that brings in a ChatGPT bot sends that part of the job to OpenAI.</span></li>
+      <h2>Which AI does which part</h2>
+      <p>Your main bot's settings say where each kind of helper task goes.</p>
+      <ul>
+        <li><b>By kind of task:</b> quick tasks, research and code can each go to Claude or ChatGPT, so routine reading runs on a lighter model.</li>
+        <li><b>Near a limit:</b> when one AI is close to its plan limit, Numo asks before using the other.</li>
+        <li><b>Where data goes:</b> the task and what a helper reads go to that helper's AI. A Claude main bot that brings in a ChatGPT bot sends that part of the job to OpenAI.</li>
       </ul>
-    </div>
-  </section>
 
-  <section class="section">
-    <div class="wrap two">
-      <div class="head">
-        <h2>New specialists, with your say-so</h2>
-        <p class="lede">When the same work keeps coming up, Numo can suggest a bot for it.</p>
-      </div>
-      <div class="prose">
-        <p>A suggestion arrives as a card: a name, a job, a soul, a look and a model, with one line on why. <b>Edit and make</b> opens the New bot form filled in, and the bot exists only once you save it. <b>Not now</b> closes it.</p>
-        <p>Only your main bot can suggest one. The draft is checked by Numo, not the AI: real models only, plain text only, a unique name. A suggested bot gets no folder and always asks before changing files.</p>
-      </div>
-    </div>
-  </section>
+      <h2>New specialists, with your say-so</h2>
+      <p>When the same work keeps coming up, Numo can suggest a bot for it.</p>
+      <p>A suggestion arrives as a card: a name, a job, a soul, a look and a model, with one line on why. <b>Edit and make</b> opens the New bot form filled in, and the bot exists only once you save it. <b>Not now</b> closes it.</p>
+      <p>Only your main bot can suggest one. The draft is checked by Numo, not the AI: real models only, plain text only, a unique name. A suggested bot gets no folder and always asks before changing files.</p>
 
-  <section class="section">
-    <div class="wrap two">
-      <div class="head"><h2>Do helpers help?</h2></div>
-      <div>
+      <h2>Do helpers help?</h2>
+      <div class="scroll">
         <table class="table">
           <thead><tr><th scope="col">40 sample agreements</th><th scope="col">Numo alone</th><th scope="col">With 4 helpers</th></tr></thead>
           <tbody>
@@ -89,15 +65,14 @@ const crumbs = [{ href: "/product/", label: "Product" }];
             <tr><td>Cost at list prices</td><td>$0.54</td><td>$0.61</td></tr>
           </tbody>
         </table>
-        <p class="fine">One run each way, on 20 December 2026. So Numo reads jobs this size by itself; bigger piles, where helpers might win, haven't been tested. Specialists are most useful for work that needs their own folder. <a href={`${REPO}/blob/main/docs/measurements.md#do-helpers-help`}>The measurements</a></p>
       </div>
+      <p class="fine">One run each way, on 20 December 2026. So Numo reads jobs this size by itself; bigger piles, where helpers might win, haven't been tested. Specialists are most useful for work that needs their own folder. <a href={`${REPO}/blob/main/docs/measurements.md#do-helpers-help`}>The measurements</a></p>
     </div>
   </section>
 </Base>
 
 <style>
-  .first { padding-top: 0; border-top: 0 !important; }
-  .scene { display: grid; gap: 14px; max-width: 760px; padding: clamp(20px, 3vw, 36px); border: 1px solid var(--line); border-radius: 28px; background: radial-gradient(70% 60% at 0% 0%, var(--glow), transparent 70%), var(--raised); box-shadow: var(--shadow); }
+  .scene { display: grid; gap: 14px; padding: clamp(20px, 3vw, 32px); border: 1px solid var(--line); border-radius: 28px; background: radial-gradient(70% 60% at 0% 0%, var(--glow), transparent 70%), var(--raised); box-shadow: var(--shadow); }
   .you { justify-self: end; max-width: 80%; padding: 10px 16px; border-radius: 18px; background: var(--text); color: var(--bg); }
   .numo { display: flex; gap: 12px; align-items: flex-start; }
   .helpers { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0 0 0 48px; list-style: none; }
@@ -106,4 +81,5 @@ const crumbs = [{ href: "/product/", label: "Product" }];
   .report { display: grid; gap: 6px; margin-left: 48px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; }
   .report small { color: var(--quiet); }
   .scene figcaption { margin-top: 6px; }
+  @media (max-width: 600px) { .helpers { padding-left: 0; } .report { margin-left: 0; } }
 </style>

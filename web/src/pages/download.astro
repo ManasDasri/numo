@@ -4,74 +4,57 @@ import Face from "../components/Face.astro";
 import { REPO } from "../data/nav";
 ---
 <Base title="Get Numo" description="How to build Numo for your Mac from source, what you need, and where releases stand.">
-  <section class="section top">
-    <div class="wrap">
-      <div class="head split">
-        <div class="intro">
-          <Face shape={0} color={0} size={72} follow />
-          <h1>Get Numo</h1>
-        </div>
-        <p class="lede">There's no signed download yet, so for now you build Numo yourself, with one script.</p>
-      </div>
-
-      <div class="paths">
-        <section class="path mac">
-          <span class="tag preview">Build from source</span>
-          <h2>The Mac app</h2>
-          <p>Everything: calls with on-device speech, Claude and ChatGPT, folders, memory, undo, and chats kept encrypted on your Mac.</p>
-          <a class="button primary" href="#build">How to build it</a>
-        </section>
-      </div>
-    </div>
-  </section>
+  <header class="reading top">
+    <Face shape={0} color={0} size={64} follow />
+    <h1>Get Numo</h1>
+    <p class="lede">There's no signed download yet, so for now you build Numo yourself, with one script.</p>
+    <section class="path">
+      <span class="tag preview">Build from source</span>
+      <h2>The Mac app</h2>
+      <p>Everything: calls with on-device speech, Claude and ChatGPT, folders, memory, undo, and chats kept encrypted on your Mac.</p>
+      <a class="button primary" href="#build">How to build it</a>
+    </section>
+  </header>
 
   <section class="section" id="build">
-    <div class="wrap two">
-      <div class="head">
-        <h2>Build it</h2>
-        <p class="lede">Four tools, then one script.</p>
-      </div>
-      <div class="prose">
-        <h3>You need</h3>
-        <ul>
-          <li>A Mac running macOS 13 or later. Measured on Apple silicon; Intel Macs haven't been tested.</li>
-          <li>Apple's command line tools. Full Xcode isn't needed.</li>
-          <li><a href="https://rustup.rs">Rust</a>. The project pins its own version, and rustup fetches it.</li>
-          <li>For Claude bots, <a href="https://code.claude.com/docs/en/setup">Claude Code</a>, signed in with your plan or an API key. For ChatGPT bots, OpenAI's Codex.</li>
-        </ul>
-        <h3>Then</h3>
-        <pre><code>xcode-select --install
+    <div class="reading prose">
+      <h2>Build it</h2>
+      <p>Four tools, then one script.</p>
+      <h3>You need</h3>
+      <ul>
+        <li><b>A Mac:</b> macOS 13 or later. Measured on Apple silicon; Intel Macs haven't been tested.</li>
+        <li><b>Apple's command line tools:</b> full Xcode isn't needed.</li>
+        <li><b><a href="https://rustup.rs">Rust</a>:</b> the project pins its own version, and rustup fetches it.</li>
+        <li><b>An AI to think with:</b> for Claude bots, <a href="https://code.claude.com/docs/en/setup">Claude Code</a>, signed in with your plan or an API key. For ChatGPT bots, OpenAI's Codex.</li>
+      </ul>
+      <h3>Then</h3>
+      <ol>
+        <li>Install the command line tools: <code>xcode-select --install</code></li>
+        <li>Get the code: <code>git clone {REPO}.git</code>, then <code>cd numo</code></li>
+        <li>Build it: <code>scripts/bundle.sh</code> makes <code>target/Numo.app</code> and a zip of it.</li>
+        <li>Open it: <code>open target/Numo.app</code>. If Claude Code isn't signed in, Numo opens Claude Code's own sign-in page, and never sees that login.</li>
+      </ol>
+      <p>All at once:</p>
+      <pre><code>xcode-select --install
 git clone {REPO}.git
 cd numo
 scripts/bundle.sh
 open target/Numo.app</code></pre>
-        <p>The script builds <code>target/Numo.app</code> and a zip of it. If Claude Code isn't signed in, Numo opens Claude Code's own sign-in page, and never sees that login.</p>
-        <h3>The keychain asks once</h3>
-        <p>Numo keeps its secrets in one keychain entry, so macOS asks you once to allow it. A build you make yourself is signed only for your Mac, so macOS asks again after each rebuild. A signed release won't need that.</p>
-      </div>
+      <h3>The keychain asks once</h3>
+      <p>Numo keeps its secrets in one keychain entry, so macOS asks you once to allow it. A build you make yourself is signed only for your Mac, so macOS asks again after each rebuild. A signed release won't need that.</p>
+
+      <h2 id="releases">Releases</h2>
+      <p><b>No release has been published yet.</b> When one is, it will be a draft first, checked by a person before anyone can download it, and listed on <a href={`${REPO}/releases`}>GitHub releases</a> with its checksum.</p>
+      <p>Until then there are no checksums to publish, and no Windows or Linux builds. Numo is a Mac app.</p>
     </div>
   </section>
-
-  <section class="section" id="releases">
-    <div class="wrap two">
-      <div class="head"><h2>Releases</h2></div>
-      <div class="prose">
-        <p><b>No release has been published yet.</b> When one is, it will be a draft first, checked by a person before anyone can download it, and listed on <a href={`${REPO}/releases`}>GitHub releases</a> with its checksum.</p>
-        <p>Until then there are no checksums to publish, and no Windows or Linux builds. Numo is a Mac app.</p>
-      </div>
-    </div>
-  </section>
-
 </Base>
 
 <style>
-  .top { padding-top: clamp(40px, 6vw, 80px); }
-  .intro { display: grid; gap: 20px; justify-items: start; }
-  .paths { display: grid; gap: 16px; }
-  .path { display: grid; gap: 14px; justify-items: start; align-content: start; padding: clamp(24px, 3vw, 40px); border: 1px solid var(--line); border-radius: 28px; background: var(--raised); }
-  .path h2 { font-size: clamp(28px, 3vw, 40px); }
-  .path p { color: var(--quiet); max-width: 46ch; }
-  .mac { background: radial-gradient(80% 90% at 0% 0%, var(--glow), transparent 70%), var(--raised); }
-  .two { display: grid; grid-template-columns: 0.8fr 1.2fr; gap: clamp(32px, 6vw, 96px); }
-  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } }
+  .top { display: grid; gap: 20px; justify-items: start; padding-block: clamp(40px, 6vw, 80px) 8px; }
+  .top h1 { font-size: clamp(38px, 4.6vw, 60px); }
+  .path { display: grid; gap: 12px; justify-items: start; justify-self: stretch; margin-top: 12px; padding: clamp(22px, 3vw, 32px); border: 1px solid var(--line); border-radius: 24px; background: radial-gradient(80% 90% at 0% 0%, var(--glow), transparent 70%), var(--raised); }
+  .path h2 { font-size: clamp(24px, 2.6vw, 30px); }
+  .path p { color: var(--quiet); }
+  .prose code { overflow-wrap: anywhere; }
 </style>

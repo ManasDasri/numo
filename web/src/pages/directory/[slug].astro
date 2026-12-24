@@ -17,7 +17,7 @@ const color = COLORS[bot.color]?.[0];
 ---
 <Base title={`${bot.name}, a Numo specialist`} description={`${bot.blurb}. ${bot.role}`}>
   <article class="section bot">
-    <div class="wrap">
+    <div class="reading">
       <nav class="crumbs fine" aria-label="Breadcrumb"><a href="/directory/">Directory</a> <span aria-hidden="true">/</span> <a href={`/directory/?kind=${bot.kind}`}>{bot.kind}</a></nav>
       <header class="id">
         <div class="glow" style={`--c:${COLORS[bot.color]?.[1]}`}><Face shape={bot.shape} color={bot.color} size={180} follow label={`${bot.name}: a ${color?.toLowerCase()} ${SHAPES[bot.shape]?.toLowerCase()} lantern`} /></div>
@@ -28,56 +28,48 @@ const color = COLORS[bot.color]?.[0];
         </div>
       </header>
 
-      <div class="body">
-        <section>
-          <h2>Things to ask it</h2>
-          <ul class="asks">{asks.map((ask) => <li>“{ask}”</li>)}</ul>
-          <p class="fine">Example requests. Ask it directly, or ask Numo, which brings it in when a job needs it.</p>
-        </section>
+      <div class="prose">
+        <h2>Things to ask it</h2>
+        <ul class="asks">{asks.map((ask) => <li>“{ask}”</li>)}</ul>
+        <p class="fine">Example requests. Ask it directly, or ask Numo, which brings it in when a job needs it.</p>
 
-        <section>
-          <h2>Its soul</h2>
-          <blockquote>{bot.soul}</blockquote>
-          <p class="fine">How it talks and what it cares about. Change it to anything; a <code>SOUL.md</code> pastes straight in.</p>
-        </section>
+        <h2>Its soul</h2>
+        <blockquote>{bot.soul}</blockquote>
+        <p class="fine">How it talks and what it cares about. Change it to anything; a <code>SOUL.md</code> pastes straight in.</p>
 
-        <section>
-          <h2>What it can do</h2>
-          <ul class="list">
-            <li><span>Read</span><span>Text, PDFs, Word files, photos and scans, in the folders you give it. Never hidden files, and nothing outside those folders.</span></li>
-            <li><span>Search</span><span>List its folders and find exact words, skipping what <code>.gitignore</code> names.</span></li>
-            <li><span>Change files</span><span>Move, rename, write or edit, always as a set you see and approve first, and can undo.</span></li>
-            <li><span>Remember</span><span>Keep things worth knowing, shown in the chat when kept, and yours to change or forget.</span></li>
-            <li><span>Can't</span><span>Run programs, open websites, send email or delete anything.</span></li>
-          </ul>
-        </section>
+        <h2>What it can do</h2>
+        <ul>
+          <li><b>Read:</b> text, PDFs, Word files, photos and scans, in the folders you give it. Never hidden files, and nothing outside those folders.</li>
+          <li><b>Search:</b> list its folders and find exact words, skipping what <code>.gitignore</code> names.</li>
+          <li><b>Change files:</b> move, rename, write or edit, always as a set you see and approve first, and can undo.</li>
+          <li><b>Remember:</b> keep things worth knowing, shown in the chat when kept, and yours to change or forget.</li>
+          <li><b>Can't:</b> run programs, open websites, send email or delete anything.</li>
+        </ul>
 
-        <section>
-          <h2>Set up</h2>
-          <dl class="setup">
-            <div><dt>Thinks with</dt><dd>{model}{bot.model === "haiku" ? ", small and quick for this kind of work" : ""}, at its default effort. Switch to ChatGPT or another model in its settings.</dd></div>
-            {bot.skills.length > 0 && (
-              <div><dt>Skills</dt><dd>{bot.skills.map((skill) => SKILLS[skill]?.name ?? skill).join(", ")}, on by default. You can switch them off.</dd></div>
-            )}
-            <div><dt>Look</dt><dd>{color} {SHAPES[bot.shape]?.toLowerCase()}</dd></div>
-          </dl>
-          <ol class="how">
-            <li>In Numo, press <b>New bot</b> and pick <b>{bot.name}</b> from the library.</li>
-            <li>Give it the folder it should work in.</li>
-            <li>Change its name, look, job or soul if you like, and save.</li>
-          </ol>
-        </section>
+        <h2>Set up</h2>
+        <ul>
+          <li><b>Thinks with:</b> {model}{bot.model === "haiku" ? ", small and quick for this kind of work" : ""}, at its default effort. Switch to ChatGPT or another model in its settings.</li>
+          {bot.skills.length > 0 && (
+            <li><b>Skills:</b> {bot.skills.map((skill) => SKILLS[skill]?.name ?? skill).join(", ")}, on by default. You can switch them off.</li>
+          )}
+          <li><b>Look:</b> {color} {SHAPES[bot.shape]?.toLowerCase()}</li>
+        </ul>
+        <ol>
+          <li>In Numo, press <b>New bot</b> and pick <b>{bot.name}</b> from the library.</li>
+          <li>Give it the folder it should work in.</li>
+          <li>Change its name, look, job or soul if you like, and save.</li>
+        </ol>
       </div>
-
-      {others.length > 0 && (
-        <section class="related">
-          <h2>Also in {bot.kind}</h2>
-          <ul data-stagger>
-            {others.map((other) => <li><BotCard bot={other} /></li>)}
-          </ul>
-        </section>
-      )}
     </div>
+
+    {others.length > 0 && (
+      <section class="related wrap">
+        <h2>Also in {bot.kind}</h2>
+        <ul data-stagger>
+          {others.map((other) => <li><BotCard bot={other} /></li>)}
+        </ul>
+      </section>
+    )}
   </article>
 </Base>
 
@@ -85,8 +77,9 @@ const color = COLORS[bot.color]?.[0];
   .bot { padding-top: clamp(32px, 5vw, 64px); }
   .crumbs { display: flex; gap: 8px; margin-bottom: 32px; }
   .crumbs a { text-decoration: none; }
-  .id { display: grid; grid-template-columns: auto 1fr; gap: clamp(28px, 5vw, 72px); align-items: center; margin-bottom: clamp(48px, 7vw, 96px); }
-  .glow { position: relative; isolation: isolate; overflow: hidden; display: grid; place-items: center; width: clamp(220px, 28vw, 340px); aspect-ratio: 1; border-radius: 44px; box-shadow: 0 40px 80px -40px color-mix(in srgb, var(--c) 70%, #000);
+  .id { display: grid; grid-template-columns: auto 1fr; gap: clamp(24px, 4vw, 44px); align-items: center; margin-bottom: clamp(48px, 7vw, 80px); }
+  .id h1 { font-size: clamp(36px, 4.4vw, 56px); }
+  .glow { position: relative; isolation: isolate; overflow: hidden; display: grid; place-items: center; width: clamp(160px, 22vw, 240px); aspect-ratio: 1; border-radius: 36px; box-shadow: 0 40px 80px -40px color-mix(in srgb, var(--c) 70%, #000);
     background:
       radial-gradient(60% 55% at 22% 16%, color-mix(in srgb, var(--c) 70%, transparent), transparent 72%),
       radial-gradient(55% 60% at 88% 92%, color-mix(in srgb, var(--c) 40%, #7a4dff 25%), transparent 70%),
@@ -94,24 +87,13 @@ const color = COLORS[bot.color]?.[0];
       #0f1119; }
   .glow::after { content: ""; position: absolute; inset: 0; background: var(--grain); opacity: 0.45; mix-blend-mode: overlay; pointer-events: none; }
   .glow > :global(.face) { width: 56% !important; filter: drop-shadow(0 0 30px color-mix(in srgb, var(--c) 80%, transparent)) drop-shadow(0 16px 24px #0008); }
-  .words { display: grid; gap: 18px; justify-items: start; }
-  .body { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(40px, 6vw, 88px) clamp(32px, 6vw, 96px); }
-  .body h2, .related h2 { font-size: clamp(24px, 2.6vw, 32px); margin-bottom: 20px; }
-  .body section { display: grid; gap: 16px; align-content: start; }
-  .asks { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-  .asks li { justify-self: start; padding: 10px 16px; border-radius: 18px; background: var(--text); color: var(--bg); }
-  blockquote { margin: 0; padding-left: 18px; border-left: 2px solid var(--accent); font-size: 19px; }
-  .list > li { grid-template-columns: 130px 1fr; padding: 16px 0; }
-  .setup { display: grid; gap: 14px; margin: 0; }
-  .setup dt { font-weight: 600; }
-  .setup dd { margin: 0; color: var(--quiet); }
-  .how { display: grid; gap: 8px; margin: 0; padding-left: 1.2em; }
-  .related { margin-top: clamp(56px, 8vw, 112px); padding-top: 40px; border-top: 1px solid var(--line); }
+  .words { display: grid; gap: 16px; justify-items: start; }
+  .prose .asks { display: grid; gap: 10px; padding: 0; list-style: none; }
+  .prose .asks li { justify-self: start; margin: 0; padding: 10px 16px; border-radius: 18px; background: var(--text); color: var(--bg); }
+  blockquote { margin-inline: 0; padding-left: 18px; border-left: 2px solid var(--accent); font-size: 18px; color: var(--text); }
+  .related { margin-top: clamp(64px, 9vw, 112px); padding-top: 40px; border-top: 1px solid var(--line); }
+  .related h2 { font-size: clamp(24px, 2.6vw, 30px); margin-bottom: 20px; }
   .related ul { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 0; padding: 0; list-style: none; }
-  @media (max-width: 860px) {
-    .id { grid-template-columns: 1fr; }
-    .body { grid-template-columns: 1fr; }
-    .related ul { grid-template-columns: 1fr 1fr; }
-    .list > li { grid-template-columns: 1fr; }
-  }
+  @media (max-width: 860px) { .related ul { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 560px) { .id { grid-template-columns: 1fr; } }
 </style>
