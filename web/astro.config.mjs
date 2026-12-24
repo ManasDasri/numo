@@ -9,5 +9,5 @@ export default defineConfig({
   publicDir: "../site",
   trailingSlash: "always",
   build: { format: "directory" },
-  integrations: [sitemap()],
+  integrations: [sitemap({ filter: (page) => !page.endsWith("/app/") })],
 });

@@ -1,0 +1,17 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="The browser version is retired" description="Numo's browser version has been retired." noindex>
+  <section class="section retired">
+    <div class="wrap">
+      <h1>The browser version is retired</h1>
+      <p class="lede">Numo now lives in the Mac app. The API key and chats the browser version kept in this browser have been cleared.</p>
+      <p class="lede">To be safe, delete the key you used at <a href="https://platform.claude.com/settings/keys">platform.claude.com/settings/keys</a>.</p>
+      <div class="buttons"><a class="button primary" href="/download/">Get Numo</a></div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .retired .wrap { display: grid; justify-items: center; gap: 22px; text-align: center; padding-block: 40px; max-width: 640px; }
+</style>
