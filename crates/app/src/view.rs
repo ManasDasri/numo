@@ -241,13 +241,24 @@ impl Chat {
     }
 
     fn sidebar(&self, helpers: &[Assignment], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let helper =
+            |id| helpers.iter().find(|a| a.helper.bot_id == Some(id)).map(|a| &a.helper.state);
+        let busy = |id| self.open.get(&id).is_some_and(|open| open.working) || helper(id).is_some();
+        // Up top: the lead, then whoever is working. Three at most.
+        let mut stage: Vec<i64> =
+            self.bots.iter().map(|bot| bot.id).filter(|id| *id == self.lead).collect();
+        stage.extend(self.bots.iter().map(|bot| bot.id).filter(|id| *id != self.lead && busy(*id)));
+        stage.truncate(3);
+        let tiles = stage
+            .iter()
+            .filter_map(|id| self.bots.iter().find(|bot| bot.id == *id))
+            .map(|bot| self.bot_tile(bot, busy(bot.id), cx))
+            .collect::<Vec<_>>();
         let rows = self
             .bots
             .iter()
-            .map(|bot| {
-                let active = helpers.iter().find(|a| a.helper.bot_id == Some(bot.id));
-                self.bot_row(bot, active.map(|a| &a.helper.state), cx)
-            })
+            .filter(|bot| !stage.contains(&bot.id))
+            .map(|bot| self.bot_row(bot, helper(bot.id), cx))
             .collect::<Vec<_>>();
         let alone = self.bots.len() < 2 && self.editing.is_none();
         v_flex()
@@ -285,6 +296,9 @@ impl Chat {
                     .pb_3()
                     .gap(px(2.))
                     .overflow_y_scroll()
+                    .when(!tiles.is_empty(), |list| {
+                        list.child(h_flex().gap_1().pb_2().children(tiles))
+                    })
                     .children(rows)
                     .when(alone, |list| {
                         list.child(
@@ -395,6 +409,52 @@ impl Chat {
                     ),
             )
             .content(move |_, _, cx| div().w(px(248.)).p_1().child(usage(shown.clone(), cx)))
+    }
+
+    // A big face with its name, for the bots up top.
+    fn bot_tile(
+        &self,
+        bot: &Bot,
+        working: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = bot.id;
+        let current =
+            self.current == Some(id) && self.editing.as_ref().is_none_or(|e| e.id.is_some());
+        let asking = self.open.get(&id).is_some_and(|open| open.working && open.asking().is_some());
+        let avatar = face(bot.look, px(52.));
+        let avatar = if working && !asking { avatar.hopping() } else { avatar };
+        v_flex()
+            .id(("tile", id as usize))
+            .test_support()
+            .role(Role::Button)
+            .aria_label(bot.name.clone())
+            .tab_index(0)
+            .w(px(82.))
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .pt_3()
+            .pb_2()
+            .px_1()
+            .rounded(px(16.))
+            .cursor_pointer()
+            .when(current, |tile| tile.bg(cx.theme().sidebar_accent))
+            .hover(|tile| tile.bg(cx.theme().sidebar_accent))
+            .focus_visible(|tile| tile.border_2().border_color(cx.theme().ring))
+            .on_click(cx.listener(move |chat, _, window, cx| chat.open_bot(id, window, cx)))
+            .child(avatar)
+            .child(
+                h_flex()
+                    .max_w_full()
+                    .gap_1()
+                    .child(
+                        div().min_w_0().truncate().text_sm().font_medium().child(bot.name.clone()),
+                    )
+                    .when(asking, |name| {
+                        name.child(div().flex_none().size_1p5().rounded_full().bg(cx.theme().ring))
+                    }),
+            )
     }
 
     fn bot_row(
