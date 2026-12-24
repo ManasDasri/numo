@@ -15,7 +15,7 @@ struct Shape {
 
 // The first is Numo's own.
 #[rustfmt::skip]
-const ALL: [Shape; 9] = [
+const ALL: [Shape; Look::SHAPES as usize] = [
     Shape { name: "Numo", eyes: (0., -10.), foot: 94., outline: "M0 -94C80 -94 94 -80 94 0 94 80 80 94 0 94 -80 94 -94 80 -94 0 -94 -80 -80 -94 0 -94Z" },
     Shape { name: "Circle", eyes: (0., -12.), foot: 96., outline: "M0 -96C53 -96 96 -53 96 0 96 53 53 96 0 96 -53 96 -96 53 -96 0 -96 -53 -53 -96 0 -96Z" },
     Shape { name: "Clover", eyes: (0., -8.), foot: 95., outline: "M0 -80C38 -130 130 -38 80 0 130 38 38 130 0 80 -38 130 -130 38 -80 0 -130 -38 -38 -130 0 -80Z" },
@@ -29,7 +29,7 @@ const ALL: [Shape; 9] = [
 pub const SHAPES: u8 = ALL.len() as u8;
 
 // The first is black in light mode and white in dark mode.
-const PAINTS: [(&str, u32); 10] = [
+const PAINTS: [(&str, u32); Look::COLORS as usize] = [
     ("Black or white", 0),
     ("Blue", 0x2E6BFF),
     ("Violet", 0x7A4DFF),

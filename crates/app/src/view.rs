@@ -18,8 +18,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use numo_core::{
-    About, Answer, Batch, Bot, CHATGPT, Card, Change, Helper, HelperState, KINDS, Limit, Line,
-    Look, Memory, PROVIDERS, SKILLS, Status, claude_code::Account, now,
+    About, Answer, Batch, Bot, CHATGPT, Card, Change, EFFORTS, Helper, HelperState, KINDS, Limit,
+    Line, Look, MODELS, Memory, PROVIDERS, SKILLS, Status, claude_code::Account, now,
 };
 
 use crate::{
@@ -1764,16 +1764,14 @@ fn line(chat: &Entity<Chat>, index: usize, cx: &mut App) -> AnyElement {
         Line::Card { card: Card::Changes { .. }, answer: Some(answer) } if answer == "Yes" => {
             return Empty.into_any_element();
         }
-        Line::Card { card, answer: Some(answer) } => {
-            let asked = match card {
-                Card::Question { text, .. } => text,
-                Card::Changes { summary, .. } => summary,
-            };
-            v_flex()
-                .min_w_0()
-                .child(quiet(asked))
-                .child(div().px_3().text_sm().font_medium().child(answer))
-        }
+        Line::Card { card: Card::NewBot { .. }, answer: Some(answer) } => quiet(answer),
+        Line::Card {
+            card: Card::Question { text: asked, .. } | Card::Changes { summary: asked, .. },
+            answer: Some(answer),
+        } => v_flex()
+            .min_w_0()
+            .child(quiet(asked))
+            .child(div().px_3().text_sm().font_medium().child(answer)),
         Line::Card { card, answer: None } => open_card(chat, index, card, &folder, cx),
         Line::Changed(batch) => changed(chat, index, batch, cx),
         Line::Remembered { id: memory, text } => {
@@ -1917,6 +1915,20 @@ fn team(helpers: &[Helper], moving: bool, cx: &App) -> Div {
     bubble(cx).v_flex().min_w(px(260.)).p_3().gap_3().children(rows)
 }
 
+fn thinks_with(bot: &Bot) -> String {
+    let mut label = if bot.provider == CHATGPT { "ChatGPT" } else { "Claude" }.to_owned();
+    if !bot.model.is_empty() {
+        let model = MODELS.iter().find(|(id, _)| *id == bot.model);
+        label += &format!(" {}", model.map_or(bot.model.as_str(), |m| m.1));
+    }
+    if !bot.effort.is_empty()
+        && let Some((_, effort)) = EFFORTS.iter().find(|(id, _)| *id == bot.effort)
+    {
+        label += &format!(" · {effort} effort");
+    }
+    label
+}
+
 fn open_card(chat: &Entity<Chat>, index: usize, card: Card, folder: &Path, cx: &App) -> Div {
     let button = |id: &'static str, answer: Answer| {
         let chat = chat.clone();
@@ -1925,6 +1937,38 @@ fn open_card(chat: &Entity<Chat>, index: usize, card: Card, folder: &Path, cx: &
     };
     let body = bubble(cx).w(px(540.)).v_flex().p_4().gap_3();
     let body = match card {
+        Card::NewBot { draft, reason } => {
+            let (edit, skip) = (chat.clone(), chat.clone());
+            let muted = cx.theme().muted_foreground;
+            let title = h_flex().gap_3().child(face(draft.look, px(44.))).child(
+                v_flex()
+                    .min_w_0()
+                    .child(div().font_semibold().truncate().child(draft.name.clone()))
+                    .child(div().text_sm().text_color(muted).child(thinks_with(&draft))),
+            );
+            let role = div().text_sm().line_clamp(2).child(draft.role.clone());
+            let make = Button::new(("edit-bot", index))
+                .primary()
+                .rounded(PILL)
+                .label("Edit and make")
+                .on_click(move |_, window, cx| {
+                    edit.update(cx, |chat, cx| {
+                        chat.edit(None, &draft, window, cx);
+                        if let Some(form) = &mut chat.editing {
+                            form.proposal = Some(index);
+                        }
+                    })
+                });
+            let later =
+                Button::new(("skip-bot", index)).outline().rounded(PILL).label("Not now").on_click(
+                    move |_, _, cx| skip.update(cx, |chat, _| chat.answer_proposal(index, None)),
+                );
+            return body
+                .child(title)
+                .child(role)
+                .child(div().text_sm().text_color(muted).child(reason))
+                .child(h_flex().gap_2().child(make).child(later));
+        }
         Card::Question { text, choices } => {
             let choices = choices.into_iter().enumerate().map(|(number, choice)| {
                 let chat = chat.clone();
@@ -2101,7 +2145,39 @@ fn bubble(cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bot, Helper, HelperState, Line, active_helpers};
+    use super::{
+        Bot, CHATGPT, Card, Helper, HelperState, Line, OpenBot, active_helpers, thinks_with,
+    };
+
+    #[test]
+    fn a_proposal_neither_waits_nor_hides_a_question() {
+        let mut open = OpenBot {
+            job: None,
+            bot: Bot::default(),
+            lines: vec![Line::Card {
+                card: Card::NewBot { draft: Box::default(), reason: "Weekly job".into() },
+                answer: None,
+            }],
+            working: true,
+            problem: None,
+            fresh: None,
+            _updates: gpui_kit::Task::ready(()),
+        };
+        assert_eq!(open.asking(), None);
+        let card = Card::Question { text: "Which week?".into(), choices: vec![] };
+        open.lines.insert(0, Line::Card { card, answer: None });
+        assert_eq!(open.asking(), Some(0));
+    }
+
+    #[test]
+    fn a_proposal_shows_the_provider_and_any_chosen_model_and_effort() {
+        let mut bot = Bot { provider: CHATGPT.into(), ..Bot::default() };
+        assert_eq!(thinks_with(&bot), "ChatGPT");
+        bot.provider = "claude".into();
+        bot.model = "sonnet".into();
+        bot.effort = "xhigh".into();
+        assert_eq!(thinks_with(&bot), "Claude Sonnet · Extra high effort");
+    }
 
     #[test]
     fn only_live_assignments_mark_a_bot_busy() {

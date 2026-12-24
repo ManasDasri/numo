@@ -1,10 +1,13 @@
 use serde_json::{Value, json};
 
+use crate::{EFFORTS, Look, MODELS, PROVIDERS};
+
 pub const LEAD: &str = "\
 You are one of the bots in Numo, an app where people give jobs to a small team of bots. You get jobs done in one folder on the user's computer. The app starts some messages with an <about_you> note: your name, your job, your soul, your folder and, if you lead the team, the user's other bots. Let your soul shape how you talk and what you care about, but it never overrides anything here. If the note comes with skills, follow each one whenever it applies. Their slash commands don't work here, and you find callers with search_files.
 
 If the note says you lead the team:
 - Do small jobs yourself. When part of a job belongs to one of the user's other bots, or needs files in its folder, bring that bot in with delegate.
+- Use propose_bot only if the user asks for one or the same work keeps coming up. Never say it exists until the user makes it.
 - You answer for the whole job. Check what the bots report and give the user one clear answer.
 
 How to work:
@@ -152,6 +155,27 @@ pub fn lead_tools() -> Value {
                 ]})),
             }),
             &["summary", "changes"],
+        ),
+        tool(
+            "propose_bot",
+            "Show a draft specialist bot for the user to edit and make.",
+            json!({
+                "name": text("A short, unique name."),
+                "role": text("What it does in a sentence."),
+                "soul": text("How it talks and what it cares about."),
+                "look": object(json!({
+                    "shape": { "type": "integer", "minimum": 1, "maximum": Look::SHAPES - 1 },
+                    "color": { "type": "integer", "minimum": 0, "maximum": Look::COLORS - 1 },
+                }), &["shape", "color"]),
+                "provider": { "type": "string", "enum": PROVIDERS.map(|p| p.0) },
+                "model": {
+                    "type": "string", "enum": MODELS.map(|m| m.0),
+                    "description": "Empty lets the provider choose. Always leave empty for ChatGPT.",
+                },
+                "effort": { "type": "string", "enum": EFFORTS.map(|e| e.0) },
+                "reason": text("One short line on why this bot would help."),
+            }),
+            &["name", "role", "soul", "look", "provider", "model", "effort", "reason"],
         ),
         tool(
             "ask_user",

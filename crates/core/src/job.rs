@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::{
     assignment::{AssignmentState, NewAssignment},
     changes::{self, Batch, Change},
-    claude_code::{self, CHATGPT, CLAUDE, Event, Limit, MODELS, PROVIDERS, Places, Setup},
+    claude_code::{self, CHATGPT, CLAUDE, EFFORTS, Event, Limit, MODELS, PROVIDERS, Places, Setup},
     codex,
     door::Door,
     folder::Folder,
@@ -25,7 +25,8 @@ use crate::{
     prompts,
     read::{self, Content},
     record::{
-        About, Backups, Bot, Card, Helper, HelperState, KINDS, Line, Memory, Plan, Record, Step,
+        About, Backups, Bot, Card, Helper, HelperState, KINDS, Line, Look, Memory, Plan, Record,
+        Step,
     },
 };
 
@@ -110,11 +111,12 @@ struct State {
     // Streamed text is saved when it pauses, not on every word.
     unsaved: bool,
     waiting: HashMap<usize, (Sender<Answer>, Instant)>,
-    // What the user undid since the last message, so the bot isn't left believing it.
-    undone: Vec<String>,
+    // What the user clicked since the last message.
+    reminders: String,
+    leads: bool,
     // The last note about itself the bot was given.
     told: String,
-    // The session runs on a model the user has since changed.
+    // The session needs a new model or tool list.
     stale: bool,
     // The AI is starting on a thread of its own. What's said meanwhile waits here.
     starting: Vec<String>,
@@ -254,7 +256,8 @@ impl Job {
             working: false,
             unsaved: false,
             waiting: HashMap::new(),
-            undone: Vec::new(),
+            reminders: String::new(),
+            leads: false,
             spoken: false,
             told_by_others: false,
             told: String::new(),
@@ -302,11 +305,8 @@ impl Job {
         (bot.model, bot.effort) = (edited.model.clone(), edited.effort.clone());
         bot.provider = edited.provider.clone();
         self.0.save_bot(&mut state);
-        if new_brain && (state.session.is_some() || !state.starting.is_empty()) {
-            match state.working {
-                true => state.stale = true,
-                false => self.0.disconnect(&mut state, Ended::Stopped),
-            }
+        if new_brain {
+            self.0.refresh_session(&mut state);
         }
     }
 
@@ -369,6 +369,11 @@ impl Job {
             self.answer(index, Answer::typed(text));
             return Ok(());
         }
+        let leads = job.leads(state.bot.id);
+        if leads != state.leads {
+            state.leads = leads;
+            job.refresh_session(&mut state);
+        }
         let fresh = state.session.is_none() && state.starting.is_empty();
         state.spoken |= spoken;
         if !state.working {
@@ -391,9 +396,7 @@ impl Job {
                 }
             }
         }
-        for summary in std::mem::take(&mut state.undone) {
-            reminder += &format!("(The user undid this: {summary})\n\n");
-        }
+        reminder += &std::mem::take(&mut state.reminders);
         let memories = job.record.memories().unwrap_or_default();
         let (kept, others) = recall(&memories, &state.bot, text);
         reminder += &kept;
@@ -416,6 +419,23 @@ impl Job {
         }
     }
 
+    // Only the card's Not now button or a successful save answers a proposal.
+    pub fn answer_proposal(&self, index: usize, made: Option<&str>) {
+        let mut state = self.0.state();
+        let Some(Line::Card { card, answer: None }) = state.lines.get(index) else { return };
+        let Card::NewBot { draft, .. } = card else { return };
+        let (answer, note) = match made {
+            Some(name) => (format!("Made {name}"), format!("The user made the bot {name}.")),
+            None => (
+                "Not made".into(),
+                format!("The user didn't make the proposed bot {}.", draft.name),
+            ),
+        };
+        let line = Line::Card { card: card.clone(), answer: Some(answer) };
+        state.reminders += &format!("({note})\n\n");
+        self.0.change(&mut state, index, line);
+    }
+
     pub fn stop(&self) {
         let mut state = self.0.state();
         if state.working {
@@ -435,7 +455,7 @@ impl Job {
         let Some(Line::Changed(batch)) = state.lines.get(index) else { return Ok(()) };
         let mut batch = batch.clone();
         changes::undo(&mut batch, &self.0.backups(&state, index))?;
-        state.undone.push(batch.summary.clone());
+        state.reminders += &format!("(The user undid this: {})\n\n", batch.summary);
         self.0.change(&mut state, index, Line::Changed(batch));
         Ok(())
     }
@@ -590,7 +610,11 @@ impl Inner {
             Some(job) => job.call(run, name, input),
             None => Err("This job was closed.".into()),
         };
-        let door = self.new_door(Tools { list: prompts::lead_tools(), call: Box::new(call) })?;
+        let mut list = prompts::lead_tools();
+        if !self.leads(bot.id) {
+            list.as_array_mut().unwrap().retain(|tool| tool["name"] != "propose_bot");
+        }
+        let door = self.new_door(Tools { list, call: Box::new(call) })?;
         let job = Arc::downgrade(self);
         let session = self.start(
             &Setup {
@@ -633,7 +657,7 @@ impl Inner {
             );
         }
         let mut team = Vec::new();
-        if self.leads(bot.id) {
+        if state.leads {
             about += "You lead the user's team.\n";
             team = self.record.bots().unwrap_or_default();
         }
@@ -647,6 +671,14 @@ impl Inner {
         }
         state.told = about.clone();
         format!("<about_you>\n{about}</about_you>\n\n{}", texts(&skills))
+    }
+
+    fn refresh_session(&self, state: &mut State) {
+        if state.working {
+            state.stale = true;
+        } else if state.session.is_some() {
+            self.disconnect(state, Ended::Stopped);
+        }
     }
 
     fn disconnect(&self, state: &mut State, ended: Ended) {
@@ -703,6 +735,7 @@ impl Inner {
         self.check_limits(&mut state, run)?;
         self.start_working(&mut state);
         match name {
+            "propose_bot" => return self.propose_bot(&mut state, input),
             "assignment_status" => return self.assignment_status(state.bot.id),
             "cancel_assignment" => return self.cancel_assignment(&mut state, get(input, "id")?),
             "steer_assignment" => {
@@ -774,6 +807,65 @@ impl Inner {
             }
             _ => _ = self.add(state, Line::Note(format!("Read {name}"))),
         }
+    }
+
+    fn propose_bot(&self, state: &mut State, input: &Value) -> Outcome {
+        if !self.leads(state.bot.id) {
+            return Err("Only the bot that leads the team can propose a bot.".into());
+        }
+        let field = |key: &str, limit| {
+            let text: String = get(input, key)?;
+            if text.trim().is_empty() || text.chars().count() > limit {
+                return Err(format!("Use 1 to {limit} characters for {key}."));
+            }
+            if matches!(key, "name" | "reason") && text.contains(['\n', '\r']) {
+                return Err(format!("Keep {key} on one line."));
+            }
+            Ok(text.trim().to_owned())
+        };
+        let name = field("name", 40)?;
+        let bots = self.record.bots().map_err(|error| error.to_string())?;
+        let lower = name.to_lowercase();
+        if bots.iter().any(|bot| bot.name.to_lowercase() == lower) {
+            return Err(format!("You already have a bot called {name}."));
+        }
+        let provider: String = get(input, "provider")?;
+        let models: &[&str] = match provider.as_str() {
+            CLAUDE => &MODELS.map(|m| m.0),
+            // Only the app has the user's current ChatGPT model list.
+            CHATGPT => &[""],
+            _ => return Err("Use claude or chatgpt for provider.".into()),
+        };
+        let model = input["model"].as_str().filter(|id| models.contains(id)).ok_or_else(|| {
+            format!("Allowed models for {provider}: {models:?}. Empty lets the provider choose.")
+        })?;
+        let effort: String = get(input, "effort")?;
+        if !EFFORTS.iter().any(|(id, _)| *id == effort) {
+            return Err(format!("Allowed effort: {:?}.", EFFORTS.map(|e| e.0)));
+        }
+        let look = &input["look"];
+        let look = Look { shape: get(look, "shape")?, color: get(look, "color")? };
+        if !(1..Look::SHAPES).contains(&look.shape) || look.color >= Look::COLORS {
+            return Err(format!(
+                "Use a shape from 1 to {} and a color from 0 to {}.",
+                Look::SHAPES - 1,
+                Look::COLORS - 1
+            ));
+        }
+        let draft = Box::new(Bot {
+            name,
+            role: field("role", 160)?,
+            soul: field("soul", 2000)?,
+            look,
+            provider,
+            model: model.into(),
+            effort,
+            ask_first: true,
+            ..Bot::default()
+        });
+        let card = Card::NewBot { draft, reason: field("reason", 160)? };
+        self.add(state, Line::Card { card, answer: None });
+        Ok(Content::Text("Shown to the user as a draft. Nothing is made until they click.".into()))
     }
 
     fn set_plan(&self, input: &Value) -> Outcome {
@@ -1371,7 +1463,9 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
 
 fn close_open_line(line: &mut Line, close: impl Fn(&Helper)) -> bool {
     match line {
-        Line::Card { answer: answer @ None, .. } => *answer = Some("Not answered".into()),
+        Line::Card { card, answer: answer @ None } if card.waits() => {
+            *answer = Some("Not answered".into())
+        }
         Line::Helpers(helpers) => {
             let open = |helper: &&mut Helper| {
                 matches!(helper.state, HelperState::Waiting | HelperState::Working)
