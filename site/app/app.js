@@ -514,7 +514,7 @@ function startClient(key) {
 }
 
 async function boot() {
-  drawings = (await Promise.all([...Array(9).keys()].map((n) => fetch(`../bots/${n}.svg`).then((r) => r.text())))).map((svg) => svg.replace(/<style>.*?<\/style>/s, ""));
+  drawings = (await Promise.all([...Array(12).keys()].map((n) => fetch(`../bots/${n}.svg`).then((r) => r.text())))).map((svg) => svg.replace(/<style>.*?<\/style>/s, ""));
   library = (await fetch("../library.json").then((r) => r.json())).bots;
   bots ??= [LEAD, ...STARTERS.map((name) => library.find((b) => b.name === name)).filter(Boolean).map((b) => ({ id: crypto.randomUUID(), ...b }))];
   document.querySelectorAll(".face[data-shape]").forEach((spot) => face(spot, LEAD));

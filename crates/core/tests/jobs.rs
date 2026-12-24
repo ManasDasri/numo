@@ -169,7 +169,7 @@ fn bad_bot_proposals_explain_what_to_fix_and_show_no_card() {
     reject("provider", json!("chatgpt"), r#"chatgpt: [""]"#);
     reject("effort", json!("extreme"), "effort");
     reject("look", json!({"shape": 0, "color": 1}), "shape");
-    reject("look", json!({"shape": 9, "color": 1}), "shape");
+    reject("look", json!({"shape": 12, "color": 1}), "shape");
     reject("look", json!({"shape": 1, "color": 10}), "color");
     reject("look", json!({"shape": 1, "color": -1}), "color");
     reject("look", json!([1, 2]), "shape");
