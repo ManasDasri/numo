@@ -11,7 +11,6 @@ use gpui_kit::component::{
     popover::Popover,
     progress::ProgressCircle,
     select::Select,
-    speech::SpeechWaveform,
     switch::Switch,
     text::{TextView, TextViewStyle},
     v_flex,
@@ -25,12 +24,15 @@ use numo_core::{
 use crate::{
     AddFolder, NewBot, Stop, UseKey,
     call::{Call, Phase, ROW},
+    call_orb,
     chat::{Chat, Editing, OpenBot, Stage},
     face::{COLORS, SHAPES, color_name, face, ink, shape_name},
 };
 
 const COLUMN: Pixels = px(760.);
 const HEADER: Pixels = px(52.);
+// The height the call takes at the top of the chat when it's shown large.
+const STAGE: Pixels = px(452.);
 pub const PILL: Pixels = px(999.);
 const IDEAS: [&str; 3] = [
     "What's in here, and what needs my attention?",
@@ -54,9 +56,21 @@ const TEAM: [Look; 8] = [
     Look { shape: 6, color: 3 },
 ];
 
+// Where the large call sits, under the header.
+fn on_stage() -> Div {
+    v_flex().absolute().top(HEADER + px(8.)).left_0().right_0().px_4().gap_3().items_center()
+}
+
+fn ended_call(open: &OpenBot, seconds: u64) -> impl IntoElement {
+    let orb = ("call-orb", open.bot.id as usize);
+    on_stage()
+        .child(call_orb::call_orb(orb, open.bot.look, call_orb::Phase::Ended, 0.).seconds(seconds))
+}
+
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
+        let tall = window.viewport_size().height >= px(720.);
         let ready = self.stage == Stage::Ready || self.stage == Stage::Checking;
         let body = if !self.started || !ready {
             self.welcome(cx).into_any_element()
@@ -65,19 +79,23 @@ impl Render for Chat {
             let helpers = active_helpers(jobs.map(|open| (&open.bot, open.lines.as_slice())));
             let making = self.editing.as_ref().filter(|editing| editing.id.is_none());
             let main = match (making, self.current()) {
+                _ if self.account => self.account_view(cx).into_any_element(),
                 _ if self.library.is_some() => self
                     .library_view(self.library.unwrap_or(0), window.viewport_size(), cx)
                     .into_any_element(),
                 (Some(editing), _) => {
                     self.form(editing, window.viewport_size(), cx).into_any_element()
                 }
-                (None, Some(open)) => self.conversation(open, &helpers, cx).into_any_element(),
+                (None, Some(open)) => {
+                    self.conversation(open, &helpers, tall, cx).into_any_element()
+                }
                 (None, None) => {
                     centered(v_flex().pt(HEADER).children(problem(self.problem.clone(), cx)))
                         .into_any_element()
                 }
             };
             let side = match (self.settings(), self.current()) {
+                _ if self.account => None,
                 (Some(editing), Some(open)) => Some(self.settings_panel(editing, open, cx)),
                 (None, Some(open)) if self.details => {
                     let editing = self.memory_edit.as_ref();
@@ -314,10 +332,11 @@ impl Chat {
                         )
                     }),
             )
+            .child(self.account_row(cx))
     }
 
     // Where the user picks how calls sound.
-    fn voice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn voice(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let chat = cx.entity();
         Popover::new("voice")
             .anchor(Anchor::BottomRight)
@@ -327,11 +346,14 @@ impl Chat {
                 let muted = cx.theme().muted_foreground;
                 let using = this.voice_key.is_some();
                 let (problem, input) = (this.voice_problem.clone(), this.voice_input.clone());
-                let (save, forget) = (chat.clone(), chat.clone());
+                let (save, forget, test) = (chat.clone(), chat.clone(), chat.clone());
+                let can_test = this.call.as_ref().is_some_and(|call| !call.muted && !call.ringing
+                    && !call.waiting && call.trouble.is_none() && matches!(call.phase(), Phase::Listening)
+                    && this.open.get(&call.bot).is_some_and(|open| open.job.is_some()));
                 let about = if using {
-                    "Pick a voice to hear it. Each reply's text is sent to ElevenLabs to be spoken. What you say stays on this Mac."
+                    "Pick a voice to hear it. Each reply's text is sent to ElevenLabs to be spoken. Mic audio stays on this Mac."
                 } else {
-                    "Replies are read by your Mac. For a more natural voice, make an ElevenLabs key with Text to Speech set to Access and Voices set to Read, and paste it here. Each reply's text is then sent to ElevenLabs. What you say stays on this Mac."
+                    "Replies are read by your Mac. For a more natural voice, make an ElevenLabs key with Text to Speech set to Access and Voices set to Read, and paste it here. Each reply's text is then sent to ElevenLabs. Mic audio stays on this Mac."
                 };
                 let choice = if using {
                     let loading = this.voices.is_empty() && problem.is_none();
@@ -368,7 +390,11 @@ impl Chat {
                     .w(px(280.))
                     .p_1()
                     .gap_3()
-                    .child(div().text_sm().font_medium().child("Voice"))
+                    .child(Button::new("test-mic").outline().label("Test microphone")
+                        .disabled(!can_test)
+                        .tooltip("Try a phrase without sending it to your bot")
+                        .on_click(move |_, _, cx| test.update(cx, |chat, cx| chat.check_mic(cx))))
+                    .child(div().text_sm().font_medium().child("Reply voice"))
                     .child(
                         div()
                             .text_xs()
@@ -419,8 +445,9 @@ impl Chat {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = bot.id;
-        let current =
-            self.current == Some(id) && self.editing.as_ref().is_none_or(|e| e.id.is_some());
+        let current = self.current == Some(id)
+            && !self.account
+            && self.editing.as_ref().is_none_or(|e| e.id.is_some());
         let asking = self.open.get(&id).is_some_and(|open| open.working && open.asking().is_some());
         let avatar = face(bot.look, px(52.));
         let avatar = if working && !asking { avatar.hopping() } else { avatar };
@@ -478,8 +505,9 @@ impl Chat {
         let avatar = face(bot.look, px(40.));
         let avatar = if hopping { avatar.hopping() } else { avatar };
         let muted = cx.theme().muted_foreground;
-        let current =
-            self.current == Some(id) && self.editing.as_ref().is_none_or(|e| e.id.is_some());
+        let current = self.current == Some(id)
+            && !self.account
+            && self.editing.as_ref().is_none_or(|e| e.id.is_some());
         h_flex()
             .id(("bot", id as usize))
             .test_support()
@@ -533,6 +561,7 @@ impl Chat {
         &self,
         open: &OpenBot,
         helpers: &[Assignment],
+        tall: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let chat = cx.entity();
@@ -563,12 +592,24 @@ impl Chat {
             .child(self.composer(open, cx));
         // On a call the call bar shows what the bot is doing, so it isn't shown twice.
         let on_call = call.is_some();
+        // A card needs its click, so the call makes room for it.
+        let stage = tall && !self.call_small && open.asking().is_none();
+        let ended = self
+            .ended
+            .as_ref()
+            .filter(|(bot, ..)| stage && !on_call && *bot == open.bot.id)
+            .map(|(_, seconds, _)| ended_call(open, *seconds));
+        let room = match (stage, on_call || ended.is_some()) {
+            (true, true) => STAGE,
+            (false, true) => px(72.),
+            _ => px(0.),
+        };
         v_flex()
             .relative()
             .size_full()
             .child(header(open, self.details, self.settings().is_some(), cx))
             // The call floats over the top of the chat, so the messages start below it.
-            .child(div().flex_1().min_h_0().when(on_call, |area| area.pt(px(72.))).child(messages))
+            .child(div().flex_1().min_h_0().pt(room).child(messages))
             .when(!tasks.is_empty(), |pane| {
                 pane.child(centered(
                     v_flex()
@@ -585,7 +626,8 @@ impl Chat {
                 status(open, cx)
             }))
             .child(centered(footer))
-            .children(call.map(|call| self.call_bar(call, open, cx)))
+            .children(call.map(|call| self.call_bar(call, open, stage, cx)))
+            .children(ended)
             .into_any_element()
     }
 
@@ -639,20 +681,43 @@ impl Chat {
 
     // On a call the chat stays in view and the call floats just under the header: the bot, what's
     // happening, and the controls.
-    fn call_bar(&self, call: &Call, open: &OpenBot, cx: &mut Context<Self>) -> impl IntoElement {
+    fn call_bar(
+        &self,
+        call: &Call,
+        open: &OpenBot,
+        stage: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let heard = call.hearing.read(cx).transcript();
+        let (popover, border) = (theme.popover, theme.border);
+        let heard = call.caption();
         let speaking = matches!(call.phase(), Phase::Speaking);
         let quiet = call.muted || call.trouble.is_some() || open.job.is_none();
-        let (status, caption): (SharedString, String) = if open.job.is_none() {
+        let (status, caption): (SharedString, String) = if call.ringing {
+            ("Calling…".into(), String::new())
+        } else if open.job.is_none() {
             ("Demo".into(), "This bot is only a demo, so it can't hear you or answer.".into())
         } else if let Some(trouble) = &call.trouble {
             ("Can't hear you".into(), format!("{trouble} Tap {} to try again.", open.bot.name))
         } else if call.muted {
             ("Muted".into(), "Unmute when you want to talk.".into())
+        } else if let Some(result) = &call.mic_check {
+            let caption = if !heard.is_empty() {
+                latest(&heard)
+            } else if !result.is_empty() {
+                latest(result)
+            } else {
+                "Say a few words. Nothing will be sent.".into()
+            };
+            ("Mic test".into(), caption)
         } else if speaking {
             ("Speaking".into(), "Talk or tap the bot to cut in.".into())
+        } else if call.reviewing() {
+            (
+                "Checking words".into(),
+                if heard.is_empty() { "Listening for speech…".into() } else { latest(&heard) },
+            )
         } else if !heard.is_empty() {
             ("Listening".into(), latest(&heard))
         } else if call.waiting {
@@ -664,7 +729,14 @@ impl Chat {
             };
             (open.doing(), caption)
         } else {
-            let mut hint = "Go ahead, I'm listening.".to_owned();
+            let mut hint = if call.enhanced() {
+                "Checked on this Mac"
+            } else if call.local_only {
+                "Getting ready to listen…"
+            } else {
+                "Mac dictation"
+            }
+            .to_owned();
             if !call.audio.echo_cancelled() {
                 hint += " Headphones work best with this mic.";
             }
@@ -682,15 +754,25 @@ impl Chat {
             bot.into_any_element()
         };
         let seconds = call.started.elapsed().as_secs();
-        let line = if !quiet && !speaking && heard.is_empty() && !call.waiting {
-            SpeechWaveform::new(&call.hearing)
-                .liquid()
-                .w(px(120.))
-                .with_size(px(18.))
-                .into_any_element()
-        } else {
-            div().text_color(muted).truncate().child(caption).into_any_element()
-        };
+        let line = div()
+            .text_color(muted)
+            .truncate()
+            .when((!heard.is_empty() || call.mic_check.is_some()) && !quiet && !speaking, |line| {
+                line.text_ellipsis_start()
+            })
+            .child(caption);
+        // A fixed width keeps the captions still while each dot follows the active speaker.
+        let level = if cx.reduce_motion() { 0. } else { call.voice_level() };
+        let tint = ink(open.bot.look, cx);
+        let dots = h_flex().flex_none().h(px(16.)).gap(px(3.)).children(
+            [0.34, 0.72, 1., 0.72, 0.34].map(|weight| {
+                div()
+                    .w(px(4.))
+                    .h(px(4. + 12. * weight * level))
+                    .rounded_full()
+                    .bg(tint.opacity(0.55 + 0.45 * weight))
+            }),
+        );
         let control = |button: Button| button.rounded(PILL).size(px(34.));
         let mute = control(Button::new("mute"))
             .map(|button| if call.muted { button.primary() } else { button.ghost() })
@@ -699,13 +781,14 @@ impl Chat {
             .disabled(open.job.is_none())
             .on_click(cx.listener(|chat, _, _, cx| chat.toggle_mute(cx)));
         // Sends what's been said without waiting for a pause, for anyone who pauses a lot.
-        let send = (!heard.is_empty() && !speaking && !quiet).then(|| {
-            control(Button::new("send-now"))
-                .primary()
-                .icon(IconName::ArrowUp)
-                .tooltip("Send now")
-                .on_click(cx.listener(|chat, _, _, cx| chat.send_now(cx)))
-        });
+        let send =
+            (!heard.is_empty() && !speaking && !quiet && call.mic_check.is_none()).then(|| {
+                control(Button::new("send-now"))
+                    .primary()
+                    .icon(IconName::ArrowUp)
+                    .tooltip("Send now")
+                    .on_click(cx.listener(|chat, _, _, cx| chat.send_now(cx)))
+            });
         // Solid red, like hanging up a phone, the same in light and dark.
         let hang_up = ButtonCustomVariant::new(cx)
             .foreground(white())
@@ -721,6 +804,64 @@ impl Chat {
                 .tooltip("End call")
                 .on_click(cx.listener(|chat, _, _, cx| chat.end_call(cx))),
         );
+        let resize = control(Button::new("resize-call"))
+            .ghost()
+            .icon(if stage { IconName::ChevronUp } else { IconName::ChevronDown })
+            .tooltip(if stage { "Make the call smaller" } else { "Make the call bigger" })
+            .on_click(cx.listener(move |chat, _, _, cx| {
+                chat.call_small = stage;
+                cx.notify();
+            }));
+        let voice = if call.mic_check.is_some() {
+            Button::new("finish-mic-test")
+                .rounded(PILL)
+                .outline()
+                .label("Done")
+                .on_click(cx.listener(|chat, _, _, cx| chat.check_mic(cx)))
+                .into_any_element()
+        } else {
+            self.voice(cx).into_any_element()
+        };
+        if stage {
+            let phase = if call.ringing {
+                call_orb::Phase::Ringing
+            } else if quiet {
+                call_orb::Phase::Muted
+            } else if speaking {
+                call_orb::Phase::Speaking
+            } else if (call.waiting || call.reviewing()) && heard.is_empty() {
+                call_orb::Phase::Thinking
+            } else {
+                call_orb::Phase::Listening
+            };
+            let orb = ("call-orb", open.bot.id as usize);
+            let picture = div()
+                .id("call-bot")
+                .cursor_pointer()
+                .child(
+                    call_orb::call_orb(orb, open.bot.look, phase, call.voice_level())
+                        .status(status)
+                        .when(!call.ringing, |orb| orb.seconds(seconds)),
+                )
+                .on_click(cx.listener(|chat, _, _, cx| chat.interrupt(cx)));
+            let controls = h_flex()
+                .gap_1()
+                .p(px(5.))
+                .rounded_full()
+                .bg(popover)
+                .border_1()
+                .border_color(border)
+                .child(resize)
+                .child(mute)
+                .children(send)
+                .child(voice)
+                .child(end);
+            return on_stage()
+                .child(picture)
+                .child(line.h(px(20.)).max_w(px(520.)).text_sm())
+                .child(controls)
+                .into_any_element();
+        }
         let pill = h_flex()
             .id("call")
             .w_full()
@@ -729,9 +870,9 @@ impl Chat {
             .p(px(6.))
             .pl(px(8.))
             .rounded(px(26.))
-            .bg(theme.popover)
+            .bg(popover)
             .border_1()
-            .border_color(theme.border)
+            .border_color(border)
             .shadow_lg()
             .child(
                 div()
@@ -749,7 +890,8 @@ impl Chat {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(LiveRegion::new("call-status", status).font_medium())
+                            .when(!quiet, |row| row.child(dots))
+                            .child(LiveRegion::new("call-status", status).font_medium().truncate())
                             .child(div().text_xs().text_color(muted).child(format!(
                                 "{}:{:02}",
                                 seconds / 60,
@@ -764,7 +906,8 @@ impl Chat {
                     .gap_1()
                     .children(send)
                     .child(mute)
-                    .child(self.voice(cx))
+                    .child(voice)
+                    .when(self.call_small, |row| row.child(resize))
                     .child(end),
             );
         div()
@@ -776,6 +919,7 @@ impl Chat {
             .flex()
             .justify_center()
             .child(pill)
+            .into_any_element()
     }
 
     fn settings_panel(
@@ -1185,7 +1329,7 @@ impl Chat {
 }
 
 // Each provider's limits as thin bars, with how much is used and when each starts over.
-fn usage(usage: Vec<(String, Vec<Limit>)>, cx: &App) -> impl IntoElement + use<> {
+pub fn usage(usage: Vec<(String, Vec<Limit>)>, cx: &App) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
     let track = cx.theme().muted;
     let claude = usage.iter().any(|(provider, _)| provider != CHATGPT);
@@ -2171,7 +2315,7 @@ fn open_link(url: &SharedString, window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-fn problem(problem: Option<SharedString>, cx: &App) -> Option<impl IntoElement> {
+pub fn problem(problem: Option<SharedString>, cx: &App) -> Option<impl IntoElement> {
     let color = cx.theme().danger;
     Some(LiveRegion::new("problem", problem?).assertive().text_sm().text_color(color))
 }
@@ -2180,7 +2324,7 @@ fn name(folder: &Path) -> String {
     folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned()
 }
 
-fn count(number: usize, thing: &str) -> String {
+pub fn count(number: usize, thing: &str) -> String {
     format!("{number} {thing}{}", if number == 1 { "" } else { "s" })
 }
 

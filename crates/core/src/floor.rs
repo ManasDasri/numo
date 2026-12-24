@@ -62,6 +62,7 @@ pub enum Decision {
 pub struct Turn {
     pub text: String,
     pub sure: bool,
+    pub answering: bool,
 }
 
 // The user's own pauses within a thought this call, so a slow thinker isn't cut off and a fast
@@ -106,6 +107,8 @@ pub struct Floor {
     // The recognizer's finished segments of this turn, by its session, and the one in progress.
     segments: Vec<(u64, String)>,
     live: String,
+    // A second reading of the whole pause. Keep the live segments for resumed speech.
+    checked: Option<String>,
     voice_seen: bool,
     // The voice is on right now.
     talking: bool,
@@ -136,6 +139,7 @@ impl Default for Floor {
             generation: 0,
             segments: Vec::new(),
             live: String::new(),
+            checked: None,
             voice_seen: false,
             talking: false,
             voice_end: None,
@@ -166,8 +170,32 @@ impl Floor {
 
     // Everything said this turn, finished segments and the one in progress.
     pub fn text(&self) -> String {
+        self.checked.clone().unwrap_or_else(|| self.captions())
+    }
+
+    pub fn captions(&self) -> String {
         let all = self.segments.iter().map(|(_, text)| text.as_str()).chain([self.live.as_str()]);
         all.map(str::trim).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+
+    pub fn paused_for(&self, now: Duration) -> Option<Duration> {
+        if !matches!(self.state, State::Pause | State::Holding) {
+            return None;
+        }
+        Some(now.saturating_sub(self.voice_end.or(self.heard_at)?))
+    }
+
+    pub fn checked(&self) -> bool {
+        self.checked.is_some()
+    }
+
+    pub fn revise(&mut self, generation: u64, text: String) {
+        if generation == self.generation
+            && matches!(self.state, State::Pause | State::Holding)
+            && !text.trim().is_empty()
+        {
+            self.checked = Some(text);
+        }
     }
 
     pub fn holding(&self) -> bool {
@@ -177,6 +205,7 @@ impl Floor {
     // Voice started. Any decision in flight is now stale.
     pub fn voice_on(&mut self, at: Duration) {
         self.generation += 1;
+        self.checked = None;
         (self.score, self.scoring, self.finishing) = (None, None, None);
         match self.state {
             State::Pause | State::Holding | State::Ready => {
@@ -205,11 +234,15 @@ impl Floor {
         if text == self.live {
             return;
         }
+        if text.trim().is_empty() {
+            return;
+        }
         self.live = text.to_owned();
         self.heard_at = Some(at);
         // Words without voice means the voice detector missed quiet speech: go by the words.
-        if !self.voice_seen && matches!(self.state, State::Idle | State::Committed) {
+        if !self.voice_seen && self.state != State::Ready {
             self.generation += 1;
+            (self.checked, self.score, self.scoring) = (None, None, None);
             self.state = State::Pause;
         }
     }
@@ -254,7 +287,7 @@ impl Floor {
 
     // The turn ends with what was heard, without the recognizer's final: when it never came.
     pub fn take(&mut self) -> Option<Turn> {
-        (!self.text().is_empty()).then(|| self.commit(true))
+        (!self.text().is_empty()).then(|| self.commit(self.finishing_sure))
     }
 
     fn commit(&mut self, sure: bool) -> Turn {
@@ -267,8 +300,8 @@ impl Floor {
         self.live.clear();
         (self.voice_seen, self.voice_end, self.heard_at) = (self.talking, None, None);
         (self.score, self.scoring, self.finishing) = (None, None, None);
-        self.asked = false;
-        Turn { text, sure }
+        self.checked = None;
+        Turn { text, sure, answering: std::mem::take(&mut self.asked) }
     }
 
     // Mute, hang-up or another bot: nothing pending survives.
@@ -281,19 +314,21 @@ impl Floor {
 
     // What to do now. Called on a short tick and after every event.
     pub fn tick(&mut self, now: Duration) -> Decision {
-        if !matches!(self.state, State::Pause | State::Holding) {
-            return Decision::Wait;
-        }
+        self.tick_while_reviewing(now, false)
+    }
+
+    pub fn tick_while_reviewing(&mut self, now: Duration, pending: bool) -> Decision {
+        let Some(silence) = self.paused_for(now) else { return Decision::Wait };
         let text = self.text();
-        let Some(end) = self.voice_end.or(self.heard_at) else { return Decision::Wait };
-        if text.is_empty() {
+        if text.is_empty() && !pending {
             // A cough or a noise, and nothing said: back to waiting for the user.
-            if now.saturating_sub(end) > LIMIT {
-                self.state = State::Idle;
+            if silence > ms(1000) {
+                let asked = self.asked;
+                self.reset();
+                self.asked = asked;
             }
             return Decision::Wait;
         }
-        let silence = now.saturating_sub(end);
         let generation = self.generation;
         if self.model
             && self.score.is_none()
@@ -302,6 +337,10 @@ impl Floor {
         {
             self.scoring = Some(generation);
             return Decision::Score(generation);
+        }
+        // The two models can run in parallel, but the words can change the decision.
+        if pending {
+            return Decision::Wait;
         }
         let complete = self.score.map(|(_, score)| score);
         let need = self.needed(&text, complete);
@@ -522,6 +561,52 @@ mod tests {
 
     fn texts(run: &Run) -> Vec<&str> {
         run.commits.iter().map(|(_, turn)| turn.text.as_str()).collect()
+    }
+
+    #[test]
+    fn revised_words_are_only_good_for_one_pause() {
+        let mut floor = Floor { model: true, ..Floor::default() };
+        floor.voice_on(ms(0));
+        floor.partial("can you in bend", ms(420));
+        floor.voice_off(ms(500));
+        let first = floor.generation();
+        assert_eq!(floor.tick_while_reviewing(ms(800), true), Decision::Score(first));
+        floor.scored(first, 0.99);
+        assert_eq!(floor.tick_while_reviewing(ms(1100), true), Decision::Wait);
+        floor.revise(first, "Can you invent".into());
+        assert_eq!(floor.text(), "Can you invent");
+        floor.voice_on(ms(1200));
+        floor.voice_off(ms(1600));
+        floor.revise(first, "stale".into());
+        assert_eq!(floor.text(), "can you in bend");
+        floor.revise(floor.generation(), "Can you improve it?".into());
+        floor.send_now();
+        assert_eq!(floor.take().unwrap().text, "Can you improve it?");
+        assert!(floor.take().is_none());
+    }
+
+    #[test]
+    fn a_missed_caption_can_be_recovered_but_never_after_mute() {
+        let mut floor = Floor { asked: true, ..Floor::default() };
+        floor.voice_on(ms(0));
+        floor.voice_off(ms(400));
+        let generation = floor.generation();
+        floor.revise(generation, "No.".into());
+        assert_eq!(floor.tick(ms(800)), Decision::Finish);
+        assert!(floor.take().unwrap().answering);
+        floor.reset();
+        floor.revise(generation, "No.".into());
+        assert!(floor.text().is_empty());
+    }
+
+    #[test]
+    fn soft_words_after_a_pause_invalidate_an_old_review() {
+        let mut floor = Floor::default();
+        floor.partial("check", ms(300));
+        floor.revise(floor.generation(), "Check.".into());
+        floor.partial("check the app", ms(600));
+        assert_eq!(floor.text(), "check the app");
+        assert_eq!(floor.paused_for(ms(630)), Some(ms(30)));
     }
 
     #[test]

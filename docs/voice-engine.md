@@ -4,7 +4,7 @@ How a call hears you, talks back and keeps the work separate from both.
 
 ## Three things run side by side
 
-- **Listening** (`crates/core/src/floor.rs`, `turn.rs`, `vad.rs`, `crates/app/src/audio.rs`): the mic goes through macOS voice processing (echo cancellation) into Apple's on-device recognizer and a voice detector. `Floor` decides whether you're still holding the floor or have finished your turn. `Ear` decides what words heard while the bot talks mean.
+- **Listening** (`crates/core/src/floor.rs`, `turn.rs`, `vad.rs`, `crates/app/src/audio.rs`): the mic goes through macOS voice processing (echo cancellation, skipped on headphones because it turns other apps' sound down) into Apple's on-device recognizer and a voice detector. `Floor` decides whether you're still holding the floor or have finished your turn. `Ear` decides what words heard while the bot talks mean.
 - **Talking** (`crates/app/src/call.rs`): each sentence of a reply becomes sound in memory (ElevenLabs if you added a key, else the Mac's voice) and plays through the same engine as the mic, so the canceller knows what to take out.
 - **Work** (`crates/core/src/job.rs`): one job per bot. Talking over the bot changes what's playing, not the work. Only "cancel the job" (or the stop button) stops it, and hanging up never does.
 
@@ -13,11 +13,23 @@ How a call hears you, talks back and keeps the work separate from both.
 - Silence doesn't end a turn, and neither does the recognizer finishing a segment. The turn ends when `Floor` decides, and is sent once. Voice after a decision cancels it, so a late final or a stale score never sends half a thought.
 - A reply that arrives while you're mid-thought waits until you've finished.
 - Cutting in stops the voice at once and drops everything queued. A late sound from before the cut is never played.
-- A bare "stop", "wait" or "no" quiets the bot and sends nothing. The bot's own "no" coming back through the mic is never taken as yours.
+- A bare "stop" or "wait" quiets the bot. "No" can answer a question or interrupt a monologue. The bot's own "no" coming back through the mic is never taken as yours.
 - The bot's next turn is told roughly how much of its answer you heard before you cut in. The whole answer stays in the chat.
 - "How's it going?" and other short status questions during a job are answered by `progress::report` from the job's real state: the plan step it's on, the helpers working, finished or failed, and an open question card. Nothing is sent to the AI and the job isn't steered.
 - Nothing said out loud approves a change. That still takes a click.
 - Muting, hanging up, switching bot, signing in or quitting lets go of the mic.
+
+## Checking a transcript
+
+Run `scripts/install-speech.sh` once. It downloads [Cohere Transcribe 2.0 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11) (Q5_K_M, 386 MB, Apache-2.0) and [Silero VAD 6.2](https://huggingface.co/ggml-org/whisper-vad/tree/9ffd54a1e1ee413ddf265af9913beaf518d1639b) into `~/Library/Application Support/Numo/models` or `$NUMO_HOME/models`. The script and the app check the SHA-256 digests. No download runs automatically. Remove the two files to use Apple alone on the next call.
+
+1. The five dots follow the mic or the voice playing back. Apple gives live captions, with spelling hints for Numo and bot names. The bar shows the latest words across recognition sessions. While the local models load, Apple can still take the call.
+2. Numo keeps two seconds of recent mic sound while idle. For a turn it normally starts 750 ms before the detected voice. It keeps at most a minute in memory. Longer turns stay with Apple so a clipped recording cannot replace the beginning of the request. Smart Turn still gets only the last eight seconds.
+3. Once a pause is detected, a separate copy of Numo running `--numo-transcribe` receives mono 16 kHz samples over a pipe. It lifts quiet audio, checks for three consecutive frames of likely speech with Silero, then runs the speech model with Metal, through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT). It gets no prior conversation. Silero matters: given two seconds of pure silence, the model alone made up a sentence. Letters spelled out one by one are joined, so "R-I-G-H-T" is sent as "RIGHT". A bot or tool name that Apple heard replaces a near miss in the second reading.
+4. A new word detected by the mic invalidates the old check. The worker can finish one check while a single newer one waits. The app allows 1.4 seconds plus 40 ms per whole second of audio. If the worker fails, times out, produces repetitive text, loses a restriction like “only” or “don't”, or returns less than half the caption's word count, the Mac transcript is the fallback. These checks are heuristics. They cannot verify a name, number or intent.
+5. During playback, sustained voice on an echo-cancelled input lowers the bot's volume briefly. Both recognizers can identify a cut-in. Echo and nods are filtered by the same rules. When Apple Dictation is unavailable, the local model can still recognize a pause, but captions then arrive only after speech. A permission denial still stops listening.
+
+**Voice → Test microphone** is available while the bot is idle. Say a short phrase, pause and compare the live words with the final caption. No phrase in test mode starts or cancels work, enters the chat or goes to a provider. **Done** discards the test and resumes the call. Mute or a change of input also clears pending audio.
 
 ## When your turn ends
 
@@ -25,7 +37,7 @@ How a call hears you, talks back and keeps the work separate from both.
 
 What it weighs, at each pause:
 
-- How long the voice has actually been quiet, from `vad.rs`. It measures loudness over the room's learned noise, in 20 ms frames of the echo-cancelled sound, and times a pause from the last loud frame, not from the recognizer's last callback.
+- How long the voice has actually been quiet, from `vad.rs`. It measures loudness over the room's noise, the quietest moment of the last 1.5 s, in 20 ms frames of the echo-cancelled sound, and times a pause from the last loud frame, not from the recognizer's last callback.
 - Your pauses this call. `Cadence` keeps your last 24 pauses within a thought (0.25 to 4.5 s), and waits a little past their 90th percentile. That's pulled towards a 0.8 s prior until there are a few, so one odd pause doesn't swing it. It keeps timing only, never sound or words, and starts afresh each call.
 - Whether the words hand the turn over ("go ahead", "that's it", "what do you think"), and whether a short "yeah" or "both" answers a question the bot just asked. Either ends the turn after 0.35 s.
 - Whether the request starts work ("review", "make", "delete"…). Starting on half a request costs more than a slower answer, and a restriction often follows ("but only…"), so these wait at least 1.5 s.
@@ -42,7 +54,7 @@ What it weighs, at each pause:
 | "On it." | after 1.5 s of silence once sent, at most every 30 s |
 | Mic kept from just before listening starts | 400 ms, in memory |
 
-Send now on the call screen ends the turn at once. So does saying "go ahead".
+Send now skips the remaining wait. Saying “go ahead” requests a quick finish once the transcript check returns.
 
 These numbers are starting points, not measurements of real speech. See "What's measured" below.
 
@@ -84,9 +96,25 @@ These are scripts, not people. There are no recordings of real speech yet. So th
 
 The thresholds in `floor.rs` (finished at 0.85 or more, unfinished below 0.5) haven't been tuned on real speech either. Tuning them needs recordings of real turns, with consent, marked where each turn truly ended.
 
+### Choosing the speech model
+
+Sixty short Common Voice clips in Indian accents from 14 speakers ([WillHeld/india_accent_cv](https://huggingface.co/datasets/WillHeld/india_accent_cv)), 637 words, 24 and 25 December 2026, on an Apple silicon Mac:
+
+| Model | Words wrong | Median time per clip |
+|---|---|---|
+| Whisper small.en Q8, likeliest word each time | 7.1% | |
+| Whisper small.en Q8, beam of five | 6.3% | |
+| Cohere Transcribe 2.0 Nano Q5_K_M, through `transcribe-cpp` | 4.1% | 166 ms |
+
+The Mac was busy with other work, so the time is on the slow side, and Whisper's times weren't comparable. These are sentences read aloud, not calls, and they went straight to the models rather than through a call.
+
+## Trying a slow call
+
+Start the app with `NUMO_VOICE_TRACE=1` to print timings and loudness to stderr. It never prints words or sound.
+
 ## Privacy
 
-- Speech is recognized on the Mac only (`requiresOnDeviceRecognition`). Mic sound is never written anywhere and never leaves the Mac.
+- Apple recognition uses `requiresOnDeviceRecognition`. The speech model runs locally. Numo never writes mic audio to a file or sends it off the Mac. The final words go to the bot like typed messages.
 - With an ElevenLabs key, each reply's text goes to ElevenLabs, and the sound comes back into memory. The key stays in the Keychain and is passed to `curl` on stdin, never in its arguments.
 - The Mac's voice is rendered into a private folder (`0700`), read back and deleted at once. The folder is cleared at the end of each call and at the next start.
 
@@ -97,7 +125,7 @@ The thresholds in `floor.rs` (finished at 0.85 or more, unfinished below 0.5) ha
 - AirPods switch to their call mode during a call, which sounds lower quality. That's macOS.
 - How much of a sentence you heard is estimated from playback time, not measured from the speaker.
 - There is no push-to-talk yet.
-- The voice detector measures loudness. In a loud room, or with someone talking nearby, it can take noise for voice, which only makes the call wait longer.
+- The fast voice detector measures loudness. Silero checks for speech before a turn is decoded. Neither identifies individual speakers. Nearby speech can still be picked up.
 - English only. The word lists and the stand-in timing are English. Nothing has been tested in another language.
 
 ## Checking it by hand

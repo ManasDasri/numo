@@ -1,10 +1,14 @@
+mod account;
 mod audio;
 mod call;
+mod call_orb;
 mod chat;
 mod face;
 mod keys;
 mod library;
 mod look;
+mod tones;
+mod transcribe;
 mod trial;
 mod view;
 
@@ -55,6 +59,10 @@ fn main() -> ExitCode {
                 eprintln!("numo relay: {error}");
                 ExitCode::FAILURE
             }
+        },
+        ["--numo-transcribe"] => match transcribe::worker() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
         },
         ["trial"] => open_app(Start::Trial),
         [folder] => open_app(Start::Folder(PathBuf::from(folder))),

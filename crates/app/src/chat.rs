@@ -23,6 +23,7 @@ use numo_core::{
 
 use crate::{
     AddFolder, NewBot, Stop, UseKey, UsePlan,
+    account::Me,
     call::{Call, VOICE},
     face::{COLORS, SHAPES},
     keys::{self, Keys},
@@ -85,6 +86,9 @@ pub struct Chat {
     pub editing: Option<Editing>,
     // The library of ready-made bots, open on one kind.
     pub library: Option<usize>,
+    // The page about the user is open.
+    pub account: bool,
+    pub me: Me,
     pub find: Entity<InputState>,
     pub details: bool,
     pub scroller: Entity<MessageScrollerState>,
@@ -113,6 +117,10 @@ pub struct Chat {
     chatgpt_signing_in: Option<Task<()>>,
     chatgpt_check: Option<Task<()>>,
     pub call: Option<Call>,
+    // The user shrank the call to its small bar.
+    pub call_small: bool,
+    // The call that just ended, how long it ran, and the task that clears it away.
+    pub ended: Option<(i64, u64, Task<()>)>,
     // The user's ElevenLabs key, which gives calls a natural voice.
     pub voice_key: Option<String>,
     // The secrets in the keychain, rewritten whole when one changes. None until they've been read,
@@ -262,6 +270,8 @@ impl Chat {
             current: None,
             editing: None,
             library: None,
+            account: false,
+            me: Me::default(),
             find,
             details: false,
             scroller,
@@ -285,6 +295,8 @@ impl Chat {
             chatgpt_signing_in: None,
             chatgpt_check: None,
             call: None,
+            call_small: false,
+            ended: None,
             voice_key: None,
             keys: None,
             voice_input,
@@ -303,6 +315,16 @@ impl Chat {
             return chat;
         }
         let record = open_record(cx);
+        crate::transcribe::warm_up();
+        let me = cx.background_spawn(async { Me::from_mac() });
+        cx.spawn(async move |chat, cx| {
+            let me = me.await;
+            _ = chat.update(cx, |chat, cx| {
+                chat.me = me;
+                cx.notify();
+            });
+        })
+        .detach();
         // Anything left from a call when Numo last quit or crashed.
         crate::call::clear_voice();
         cx.spawn_in(window, async move |chat, cx| {
@@ -379,6 +401,10 @@ impl Chat {
 
     pub fn current(&self) -> Option<&OpenBot> {
         self.open.get(&self.current?)
+    }
+
+    pub fn uses_key(&self) -> bool {
+        self.api_key.is_some()
     }
 
     pub fn check_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -720,6 +746,7 @@ impl Chat {
 
     pub fn open_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.editing, self.problem, self.library) = (None, None, Some(0));
+        self.account = false;
         self.started = true;
         self.find.update(cx, |find, cx| {
             find.set_value("", window, cx);
@@ -898,6 +925,7 @@ impl Chat {
 
     pub fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.editing, self.problem, self.library) = (None, None, None);
+        self.account = false;
         self.composer.update(cx, |composer, cx| composer.focus(window, cx));
         cx.notify();
     }
@@ -974,6 +1002,7 @@ impl Chat {
 
     pub fn open_bot(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         (self.problem, self.editing, self.library) = (None, None, None);
+        self.account = false;
         // A call only listens while its bot is on screen.
         if self.call.as_ref().is_some_and(|call| call.bot != id) {
             self.end_call(cx);
