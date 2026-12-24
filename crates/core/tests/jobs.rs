@@ -97,6 +97,13 @@ fn fake(base: &Path, name: &str) -> PathBuf {
     shim
 }
 
+// The open doors, without the prompt files Windows keeps beside them.
+fn doors(bench: &Bench) -> usize {
+    let run = fs::read_dir(bench.base.join("home/run")).unwrap();
+    run.filter(|entry| entry.as_ref().unwrap().path().extension().is_some_and(|e| e == "sock"))
+        .count()
+}
+
 fn wait_for(updates: &Receiver<Update>, wanted: impl Fn(&Update) -> bool) -> Update {
     loop {
         let update = updates.recv_timeout(Duration::from_secs(10)).expect("nothing came back");
@@ -522,7 +529,7 @@ fn cancelling_one_helper_leaves_the_other_running() {
     assert_eq!(bench.record.assignment(ids[1]).unwrap().unwrap().state, AssignmentState::Running);
     assert_eq!(bench.record.assignment(ids[3]).unwrap().unwrap().state, AssignmentState::Cancelled);
     assert_eq!(bench.record.assignment(ids[4]).unwrap().unwrap().state, AssignmentState::Running);
-    assert_eq!(fs::read_dir(bench.base.join("home/run")).unwrap().count(), 4);
+    assert_eq!(doors(&bench), 4);
 }
 
 #[test]
@@ -766,10 +773,10 @@ fn closing_a_job_with_an_open_card_stops_claude() {
     let (job, updates) = bench.open();
     job.send(&tidy().to_string()).unwrap();
     open_card(&updates);
-    let doors = || fs::read_dir(bench.base.join("home/run")).unwrap().count();
-    assert_eq!(doors(), 1);
+    assert_eq!(doors(&bench), 1);
     drop(job);
-    assert_eq!(doors(), 0);
+    let left = fs::read_dir(bench.base.join("home/run")).unwrap().count();
+    assert_eq!(left, 0, "no door and, on Windows, no prompt file is left");
 }
 
 #[test]

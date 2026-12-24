@@ -1,6 +1,6 @@
-use std::{fs, io, path::Path, process::Command};
-
+#[cfg(target_os = "macos")]
 use base64::{Engine, prelude::BASE64_STANDARD};
+use std::{fs, io, path::Path};
 
 const MAX_TEXT: usize = 60_000;
 const MAX_FILE: u64 = 50_000_000;
@@ -26,7 +26,7 @@ fn picture(path: &Path) -> io::Result<Content> {
         std::process::id(),
         std::thread::current().id()
     ));
-    let made = Command::new("/usr/bin/sips")
+    let made = std::process::Command::new("/usr/bin/sips")
         .args(["-s", "format", "jpeg", "-Z", "1568"])
         .arg(path)
         .arg("--out")
@@ -70,7 +70,7 @@ pub fn text(path: &Path) -> io::Result<Option<String>> {
 
 #[cfg(target_os = "macos")]
 fn word(path: &Path) -> io::Result<String> {
-    let output = Command::new("/usr/bin/textutil")
+    let output = std::process::Command::new("/usr/bin/textutil")
         // A crafted document mustn't be able to fetch anything.
         .args(["-convert", "txt", "-stdout", "-noload"])
         .arg(path)
@@ -160,7 +160,7 @@ mod tests {
             let Content::Text(pdf) = read(&base.join("bill.pdf"), 1).unwrap() else { panic!() };
             assert!(contains(&pdf, "Total: USD 480.00"), "{pdf}");
 
-            let made = Command::new("/usr/bin/textutil")
+            let made = std::process::Command::new("/usr/bin/textutil")
                 .args(["-convert", "docx", "a.txt", "-output", "a.docx"])
                 .current_dir(&base)
                 .status();
