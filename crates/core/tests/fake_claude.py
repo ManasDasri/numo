@@ -27,6 +27,10 @@ def call_together(calls):
 for line in sys.stdin:
     say({"type": "system", "subtype": "init", "session_id": "session-1"})
     message = json.loads(line)["message"]["content"]
+    if message.endswith("wait for instruction"):
+        instruction = json.loads(next(sys.stdin))["message"]["content"]
+        call("report", {"findings": instruction, "evidence": []})
+        continue
     calls = re.search(r"^\[\[.*\]\]$", message, re.M)
     for name, arguments in json.loads(calls[0]) if calls else []:
         text((call_together(arguments) if name == "together" else call(name, arguments)) + "\n")

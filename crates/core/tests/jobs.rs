@@ -10,7 +10,7 @@ use std::{
 
 use numo_core::{
     About, Answer, AssignmentState, Bot, CHATGPT, CLAUDE, Card, Ended, HelperState, Job, Limit,
-    Line, Places, Record, Route, Update,
+    Line, NewAssignment, Places, Record, Route, Update,
 };
 use serde_json::{Value, json};
 
@@ -201,7 +201,16 @@ fn helpers_must_quote_what_is_really_there() {
         { "name": "Silent", "brief": json!([["list_files", {}]]).to_string() },
         { "name": "Greedy", "brief": json!([change]).to_string() },
     ]);
-    let reply = run(&job, &updates, json!([["delegate", { "tasks": tasks }]]));
+    run(&job, &updates, json!([["delegate", { "tasks": tasks }]]));
+    let reply: String = job
+        .lines()
+        .into_iter()
+        .filter_map(|line| match line {
+            Line::Reply(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert!(reply.contains("## Silent\nFailed: It finished without reporting back."), "{reply}");
     assert!(reply.contains("## Honest\nFound Total: USD 120.00"), "{reply}");
     assert!(reply.contains("Found USD 120\n") && !reply.contains("Found USD 999"), "{reply}");
 
@@ -261,22 +270,185 @@ fn a_failed_assignment_write_does_not_stop_a_helper() {
     assert_eq!(helpers_of(&job)[0].assignment_id, None);
 }
 
+fn wait_reply(updates: &Receiver<Update>, words: &str) {
+    wait_for(updates, |update| match update {
+        Update::Added(Line::Reply(text)) | Update::Changed(_, Line::Reply(text)) => {
+            text.contains(words)
+        }
+        Update::Ended(ended) => panic!("ended before {words}: {ended:?}"),
+        _ => false,
+    });
+}
+
+fn start_waiting(job: &Job, updates: &Receiver<Update>, count: usize) -> Vec<i64> {
+    let task = json!({ "name": "Totals", "brief": "wait for instruction" });
+    job.send(&json!([["delegate", { "tasks": vec![task; count] }]]).to_string()).unwrap();
+    wait_reply(updates, "Started #");
+    let helpers = helpers_of(job);
+    assert_eq!(helpers.len(), count);
+    let ids: Vec<_> = helpers.iter().map(|h| h.assignment_id.unwrap()).collect();
+    for id in &ids {
+        assert!(last_reply(job).contains(&format!("#{id} Totals")));
+    }
+    ids
+}
+
+fn wait_helpers(
+    job: &Job,
+    updates: &Receiver<Update>,
+    ready: impl Fn(&[numo_core::Helper]) -> bool,
+) {
+    if !ready(&helpers_of(job)) {
+        wait_for(
+            updates,
+            |update| matches!(update, Update::Changed(_, Line::Helpers(helpers)) if ready(helpers)),
+        );
+    }
+}
+
+#[test]
+fn the_lead_answers_while_a_helper_works() {
+    let bench = Bench::new("conversation");
+    let (job, updates) = bench.open();
+    let id = start_waiting(&job, &updates, 1)[0];
+    wait_helpers(&job, &updates, |h| h[0].state == HelperState::Working);
+    job.send("still there?").unwrap();
+    wait_reply(&updates, "heard: still there?");
+    let too_many = json!([["delegate", { "tasks": vec![quick_task("Extra"); 12] }]]);
+    job.send(&too_many.to_string()).unwrap();
+    wait_reply(&updates, "11 more helpers");
+    assert_eq!(bench.record.assignment(id).unwrap().unwrap().state, AssignmentState::Running);
+}
+
+#[test]
+fn a_report_is_a_later_message_and_ends_the_run_once() {
+    let bench = Bench::new("report-message");
+    let (job, updates) = bench.open();
+    let calls = json!([
+        ["delegate", { "tasks": [quick_task("Totals")] }],
+        ["ask_user", { "question": "Which month?" }],
+    ]);
+    job.send(&calls.to_string()).unwrap();
+    wait_reply(&updates, "Started #");
+    open_card(&updates);
+    let id = helpers_of(&job)[0].assignment_id.unwrap();
+    wait_helpers(&job, &updates, |h| matches!(h[0].state, HelperState::Done { .. }));
+    assert!(matches!(job.lines().last(), Some(Line::Card { answer: None, .. })));
+    job.send("March").unwrap();
+    wait_reply(&updates, &format!("heard: Assignment report #{id}"));
+    assert_eq!(only_end(&updates), Ended::Done);
+    assert!(last_reply(&job).contains("ACME is 120"));
+    assert_eq!(job.lines().iter().filter(|l| matches!(l, Line::Ask(_))).count(), 1);
+}
+
+#[test]
+fn cancelling_one_helper_leaves_the_other_running() {
+    let bench = Bench::new("cancel");
+    let (job, updates) = bench.open();
+    let ids = start_waiting(&job, &updates, 5);
+    wait_helpers(&job, &updates, |h| h[..3].iter().all(|h| h.state == HelperState::Working));
+    job.send(&json!([["cancel_assignment", {"id": ids[3]}]]).to_string()).unwrap();
+    wait_reply(&updates, &format!("Cancelled #{}", ids[3]));
+    job.send(&json!([["cancel_assignment", {"id": ids[0]}]]).to_string()).unwrap();
+    wait_reply(&updates, &format!("Cancelled #{}", ids[0]));
+    wait_helpers(&job, &updates, |h| h[4].state == HelperState::Working);
+    let helpers = helpers_of(&job);
+    assert!(matches!(helpers[0].state, HelperState::Failed(_)));
+    assert_eq!(helpers[1].state, HelperState::Working);
+    assert_eq!(bench.record.assignment(ids[0]).unwrap().unwrap().state, AssignmentState::Cancelled);
+    assert_eq!(bench.record.assignment(ids[1]).unwrap().unwrap().state, AssignmentState::Running);
+    assert_eq!(bench.record.assignment(ids[3]).unwrap().unwrap().state, AssignmentState::Cancelled);
+    assert_eq!(bench.record.assignment(ids[4]).unwrap().unwrap().state, AssignmentState::Running);
+    assert_eq!(fs::read_dir(bench.base.join("home/run")).unwrap().count(), 4);
+}
+
+#[test]
+fn steering_reaches_only_a_running_helper() {
+    let bench = Bench::new("steer");
+    let (job, updates) = bench.open();
+    let id = start_waiting(&job, &updates, 1)[0];
+    wait_helpers(&job, &updates, |h| h[0].state == HelperState::Working);
+    let steer = json!([["steer_assignment", {"id": id, "message": "only March"}]]);
+    let reply = run(&job, &updates, steer.clone());
+    assert!(reply.contains("## Totals\nonly March"), "{reply}");
+    assert_eq!(bench.record.assignment(id).unwrap().unwrap().state, AssignmentState::Done);
+    let error = run(&job, &updates, steer);
+    assert!(error.contains("ERROR") && error.contains("not running"), "{error}");
+}
+
+fn queued(bench: &Bench, from_bot: i64, brief: &str) -> i64 {
+    let new = NewAssignment { from_bot, brief: brief.into(), ..NewAssignment::default() };
+    let id = bench.record.create_assignment(&new).unwrap().id;
+    assert!(
+        bench
+            .record
+            .transition_assignment(id, AssignmentState::Proposed, AssignmentState::Queued, None)
+            .unwrap()
+    );
+    id
+}
+
+#[test]
+fn assignment_status_reads_this_jobs_active_and_recent_records() {
+    let bench = Bench::new("status");
+    let (job, updates) = bench.open();
+    run(&job, &updates, json!([["delegate", { "tasks": [quick_task("Totals")] }]]));
+    let id = helpers_of(&job)[0].assignment_id.unwrap();
+    let done = bench.record.assignment(id).unwrap().unwrap();
+    let pending = queued(&bench, bench.id, "Check April");
+    queued(&bench, 0, "Another job");
+    let status = run(&job, &updates, json!([["assignment_status", {}]]));
+    assert!(
+        status.contains(&format!("#{id} Totals Done"))
+            && status.contains(&done.updated.to_string()),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("#{pending} "))
+            && status.contains("Queued")
+            && status.contains("Check April")
+    );
+    assert!(!status.contains("Another job"));
+}
+
+#[test]
+fn queued_work_is_mentioned_once_after_reopening_and_can_be_cancelled() {
+    let mut bench = Bench::new("reopen");
+    let id = queued(&bench, bench.id, "Check March receipts");
+    let other = queued(&bench, 0, "Other work");
+    bench.record =
+        Arc::new(Record::open(&bench.base.join("home/numo.db"), &"ab".repeat(32)).unwrap());
+    bench.record.recover_assignments().unwrap();
+    let (job, updates) = bench.open();
+    let first = ask(&job, &updates, "carry on");
+    assert!(first.contains(&format!("#{id}")) && first.contains("Check March receipts"), "{first}");
+    assert!(!first.contains("Other work"));
+    assert_eq!(bench.record.assignment(id).unwrap().unwrap().state, AssignmentState::Queued);
+    assert!(!ask(&job, &updates, "again").contains("Check March receipts"));
+    let error = run(&job, &updates, json!([["cancel_assignment", {"id": other}]]));
+    assert!(error.contains("ERROR"));
+    assert_eq!(bench.record.assignment(other).unwrap().unwrap().state, AssignmentState::Queued);
+    run(&job, &updates, json!([["cancel_assignment", {"id": id}]]));
+    assert_eq!(bench.record.assignment(id).unwrap().unwrap().state, AssignmentState::Cancelled);
+}
+
 #[test]
 fn stopping_cancels_running_and_queued_helpers() {
     let mut bench = Bench::chatgpt("stop-helpers");
     bench.id = 0;
     let (job, updates) = bench.open();
     let task = json!({ "name": "Totals", "bot": "Receipts", "brief": "slow" });
-    job.send(&json!([["delegate", { "tasks": vec![task; 4] }]]).to_string()).unwrap();
-    wait_for(&updates, |update| {
-        matches!(update, Update::Changed(_, Line::Helpers(helpers))
-            if helpers.iter().filter(|h| h.state == HelperState::Working).count() == 3)
-    });
+    job.send(&json!([["delegate", { "tasks": vec![task; 3] }]]).to_string()).unwrap();
+    wait_reply(&updates, "Started #");
+    wait_helpers(&job, &updates, |h| h[..3].iter().all(|h| h.state == HelperState::Working));
+    start_waiting(&job, &updates, 1);
     let active = bench.record.active_assignments().unwrap();
     assert_eq!(active.len(), 4);
     assert_eq!(active.iter().filter(|a| a.state == AssignmentState::Running).count(), 3);
     assert_eq!(active.iter().filter(|a| a.state == AssignmentState::Queued).count(), 1);
     job.stop();
+    wait_for(&updates, |update| *update == Update::Ended(Ended::Stopped));
+    assert_eq!(fs::read_dir(bench.base.join("home/run")).unwrap().count(), 0);
     for task in active {
         let saved = bench.record.assignment(task.id).unwrap().unwrap();
         assert_eq!(saved.state, AssignmentState::Cancelled);
