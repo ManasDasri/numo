@@ -61,6 +61,7 @@ pub struct OpenBot {
 #[derive(Clone)]
 pub struct Editing {
     pub id: Option<i64>,
+    pub proposal: Option<usize>,
     pub look: Look,
     pub skills: Vec<String>,
     pub provider: &'static str,
@@ -134,7 +135,9 @@ pub struct Chat {
 impl OpenBot {
     // The card waiting for an answer, if there is one.
     pub fn asking(&self) -> Option<usize> {
-        self.lines.iter().rposition(|line| matches!(line, Line::Card { answer: None, .. }))
+        self.lines
+            .iter()
+            .rposition(|line| matches!(line, Line::Card { card, answer: None } if card.waits()))
     }
 
     pub fn doing(&self) -> SharedString {
@@ -792,7 +795,8 @@ impl Chat {
         let effort = EFFORTS.iter().find(|(id, _)| *id == bot.effort).unwrap_or(&EFFORTS[0]);
         let provider = if bot.provider == CHATGPT { CHATGPT } else { CLAUDE };
         let (look, skills, model) = (bot.look, bot.skills.clone(), bot.model.clone().into());
-        self.editing = Some(Editing { id, look, skills, provider, model, effort: effort.0 });
+        self.editing =
+            Some(Editing { id, proposal: None, look, skills, provider, model, effort: effort.0 });
         self.fill_models(window, cx);
         self.fill_routes(window, cx);
         self.name.update(cx, |input, cx| {
@@ -824,7 +828,8 @@ impl Chat {
     }
 
     pub fn save_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Editing { id, look, skills, provider, model, effort }) = self.editing.clone()
+        let Some(Editing { id, proposal, look, skills, provider, model, effort }) =
+            self.editing.clone()
         else {
             return;
         };
@@ -871,6 +876,9 @@ impl Chat {
                 let Some(record) = &self.record else { return };
                 match record.create(&edited) {
                     Ok(bot) => {
+                        if let Some(index) = proposal {
+                            self.answer_proposal(index, Some(&bot.name));
+                        }
                         let id = bot.id;
                         self.bots.insert(1.min(self.bots.len()), bot);
                         self.open_bot(id, window, cx);
@@ -1141,6 +1149,12 @@ impl Chat {
     pub fn answer(&mut self, index: usize, answer: Answer) {
         if let Some(job) = self.current().and_then(|open| open.job.as_ref()) {
             job.answer(index, answer);
+        }
+    }
+
+    pub fn answer_proposal(&self, index: usize, made: Option<&str>) {
+        if let Some(job) = self.current().and_then(|open| open.job.as_ref()) {
+            job.answer_proposal(index, made);
         }
     }
 

@@ -54,6 +54,13 @@ pub enum Line {
 pub enum Card {
     Question { text: String, choices: Vec<String> },
     Changes { summary: String, changes: Vec<Change> },
+    NewBot { draft: Box<Bot>, reason: String },
+}
+
+impl Card {
+    pub fn waits(&self) -> bool {
+        !matches!(self, Self::NewBot { .. })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -89,7 +96,13 @@ pub struct Look {
     pub color: u8,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+impl Look {
+    pub const SHAPES: u8 = 9;
+    pub const COLORS: u8 = 10;
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
 pub struct Bot {
     pub id: i64,
     pub name: String,
