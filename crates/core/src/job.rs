@@ -124,6 +124,7 @@ struct State {
     answered: bool,
     calls: usize,
     helpers: usize,
+    work: Vec<Work>,
     started: Instant,
     waited: Duration,
 }
@@ -147,6 +148,16 @@ fn model_name(provider: &str, model: &str) -> String {
         _ if model.is_empty() => "Claude".into(),
         _ => model.into(),
     }
+}
+
+// The chat row and position identify a helper even if saving its assignment failed.
+type Slot = (usize, usize);
+
+struct Work {
+    slot: Slot,
+    id: Option<i64>,
+    task: Option<Worker>,
+    session: Option<(Session, Door)>,
 }
 
 struct Worker {
@@ -253,6 +264,7 @@ impl Job {
             answered: false,
             calls: 0,
             helpers: 0,
+            work: Vec::new(),
             started: Instant::now(),
             waited: Duration::ZERO,
         };
@@ -369,6 +381,15 @@ impl Job {
         let mut reminder = job.about(&mut state);
         if fresh {
             reminder += &recap(&state);
+            let active = job.record.active_assignments().map_err(io::Error::other)?;
+            for task in active {
+                if task.from_bot == state.bot.id && task.state == AssignmentState::Queued {
+                    reminder += &format!(
+                        "(Queued before restart, not running. Cancel #{} before delegating again: {})\n",
+                        task.id, task.brief
+                    );
+                }
+            }
         }
         for summary in std::mem::take(&mut state.undone) {
             reminder += &format!("(The user undid this: {summary})\n\n");
@@ -384,27 +405,7 @@ impl Job {
         job.add(&mut state, Line::Ask(text.into()));
         state.bot.latest = preview(text);
         job.save_bot(&mut state);
-        let message = format!("{reminder}{text}");
-        job.start_working(&mut state);
-        let Some((session, _)) = &mut state.session else {
-            // Starting the AI can take a while, so it never holds up the window or this job.
-            state.starting.push(message);
-            if fresh {
-                state.run += 1;
-                let (job, run) = (job.clone(), state.run);
-                thread::spawn(move || job.connect(run));
-            }
-            return Ok(());
-        };
-        match session.send(&message) {
-            Ok(opened) => state.turns += usize::from(opened),
-            Err(_) => {
-                let stopped = "The AI stopped. Send that again to restart it.";
-                job.disconnect(&mut state, Ended::Failed(stopped.into()));
-                return Err(io::Error::other(stopped));
-            }
-        }
-        Ok(())
+        job.send(&mut state, format!("{reminder}{text}"))
     }
 
     pub fn answer(&self, index: usize, answer: Answer) {
@@ -522,6 +523,29 @@ impl Inner {
         (self.notify)(Update::Bot(Box::new(state.bot.clone())));
     }
 
+    fn send(self: &Arc<Self>, state: &mut State, message: String) -> io::Result<()> {
+        self.start_working(state);
+        let Some((session, _)) = &mut state.session else {
+            // Starting the AI can take a while, so it never holds up the window or this job.
+            state.starting.push(message);
+            if state.starting.len() == 1 {
+                state.run += 1;
+                let (job, run) = (self.clone(), state.run);
+                thread::spawn(move || job.connect(run));
+            }
+            return Ok(());
+        };
+        match session.send(&message) {
+            Ok(opened) => state.turns += usize::from(opened),
+            Err(_) => {
+                let stopped = "The AI stopped. Send that again to restart it.";
+                self.disconnect(state, Ended::Failed(stopped.into()));
+                return Err(io::Error::other(stopped));
+            }
+        }
+        Ok(())
+    }
+
     fn start_working(&self, state: &mut State) {
         self.save_stream(state);
         if !state.working {
@@ -548,21 +572,16 @@ impl Inner {
             return;
         }
         let waiting = std::mem::take(&mut state.starting);
-        let session = match started {
-            Ok(session) => state.session.insert(session),
+        match started {
+            Ok(session) => state.session = Some(session),
             Err(error) => return self.fail(&mut state, &error.to_string()),
-        };
-        let mut opened = 0;
+        }
         for message in waiting {
-            match session.0.send(&message) {
-                Ok(new) => opened += usize::from(new),
-                Err(_) => {
-                    let stopped = "The AI stopped. Send that again to restart it.";
-                    return self.fail(&mut state, stopped);
-                }
+            if let Err(error) = self.send(&mut state, message) {
+                (self.notify)(Update::Problem(error.to_string()));
+                return;
             }
         }
-        state.turns += opened;
     }
 
     fn start_session(self: &Arc<Self>, bot: &Bot, run: usize) -> io::Result<(Session, Door)> {
@@ -636,6 +655,7 @@ impl Inner {
         (state.starting, state.turns) = (Vec::new(), 0);
         // Dropping the senders wakes every tool call that was waiting on a card.
         state.waiting.clear();
+        state.work.clear();
         for index in 0..state.lines.len() {
             let mut line = state.lines[index].clone();
             let cancel = |helper: &Helper| {
@@ -682,6 +702,21 @@ impl Inner {
         state.calls += 1;
         self.check_limits(&mut state, run)?;
         self.start_working(&mut state);
+        match name {
+            "assignment_status" => return self.assignment_status(state.bot.id),
+            "cancel_assignment" => return self.cancel_assignment(&mut state, get(input, "id")?),
+            "steer_assignment" => {
+                let id = get(input, "id")?;
+                let message: String = get(input, "message")?;
+                let work = state.work.iter_mut().find(|w| w.id == Some(id));
+                let Some((session, _)) = work.and_then(|w| w.session.as_mut()) else {
+                    return Err(format!("Assignment #{id} is not running."));
+                };
+                session.send(&message).map_err(|error| error.to_string())?;
+                return Ok(Content::Text(format!("Sent to #{id}.")));
+            }
+            _ => {}
+        }
         let folder = state.folder.clone();
         drop(state);
         match name {
@@ -941,6 +976,49 @@ impl Inner {
         }
     }
 
+    fn assignment_status(&self, bot: i64) -> Outcome {
+        let tasks = self.record.assignments_for(bot).map_err(|error| error.to_string())?;
+        let mut status = String::new();
+        for (task, name) in tasks {
+            status += &format!(
+                "#{} {name} {:?} (updated {}): {}\n",
+                task.id,
+                task.state,
+                task.updated,
+                preview(&task.brief)
+            );
+        }
+        if status.is_empty() {
+            status += "No assignments.";
+        }
+        Ok(Content::Text(status))
+    }
+
+    fn cancel_assignment(self: &Arc<Self>, state: &mut State, id: i64) -> Outcome {
+        use AssignmentState::{Cancelled, Queued, Running};
+
+        let task = self
+            .record
+            .assignment(id)
+            .map_err(|error| error.to_string())?
+            .filter(|task| task.from_bot == state.bot.id)
+            .ok_or("No such assignment in this job.")?;
+        if !matches!(task.state, Queued | Running)
+            || !self
+                .record
+                .transition_assignment(id, task.state, Cancelled, None)
+                .map_err(|error| error.to_string())?
+        {
+            return Err(format!("Assignment #{id} is no longer queued or running."));
+        }
+        if let Some(at) = state.work.iter().position(|w| w.id == Some(id)) {
+            let slot = state.work.remove(at).slot;
+            self.show_helper(state, slot, HelperState::Failed("Cancelled".into()));
+            self.start_helpers(state);
+        }
+        Ok(Content::Text(format!("Cancelled #{id}.")))
+    }
+
     fn delegate(self: &Arc<Self>, run: usize, folder: &Folder, tasks: Vec<Task>) -> Outcome {
         use AssignmentState::{Proposed, Queued};
 
@@ -957,6 +1035,7 @@ impl Inner {
             ));
         }
         state.helpers += tasks.len();
+        let mut started = String::new();
         for task in &mut tasks {
             let new = NewAssignment {
                 parent: None,
@@ -967,45 +1046,82 @@ impl Inner {
                 model: task.model.clone(),
                 effort: task.effort.clone(),
             };
-            match self.record.create_assignment(&new) {
+            match self.record.create_named_assignment(&new, &task.helper.name) {
                 Ok(saved) => {
                     task.helper.assignment_id = Some(saved.id);
+                    started += &format!("Started #{} {}.\n", saved.id, task.helper.name);
                     self.transition(saved.id, Proposed, Queued, None);
                 }
                 Err(error) => {
+                    started += &format!("Started {} without an id.\n", task.helper.name);
                     eprintln!("Couldn't save assignment: {error}")
                 }
             }
         }
         let helpers = tasks.iter().map(|task| task.helper.clone()).collect();
         let index = self.add(&mut state, Line::Helpers(helpers));
-        drop(state);
+        for (number, task) in tasks.into_iter().enumerate() {
+            state.work.push(Work {
+                slot: (index, number),
+                id: task.helper.assignment_id,
+                task: Some(task),
+                session: None,
+            });
+        }
+        self.start_helpers(&mut state);
+        started += "Reports come to you as messages when helpers finish.";
+        Ok(Content::Text(started))
+    }
 
-        let next = Mutex::new(0..tasks.len());
-        let reports = Mutex::new(vec![String::new(); tasks.len()]);
-        thread::scope(|scope| {
-            for _ in 0..HELPERS_AT_ONCE.min(tasks.len()) {
-                scope.spawn(|| {
-                    loop {
-                        let Some(number) = next.lock().unwrap().next() else { break };
-                        if !self.show_helper(run, index, number, HelperState::Working, "") {
-                            break;
-                        }
-                        let (shown, report) = match self.help(run, &tasks[number]) {
-                            Ok((report, quotes)) => (HelperState::Done { quotes }, report),
-                            Err(error) => {
-                                (HelperState::Failed(error.clone()), format!("Failed: {error}"))
-                            }
-                        };
-                        self.show_helper(run, index, number, shown, &report);
-                        reports.lock().unwrap()[number] =
-                            format!("## {}\n{report}", tasks[number].helper.name);
-                    }
-                });
+    fn start_helpers(self: &Arc<Self>, state: &mut State) {
+        for work in state.work.iter_mut().take(HELPERS_AT_ONCE) {
+            let Some(task) = work.task.take() else { continue };
+            let (job, run, slot) = (self.clone(), state.run, work.slot);
+            thread::spawn(move || job.run_helper(run, slot, task));
+        }
+    }
+
+    fn run_helper(self: &Arc<Self>, run: usize, slot: Slot, task: Worker) {
+        use AssignmentState::{Done, Failed, Queued, Running};
+
+        let outcome = self.help(run, slot, &task);
+        let mut state = self.state();
+        let Some(at) = state.work.iter().position(|w| w.slot == slot) else { return };
+        if self.check_limits(&mut state, run).is_err() {
+            return;
+        }
+        let work = state.work.remove(at);
+        let id = work.id;
+        if work.session.is_none()
+            && let Some(id) = id
+        {
+            // A failure during startup still counts as an attempt.
+            self.transition(id, Queued, Running, None);
+        }
+        drop(work);
+        let (shown, report) = match outcome {
+            Ok((report, quotes)) => {
+                if let Some(id) = id {
+                    let result: String = report.chars().take(500).collect();
+                    self.transition(id, Running, Done, Some(&result));
+                }
+                (HelperState::Done { quotes }, report)
             }
-        });
-        self.check_limits(&mut self.state(), run)?;
-        Ok(Content::Text(reports.into_inner().unwrap().join("\n\n")))
+            Err(error) => {
+                if let Some(id) = id {
+                    self.transition(id, Running, Failed, Some(&error));
+                }
+                (HelperState::Failed(error.clone()), format!("Failed: {error}"))
+            }
+        };
+        self.show_helper(&mut state, slot, shown);
+        let label = id.map_or_else(String::new, |id| format!(" #{id}"));
+        let message = format!("Assignment report{label}\n## {}\n{report}", task.helper.name);
+        if let Err(error) = self.send(&mut state, message) {
+            (self.notify)(Update::Problem(error.to_string()));
+            return;
+        }
+        self.start_helpers(&mut state);
     }
 
     // An AI near its plan's limit: the user may send these helpers to the other one instead. Never
@@ -1047,44 +1163,28 @@ impl Inner {
         Ok(())
     }
 
-    fn show_helper(
-        &self,
-        run: usize,
-        index: usize,
-        number: usize,
-        shown: HelperState,
-        report: &str,
-    ) -> bool {
-        use AssignmentState::{Done, Failed, Queued, Running};
-        let mut state = self.state();
-        if state.run != run {
-            return false;
-        }
+    fn show_helper(&self, state: &mut State, (index, number): Slot, shown: HelperState) {
         if let Line::Helpers(mut helpers) = state.lines[index].clone() {
-            if let Some(id) = helpers[number].assignment_id {
-                match &shown {
-                    HelperState::Working => self.transition(id, Queued, Running, None),
-                    HelperState::Done { .. } => {
-                        let result: String = report.chars().take(500).collect();
-                        self.transition(id, Running, Done, Some(&result));
-                    }
-                    HelperState::Failed(why) => self.transition(id, Running, Failed, Some(why)),
-                    HelperState::Waiting => {}
-                }
-            }
             helpers[number].state = shown;
-            self.change(&mut state, index, Line::Helpers(helpers));
+            self.change(state, index, Line::Helpers(helpers));
         }
-        true
     }
 
-    fn help(self: &Arc<Self>, run: usize, task: &Worker) -> Result<(String, usize), String> {
+    fn help(
+        self: &Arc<Self>,
+        run: usize,
+        slot: Slot,
+        task: &Worker,
+    ) -> Result<(String, usize), String> {
         let folder = task.folder.clone();
         let (sender, done) = mpsc::channel();
         let (job, report) = (Arc::downgrade(self), sender.clone());
         let call = move |name: &str, input: &Value| {
             let job = job.upgrade().ok_or("This job was closed.")?;
             let mut state = job.state();
+            if !state.work.iter().any(|w| w.slot == slot) {
+                return Err("This helper stopped.".into());
+            }
             state.calls += 1;
             job.check_limits(&mut state, run)?;
             drop(state);
@@ -1121,9 +1221,19 @@ impl Inner {
                 _ => {}
             })
             .map_err(|error| error.to_string())?;
-        session
-            .send(&format!("{}{}", task.context, task.brief))
-            .map_err(|error| error.to_string())?;
+        {
+            let mut state = self.state();
+            self.check_limits(&mut state, run)?;
+            let work = state.work.iter_mut().find(|w| w.slot == slot).ok_or("Cancelled")?;
+            session
+                .send(&format!("{}{}", task.context, task.brief))
+                .map_err(|error| error.to_string())?;
+            work.session = Some((session, door));
+            if let Some(id) = work.id {
+                self.transition(id, AssignmentState::Queued, AssignmentState::Running, None);
+            }
+            self.show_helper(&mut state, slot, HelperState::Working);
+        }
         loop {
             match done.recv_timeout(Duration::from_millis(500)) {
                 Ok(outcome) => return outcome,
@@ -1231,7 +1341,7 @@ fn on_event(job: &Weak<Inner>, run: usize, event: Event) {
                 job.save_bot(&mut state);
             }
             state.turns = state.turns.saturating_sub(1);
-            if state.turns > 0 {
+            if state.turns > 0 || !state.work.is_empty() {
                 state.answered = true;
                 return;
             }

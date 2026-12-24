@@ -113,7 +113,7 @@ pub struct Bot {
 }
 
 // Each entry changes the database once. Add to the end, never edit.
-const HISTORY: [&str; 13] = [
+const HISTORY: [&str; 14] = [
     "CREATE TABLE IF NOT EXISTS jobs (
          id INTEGER PRIMARY KEY,
          folder TEXT NOT NULL,
@@ -186,6 +186,7 @@ const HISTORY: [&str; 13] = [
          result TEXT,
          failure TEXT
      );",
+    "ALTER TABLE assignments ADD COLUMN helper TEXT NOT NULL DEFAULT '';",
 ];
 
 // Kinds of task the main bot hands out, each of which the user can send to its own AI.
@@ -495,11 +496,19 @@ impl Record {
 
 impl Record {
     pub fn create_assignment(&self, new: &NewAssignment) -> Result<Assignment> {
+        self.create_named_assignment(new, "")
+    }
+
+    pub(crate) fn create_named_assignment(
+        &self,
+        new: &NewAssignment,
+        name: &str,
+    ) -> Result<Assignment> {
         let database = self.database.lock().unwrap();
         database.query_row(
             "INSERT INTO assignments (parent, from_bot, to_bot, brief, state, provider, model, effort,
-                 created, updated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9) RETURNING *",
+                 created, updated, helper)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10) RETURNING *",
             params![
                 new.parent,
                 new.from_bot,
@@ -510,6 +519,7 @@ impl Record {
                 new.model,
                 new.effort,
                 now(),
+                name,
             ],
             read_assignment,
         )
@@ -531,6 +541,25 @@ impl Record {
         )?;
         let rows =
             query.query_map([json(&Done), json(&Failed), json(&Cancelled)], read_assignment)?;
+        rows.collect()
+    }
+
+    pub(crate) fn assignments_for(&self, bot: i64) -> Result<Vec<(Assignment, String)>> {
+        use AssignmentState::{Cancelled, Done, Failed};
+
+        let database = self.database.lock().unwrap();
+        let mut query = database.prepare(
+            "SELECT a.*, COALESCE(b.name, NULLIF(a.helper, ''), 'Local helper') AS name
+             FROM assignments a LEFT JOIN bots b ON b.id = a.to_bot
+             WHERE from_bot = ?1 AND (state NOT IN (?2, ?3, ?4) OR a.id IN (
+                 SELECT id FROM assignments WHERE from_bot = ?1 AND state IN (?2, ?3, ?4)
+                 ORDER BY updated DESC, id DESC LIMIT 12
+             )) ORDER BY a.updated DESC, a.id DESC",
+        )?;
+        let rows = query
+            .query_map(params![bot, json(&Done), json(&Failed), json(&Cancelled)], |row| {
+                Ok((read_assignment(row)?, row.get("name")?))
+            })?;
         rows.collect()
     }
 
