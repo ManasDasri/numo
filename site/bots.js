@@ -1,6 +1,6 @@
 const $ = (selector) => document.querySelector(selector);
 const COLORS = { Black: "", Blue: "#2E6BFF", Violet: "#7A4DFF", Pink: "#E14FBF", Red: "#F7504A", Orange: "#FF8126", Yellow: "#E9A100", Green: "#2BAF59", Teal: "#0FA8A0", Brown: "#9A6A4A" };
-const SHAPES = ["Numo", "Circle", "Clover", "Pebble", "Drop", "Star", "Tall", "Dome", "Wide"];
+const SHAPES = ["Numo", "Circle", "Clover", "Pebble", "Drop", "Star", "Tall", "Dome", "Wide", "Peak", "Onion", "Cloud"];
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const BEHAVIOURS = {
   "Code fixer": [7, "Teal", "Find and fix bugs in this project, one at a time. Change as little as you can, and tell me how to check each fix."],

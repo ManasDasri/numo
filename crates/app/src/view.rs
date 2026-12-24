@@ -787,8 +787,8 @@ impl Chat {
         let bot = &open.bot;
         let (id, leads) = (bot.id, bot.id == self.lead);
         let (shapes, colors, skills) = self.pickers(editing, px(24.), px(16.), cx);
-        // Even rows: five or four shapes across, five colours across.
-        let across = px(if shapes.len() == 9 { 186. } else { 150. });
+        // Four shapes across, five colours across.
+        let across = px(150.);
         let unnamed = self.name.read(cx).value().trim().is_empty();
         let muted = cx.theme().muted_foreground;
         let title = h_flex()
@@ -1106,8 +1106,8 @@ impl Chat {
             Some(_) => ("Change this bot", "Save"),
             None => ("New bot", "Create"),
         };
-        // Numo's nine shapes sit three by three, everyone else's eight four by two.
-        let grid = px(if shapes.len() == 9 { 160. } else { 212. });
+        // Four shapes across.
+        let grid = px(212.);
         let look_column = v_flex()
             .w(px(232.))
             .flex_none()

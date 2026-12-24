@@ -97,7 +97,7 @@ pub struct Look {
 }
 
 impl Look {
-    pub const SHAPES: u8 = 9;
+    pub const SHAPES: u8 = 12;
     pub const COLORS: u8 = 10;
 }
 
