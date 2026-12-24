@@ -145,14 +145,15 @@ export async function ask(key, messages) {
   return JSON.parse(data.choices?.[0]?.message?.content ?? "");
 }
 
-/** Plans one ask: screened, then the model with one retry, then a prepared plan. @param {string} text */
-export async function plan(text, key) {
+/** Plans one ask: screened, then the model with one retry, then a prepared plan. `spend` is asked before each paid call. @param {string} text */
+export async function plan(text, key, spend = () => true) {
   const reason = screen(text);
   if (reason) return fixed(reason);
   if (!key) return prepared(text, "no-key");
   const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: text.trim() }];
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (!spend()) return prepared(text, "busy");
       const raw = await ask(key, messages);
       const outcome = check(raw);
       if (outcome.fixed) return fixed(outcome.fixed);
