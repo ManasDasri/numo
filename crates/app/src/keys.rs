@@ -32,7 +32,14 @@ impl Keys {
     }
 }
 
+// An entry without the database key would lock the user out of their chats, so it's never written.
 pub fn save(cx: &App, keys: &Keys) -> Task<Result<()>> {
+    if keys.get("record").is_none() {
+        return Task::ready(Err(io::Error::other(
+            "refusing to save keys without the database key",
+        )
+        .into()));
+    }
     cx.write_credentials(ENTRY, "numo", &keys.bytes())
 }
 
