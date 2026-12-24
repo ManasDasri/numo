@@ -1013,9 +1013,11 @@ impl Chat {
     // The key goes in the keychain with the chosen voice as its account name.
     fn keep_voice(&mut self, cx: &mut Context<Self>) {
         let Some(key) = &self.voice_key else { return };
-        self.keys.set("voice_key", Some(key.clone()));
-        self.keys.set("voice", Some(self.voice.clone()));
-        let saved = crate::keys::save(cx, &self.keys);
+        let (key, voice) = (key.clone(), self.voice.clone());
+        let saved = self.change_keys(cx, |keys| {
+            keys.set("voice_key", Some(key));
+            keys.set("voice", Some(voice));
+        });
         cx.spawn(async move |chat, cx| {
             if let Err(error) = saved.await {
                 _ = chat.update(cx, |chat, cx| {
@@ -1028,8 +1030,7 @@ impl Chat {
     }
 
     pub fn forget_voice_key(&mut self, cx: &mut Context<Self>) {
-        self.keys.set("voice_key", None);
-        let deleted = crate::keys::save(cx, &self.keys);
+        let deleted = self.change_keys(cx, |keys| keys.set("voice_key", None));
         cx.spawn(async move |chat, cx| {
             let deleted = deleted.await;
             _ = chat.update(cx, |chat, cx| {

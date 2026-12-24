@@ -114,8 +114,9 @@ pub struct Chat {
     pub call: Option<Call>,
     // The user's ElevenLabs key, which gives calls a natural voice.
     pub voice_key: Option<String>,
-    // The secrets in the keychain, rewritten whole when one changes.
-    pub keys: Keys,
+    // The secrets in the keychain, rewritten whole when one changes. None until they've been read,
+    // so a save can never write over the database key with an empty entry.
+    keys: Option<Keys>,
     pub voice_input: Entity<InputState>,
     pub voice_problem: Option<SharedString>,
     // The ElevenLabs voice calls use, and the ones the user's account offers as ids and names.
@@ -282,7 +283,7 @@ impl Chat {
             chatgpt_check: None,
             call: None,
             voice_key: None,
-            keys: Keys::default(),
+            keys: None,
             voice_input,
             voice_problem: None,
             voice: VOICE.into(),
@@ -304,9 +305,13 @@ impl Chat {
         cx.spawn_in(window, async move |chat, cx| {
             let (record, keys) = match record.await {
                 Ok((bots, record, keys)) => (Ok((bots, record)), keys),
-                Err(error) => (Err(error), Keys::default()),
+                Err(error) => (Err(error), None),
             };
-            _ = chat.update_in(cx, |chat, window, cx| chat.show(record, start, window, cx));
+            let keys = keys.unwrap_or_default();
+            _ = chat.update_in(cx, |chat, window, cx| {
+                chat.keys = keys.get("record").map(|_| keys.clone());
+                chat.show(record, start, window, cx)
+            });
             let key = keys.get("anthropic");
             if let Some(voice_key) = keys.get("voice_key") {
                 _ = chat.update(cx, |chat, _| {
@@ -323,7 +328,6 @@ impl Chat {
                     cx.notify();
                 });
             }
-            _ = chat.update(cx, |chat, _| chat.keys = keys);
             _ = chat.update_in(cx, |chat, window, cx| match key {
                 Some(_) => chat.connect_with(key, window, cx),
                 None => chat.check_account(window, cx),
@@ -654,13 +658,23 @@ impl Chat {
         cx.notify();
     }
 
+    // Changes one secret and saves them all, only once they've been read from the keychain.
+    pub fn change_keys(&mut self, cx: &App, change: impl FnOnce(&mut Keys)) -> Task<Result<()>> {
+        let Some(keys) = &mut self.keys else {
+            let unread =
+                io::Error::other("Numo couldn't read its keychain entry, so it saves nothing");
+            return Task::ready(Err(unread.into()));
+        };
+        change(keys);
+        keys::save(cx, keys)
+    }
+
     pub fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.key.read(cx).value().trim().to_owned();
         if key.is_empty() {
             return;
         }
-        self.keys.set("anthropic", Some(key.clone()));
-        let saved = keys::save(cx, &self.keys);
+        let saved = self.change_keys(cx, |keys| keys.set("anthropic", Some(key.clone())));
         cx.spawn_in(window, async move |chat, cx| {
             let saved = saved.await;
             _ = chat.update_in(cx, |chat, window, cx| {
@@ -680,8 +694,7 @@ impl Chat {
         if self.api_key.is_none() {
             return self.sign_in(window, cx);
         }
-        self.keys.set("anthropic", None);
-        let deleted = keys::save(cx, &self.keys);
+        let deleted = self.change_keys(cx, |keys| keys.set("anthropic", None));
         cx.spawn_in(window, async move |chat, cx| {
             let deleted = deleted.await;
             _ = chat.update_in(cx, |chat, window, cx| {
@@ -1213,19 +1226,20 @@ pub fn home() -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-fn open_record(cx: &App) -> Task<Result<(Vec<Bot>, Record, Keys)>> {
+// The bots, the record, and the keys. Without keys, as in test runs, nothing is ever written to
+// the keychain.
+type Opened = (Vec<Bot>, Record, Option<Keys>);
+
+fn open_record(cx: &App) -> Task<Result<Opened>> {
     cx.spawn(async move |cx| {
         let path = home()?.join("numo.db");
         // Test runs stay out of the real keychain.
         let given = if cfg!(feature = "driver") { env::var("NUMO_KEY").ok() } else { None };
-        let mut keys = match given {
-            Some(key) => {
-                let mut keys = Keys::default();
-                keys.set("record", Some(key));
-                keys
-            }
-            None => keys::load(cx).await?,
-        };
+        if let Some(key) = given {
+            let record = Record::open(&path, &key)?;
+            return Ok((record.bots()?, record, None));
+        }
+        let mut keys = keys::load(cx).await?;
         let key = match keys.get("record") {
             Some(key) => key,
             None => {
@@ -1239,7 +1253,7 @@ fn open_record(cx: &App) -> Task<Result<(Vec<Bot>, Record, Keys)>> {
         if let Err(error) = record.recover_assignments() {
             eprintln!("Couldn't recover assignments: {error}");
         }
-        Ok((record.bots()?, record, keys))
+        Ok((record.bots()?, record, Some(keys)))
     })
 }
 
