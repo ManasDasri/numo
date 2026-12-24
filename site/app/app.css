@@ -32,6 +32,12 @@ a { color: inherit; }
 .bot b { font-weight: 600; }
 .bot small { overflow: hidden; color: var(--quiet); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .bot.working .face { animation: hop 0.6s infinite; transform-origin: 50% 100%; }
+.stage { display: flex; gap: 4px; padding-bottom: 8px; }
+.bot.tile { flex-direction: column; gap: 6px; width: 82px; padding: 12px 4px 8px; text-align: center; }
+.bot.tile .face { width: 52px; }
+.bot.tile span { width: 100%; }
+.bot.tile b { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.bot.tile small { display: none; }
 @keyframes hop { 50% { translate: 0 -3px; } }
 .settings-link { display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 10px; border: 0; border-radius: 12px; background: none; color: var(--quiet); cursor: pointer; }
 .settings-link:hover { background: var(--soft); color: var(--ink); }
@@ -125,7 +131,10 @@ a { color: inherit; }
   .side { flex-direction: row; align-items: center; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
   .side-top { padding: 0; }
   .home b, .home small, .bot span, .settings-link { display: none; }
-  .bots { display: flex; }
+  .bots, .stage { display: flex; }
+  .stage { padding: 0; }
+  .bot.tile { width: auto; padding: 8px; }
+  .bot.tile .face { width: 34px; }
   .bot { width: auto; }
   .pane { height: auto; min-height: 0; }
   .settings-link { display: grid; margin: 0 0 0 auto; }

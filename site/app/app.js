@@ -253,7 +253,7 @@ function noteLine(bot, text, working) {
 
 function setBusy(id, on) {
   on ? busy.add(id) : busy.delete(id);
-  document.querySelector(`.bot[data-id="${id}"]`)?.classList.toggle("working", on);
+  renderBots();
   $("#call")?.classList.toggle("busy", busy.size > 0);
 }
 
@@ -325,12 +325,13 @@ function showLine(line) {
   } else noteLine(bot, line.text, false).classList.add("problem");
 }
 
-function render() {
-  const list = $("#bots");
-  list.replaceChildren(...bots.map((bot) => {
+// Up top: Numo, then whoever is working. Three at most.
+function renderBots() {
+  const stage = bots.filter((bot) => bot.id === "numo" || busy.has(bot.id)).slice(0, 3);
+  const button = (bot) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `bot${busy.has(bot.id) ? " working" : ""}`;
+    button.className = `bot${busy.has(bot.id) ? " working" : ""}${stage.includes(bot) ? " tile" : ""}`;
     button.dataset.id = bot.id;
     button.setAttribute("aria-current", bot.id === open);
     const text = document.createElement("span");
@@ -340,7 +341,15 @@ function render() {
     button.append(newFace(bot), text);
     button.onclick = () => { if (call) return; open = bot.id; render(); sendTyped(); };
     return button;
-  }));
+  };
+  const top = document.createElement("div");
+  top.className = "stage";
+  top.append(...stage.map(button));
+  $("#bots").replaceChildren(top, ...bots.filter((bot) => !stage.includes(bot)).map(button));
+}
+
+function render() {
+  renderBots();
   const bot = byId(open);
   face($("#head-face"), bot);
   $("#head-name").textContent = bot.name;
