@@ -818,8 +818,16 @@ impl Inner {
             if text.trim().is_empty() || text.chars().count() > limit {
                 return Err(format!("Use 1 to {limit} characters for {key}."));
             }
-            if matches!(key, "name" | "reason") && text.contains(['\n', '\r']) {
+            if key != "soul" && text.contains(['\n', '\r']) {
                 return Err(format!("Keep {key} on one line."));
+            }
+            // These go into notes the bots trust, so they can't carry markup or hidden characters.
+            let hidden = |c: char| {
+                (c.is_control() && c != '\n')
+                    || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+            };
+            if text.contains(['<', '>']) || text.chars().any(hidden) {
+                return Err(format!("Use plain text for {key}, without < or >."));
             }
             Ok(text.trim().to_owned())
         };
