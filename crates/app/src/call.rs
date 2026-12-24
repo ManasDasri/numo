@@ -25,7 +25,6 @@ const ACK_AGAIN: Duration = Duration::from_secs(30);
 // How long after a bare "wait" the bot hands the floor back, if the user has gone quiet.
 const YIELD: Duration = Duration::from_millis(700);
 // The keychain entry for the user's ElevenLabs key.
-pub const VOICE_KEY: &str = "numo-elevenlabs-key";
 // The voice in ElevenLabs' own examples, until the user picks one.
 pub const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
 // ElevenLabs' most expressive real-time model, and its fast one for accounts without it.
@@ -1014,7 +1013,9 @@ impl Chat {
     // The key goes in the keychain with the chosen voice as its account name.
     fn keep_voice(&mut self, cx: &mut Context<Self>) {
         let Some(key) = &self.voice_key else { return };
-        let saved = cx.write_credentials(VOICE_KEY, &self.voice, key.as_bytes());
+        self.keys.set("voice_key", Some(key.clone()));
+        self.keys.set("voice", Some(self.voice.clone()));
+        let saved = crate::keys::save(cx, &self.keys);
         cx.spawn(async move |chat, cx| {
             if let Err(error) = saved.await {
                 _ = chat.update(cx, |chat, cx| {
@@ -1027,7 +1028,8 @@ impl Chat {
     }
 
     pub fn forget_voice_key(&mut self, cx: &mut Context<Self>) {
-        let deleted = cx.delete_credentials(VOICE_KEY);
+        self.keys.set("voice_key", None);
+        let deleted = crate::keys::save(cx, &self.keys);
         cx.spawn(async move |chat, cx| {
             let deleted = deleted.await;
             _ = chat.update(cx, |chat, cx| {
