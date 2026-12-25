@@ -1,15 +1,23 @@
 ---
 import Face from "./Face.astro";
+import { bots, COLORS } from "../data/bots";
+
+const [receipts, contracts] = ["Receipts", "Contracts"].map((name) => bots.find((bot) => bot.name === name)!) as [typeof bots[number], typeof bots[number]];
+const tint = (bot: typeof receipts) => COLORS[bot.color]![1];
 ---
-<div class="call-demo" data-call-demo>
+<div class="call-demo" data-call-demo data-phase="idle">
   <div class="phone">
-    <div class="who">
-      <Face shape={0} color={0} size={64} follow class="numo" />
-      <div>
+    <div class="stage">
+      <span class="tag sim">Simulation</span>
+      <div class="rings" aria-hidden="true">
+        <i class="glow"></i>
+        {[0, 1, 2, 3, 4, 5].map((ring) => <i class="ring" style={`--n:${ring}`}></i>)}
+        <span class="core"><Face shape={0} color={0} size="100%" follow class="numo" /></span>
+      </div>
+      <div class="who">
         <b>Numo</b>
         <span class="state" data-state>Ready to call</span>
       </div>
-      <span class="tag sim">Simulation</span>
     </div>
     <ol class="said" data-said role="log" aria-label="What's said on the call"></ol>
     <div class="controls">
@@ -22,13 +30,13 @@ import Face from "./Face.astro";
     <p class="fine">Behind the call</p>
     <p class="idle" data-idle>Specialists show up here when Numo hands out work. Start the call to see it.</p>
     <ul data-work>
-      <li data-job="receipts" hidden>
-        <Face shape={8} color={5} size={34} />
+      <li data-job="receipts" hidden style={`--c:${tint(receipts)}`}>
+        <Face shape={receipts.shape} color={receipts.color} size={34} />
         <span><b>Receipts</b><small data-note>Waiting</small></span>
         <i class="bar"><i></i></i>
       </li>
-      <li data-job="contracts" hidden>
-        <Face shape={4} color={2} size={34} />
+      <li data-job="contracts" hidden style={`--c:${tint(contracts)}`}>
+        <Face shape={contracts.shape} color={contracts.color} size={34} />
         <span><b>Contracts</b><small data-note>Waiting</small></span>
         <i class="bar"><i></i></i>
       </li>
@@ -36,33 +44,53 @@ import Face from "./Face.astro";
     <div class="card" data-card hidden>
       <b>Save receipts-march.csv in Receipts?</b>
       <small>14 rows, one per receipt. You can undo it.</small>
-      <span class="buttons"><span class="button small primary" aria-hidden="true">Save</span><span class="button small" aria-hidden="true">Not now</span></span>
+      <span class="buttons"><span class="button small primary" aria-hidden="true">Make 1 change</span><span class="button small" aria-hidden="true">Don't</span></span>
       <small class="why">A spoken “yes” never approves a change. It takes a click.</small>
     </div>
   </div>
-  <p class="fine note">Recreated in the browser to show how a call goes. It isn't a recording, and nothing here listens to you. The lines follow what the app does: it stops when you talk over it, hands the floor back, answers “how's it going?” from the job itself, and asks before saving.</p>
+  <p class="fine note">Recreated on this page to show how a call goes. It isn't a recording, and nothing here listens to you. The lines follow what the app does: it stops when you talk over it, hands the floor back, answers “how's it going?” from the job itself, and asks before saving.</p>
 </div>
 
 <style>
   .call-demo { display: grid; grid-template-columns: 1.25fr 1fr; gap: 20px; }
-  .phone, .work { border: 1px solid var(--line); border-radius: 24px; background: var(--raised); box-shadow: var(--shadow); }
-  .phone { display: grid; grid-template-rows: auto 1fr auto; min-height: 480px; padding: 22px; background: radial-gradient(90% 60% at 18% 0%, var(--glow), transparent 70%), var(--raised); }
-  .who { display: flex; align-items: center; gap: 14px; }
-  .who div { display: grid; }
-  .who b { font-size: 19px; font-stretch: 110%; }
-  .who .tag { margin-left: auto; }
-  .state { font-size: 14px; color: var(--quiet); }
-  :global(.call-demo.speaking .numo) { animation: talk 0.9s ease-in-out infinite; }
-  @keyframes talk { 50% { transform: translateY(-3px) scale(1.02); } }
-  .said { display: grid; align-content: end; gap: 10px; margin: 18px 0; padding: 0; list-style: none; min-height: 260px; }
-  .said :global(li) { max-width: 88%; padding: 10px 14px; border-radius: 18px; background: var(--sunk); line-height: 1.45; animation: rise 0.3s ease-out; }
+  .phone, .work { border: 1px solid var(--line); border-radius: 28px; background: var(--raised); box-shadow: var(--shadow); }
+  /* The call is always a dark room, so the lantern's light reads in both themes. */
+  .phone, .work { --text: #eceef4; --bg: #0d0f16; --sunk: #1d2131d9; --quiet: #9aa0b4; --line: #2c3144; --raised: #151824; color: var(--text); border-color: #262a3a; }
+  .work { background: linear-gradient(#131726, #0f121c); }
+  .phone {
+    position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-rows: auto 1fr auto;
+    min-height: 560px; padding: 22px;
+    background: radial-gradient(120% 70% at 50% 0%, #1b2140, #0d0f16 70%);
+  }
+  .phone::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--grain); opacity: 0.35; mix-blend-mode: overlay; pointer-events: none; }
+  .stage { display: grid; justify-items: center; gap: 14px; padding-top: 10px; }
+  .stage .tag { position: absolute; top: 20px; left: 20px; border-color: #ffffff26; color: var(--quiet); background: #0d0f1680; }
+  .rings { position: relative; width: 96px; aspect-ratio: 1; }
+  .rings i { position: absolute; left: 50%; top: 50%; pointer-events: none; border-radius: 50%; translate: -50% -50%; }
+  .glow { z-index: -1; width: 360px; height: 360px; background: radial-gradient(closest-side, #6d8bffa6, #7a4dff4d 45%, transparent 75%); filter: blur(6px); opacity: var(--lit, 0.55); }
+  .ring {
+    z-index: -1; width: 760px; height: 760px; border: 1.5px solid #8ea4ff;
+    box-shadow: 0 0 22px #5b7cff66, inset 0 0 22px #7a4dff4d;
+    scale: calc(0.16 + var(--n) * 0.15); opacity: calc(0.7 - var(--n) * 0.11);
+  }
+  .ring:nth-child(3n + 2) { border-color: #b39bff; }
+  .ring:nth-child(3n) { border-color: #ffd27a; box-shadow: 0 0 22px #e9a10055, inset 0 0 18px #e9a10033; }
+  .core { position: relative; display: block; width: 100%; filter: drop-shadow(0 0 24px #6d8bff80); }
+  .who { display: grid; justify-items: center; gap: 2px; text-align: center; }
+  .who b { font-size: 21px; letter-spacing: -0.02em; }
+  .state { font-size: 14px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .said { display: grid; align-content: end; gap: 10px; margin: 22px 0 18px; padding: 0; list-style: none; min-height: 250px; }
+  .said :global(li) { justify-self: start; max-width: 88%; padding: 10px 14px; border-radius: 18px; background: var(--sunk); line-height: 1.45; animation: rise 0.3s ease-out; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
   .said :global(li.you) { justify-self: end; background: var(--text); color: var(--bg); }
   .said :global(li.cut) { color: var(--quiet); }
   .said :global(li.cut)::after { content: " — cut off"; font-size: 13px; }
   .said :global(li .w) { opacity: 0.25; transition: opacity 0.2s; }
   .said :global(li .w.on) { opacity: 1; }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
-  .controls { display: flex; flex-wrap: wrap; gap: 10px; }
+  .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .controls .button:not(.primary) { background: #151824; }
+  .controls .primary { background: #eceef4; border-color: #eceef4; color: #0d0f16; }
+  .controls .primary:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
   .controls [data-cut]:not([hidden]) { border-color: var(--accent); animation: nudge 1.2s ease-in-out infinite; }
   @keyframes nudge { 50% { box-shadow: 0 0 0 6px var(--glow); } }
   .work { display: grid; align-content: start; gap: 14px; padding: 22px; }
@@ -75,18 +103,19 @@ import Face from "./Face.astro";
   @keyframes hop { 40% { transform: translateY(-4px); } }
   .bar { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
   .bar i { display: block; width: var(--p, 0%); height: 100%; background: var(--c, var(--accent)); transition: width 0.6s; }
-  [data-job="receipts"] { --c: #ff8126; }
-  [data-job="contracts"] { --c: #7a4dff; }
   .card { display: grid; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; animation: rise 0.3s ease-out; }
   .card small { color: var(--quiet); font-size: 14px; }
   .card .buttons { margin-top: 6px; }
   .card .why { margin-top: 4px; }
   .note { grid-column: 1 / -1; max-width: 80ch; }
-  @media (max-width: 860px) { .call-demo { grid-template-columns: 1fr; } .phone { min-height: 0; } .said { min-height: 120px; } }
+  @media (max-width: 860px) { .call-demo { grid-template-columns: 1fr; } .phone { min-height: 520px; } .said { min-height: 180px; } }
 </style>
 
 <script>
+  import { gsap } from "gsap";
+
   type Line = { who: "you" | "numo"; text: string };
+  type Mood = "idle" | "ring" | "you" | "numo" | "listen" | "ended";
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   for (const demo of document.querySelectorAll<HTMLElement>("[data-call-demo]")) {
@@ -96,6 +125,43 @@ import Face from "./Face.astro";
     const [start, cut, ask] = [$<HTMLButtonElement>("[data-start]"), $<HTMLButtonElement>("[data-cut]"), $<HTMLButtonElement>("[data-ask]")];
     let run = 0;
     let wake: (() => void) | undefined;
+
+    // The rings carry the call: slow while it waits, outwards while Numo talks, inwards while you do.
+    let mood = (_mood: Mood) => {};
+    let pulse = (_who: Line["who"]) => {};
+    gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+      const rings = [...demo.querySelectorAll<HTMLElement>(".ring")];
+      const [glow, core] = [$(".glow"), $(".core")];
+      rings.forEach((ring) => (ring.style.scale = "none"));
+      gsap.set(rings, { scale: 0.12, opacity: 0 });
+      const ripple = gsap.to(rings, {
+        keyframes: { scale: [0.12, 1], opacity: [0, 0.85, 0.4, 0], easeEach: "none" },
+        duration: 4.8,
+        ease: "power1.out",
+        stagger: { each: 0.8, repeat: -1 },
+      });
+      ripple.totalTime(240).timeScale(0.3);
+      const feel: Record<Mood, [number, number, boolean]> = {
+        idle: [0.3, 0.45, false], ring: [1.5, 0.8, false], you: [1.1, 0.65, true],
+        numo: [1.9, 0.95, false], listen: [0.6, 0.6, false], ended: [0.15, 0.3, false],
+      };
+      mood = (next) => {
+        const [speed, lit, inwards] = feel[next];
+        ripple.reversed(inwards);
+        gsap.to(ripple, { timeScale: speed, duration: 0.6, overwrite: true });
+        gsap.to(glow, { opacity: lit, duration: 0.6, overwrite: "auto" });
+        if (next === "ring") gsap.fromTo(core, { rotation: -7 }, { rotation: 7, duration: 0.07, repeat: 9, yoyo: true, ease: "sine.inOut", onComplete: () => void gsap.to(core, { rotation: 0, duration: 0.2 }) });
+      };
+      pulse = (who) => {
+        gsap.fromTo(glow, { scale: who === "numo" ? 1.14 : 1.06 }, { scale: 1, duration: 0.4, ease: "power2.out", overwrite: "auto" });
+        if (who === "numo") gsap.fromTo(core, { scale: 1.05 }, { scale: 1, duration: 0.3, overwrite: "auto" });
+      };
+      return () => {
+        rings.forEach((ring) => (ring.style.scale = ""));
+        mood = () => {};
+        pulse = () => {};
+      };
+    });
 
     const sleep = (ms: number, mine: number) =>
       new Promise<void>((done, stop) => {
@@ -115,13 +181,16 @@ import Face from "./Face.astro";
       const item = show(line);
       demo.classList.toggle("speaking", line.who === "numo");
       state.textContent = line.who === "numo" ? "Speaking" : "Listening";
+      mood(line.who);
       for (const word of item.querySelectorAll(".w")) {
         if (until?.()) { item.classList.add("cut"); item.querySelectorAll(".w:not(.on)").forEach((rest) => rest.remove()); break; }
         word.classList.add("on");
+        pulse(line.who);
         await sleep(line.who === "numo" ? 230 : 190, mine);
       }
       demo.classList.remove("speaking");
       state.textContent = "Listening";
+      mood("listen");
     };
     const job = (name: string, note: string, progress: number, busy = true) => {
       $("[data-idle]").hidden = true;
@@ -144,6 +213,7 @@ import Face from "./Face.astro";
       demo.querySelectorAll<HTMLElement>("[data-job], [data-card]").forEach((part) => (part.hidden = true));
       $("[data-idle]").hidden = false;
       state.textContent = "Calling…";
+      mood("ring");
       await sleep(700, mine);
       await say({ who: "you", text: "Hey, can you sort this month's receipts?" }, mine);
       await sleep(500, mine);
@@ -173,6 +243,7 @@ import Face from "./Face.astro";
       job("contracts", "Done: renews 1 April, 60 days' notice", 100, false);
       await say({ who: "numo", text: "Contracts is done too. Acme renews on 1 April, and notice is due 60 days before. The table is ready to save when you click." }, mine);
       state.textContent = "Call ended";
+      mood("ended");
       start.textContent = "Play it again";
       start.hidden = false;
     }

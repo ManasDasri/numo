@@ -47,7 +47,7 @@ const first = starts[0]!;
       <dt>What it does</dt><dd data-role>{first.role}</dd>
       <dt>Soul</dt><dd data-soul>{first.soul}</dd>
     </dl>
-    <p class="fine">This is a preview. Bots are made in the app, or in the <a href="/app/">browser version</a>, where they're kept on your device.</p>
+    <p class="fine">This is a preview. Bots are made in the app, where they're kept on your Mac.</p>
   </div>
   <script type="application/json" data-drawings set:html={JSON.stringify(raw)} />
 </div>
@@ -55,7 +55,7 @@ const first = starts[0]!;
 <style>
   .maker { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 20px; }
   .made { display: grid; place-items: center; gap: 18px; align-content: center; min-height: 420px; padding: 32px; border-radius: 28px; background: radial-gradient(60% 55% at 50% 42%, color-mix(in srgb, var(--c, var(--accent)) 30%, transparent), transparent 72%), var(--ink); color: #eceef4; }
-  .made output { font-size: 28px; font-weight: 640; font-stretch: 112%; letter-spacing: -0.02em; }
+  .made output { font-size: 28px; font-weight: 500; letter-spacing: -0.02em; }
   .controls { display: grid; gap: 22px; align-content: start; padding: 28px; border: 1px solid var(--line); border-radius: 28px; background: var(--raised); }
   fieldset { margin: 0; padding: 0; border: 0; }
   legend, .name span, dt { margin-bottom: 10px; font-size: 14px; font-weight: 600; }

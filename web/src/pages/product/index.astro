@@ -1,19 +1,34 @@
 ---
 import Base from "../../layouts/Base.astro";
 import PageHead from "../../components/PageHead.astro";
+import Face from "../../components/Face.astro";
+import { COLORS } from "../../data/bots";
 import { GROUPS } from "../../data/nav";
 
-const product = GROUPS[0];
+const product = GROUPS[0]!;
+// A lantern for each page, only to tell them apart.
+const looks: [number, number][] = [[0, 0], [8, 5], [2, 2], [3, 7], [6, 1]];
 ---
 <Base title="Product" description="How Numo works: calls you can cut into, a team of specialist bots behind one assistant, memory you can see, permissions that ask first, and a native app that keeps your chats on your Mac.">
   <PageHead title="How Numo works" lede="One assistant you can talk to, a team of specialists behind it, and rules that keep you in charge of your files. Each page says what it does, and what it doesn't." />
 
   <section class="section first">
     <div class="wrap">
-      <ul class="pages">
-        {product.links.map((link) => (
-          <li><a href={link.href}><b>{link.label}</b><span>{link.note}</span></a></li>
-        ))}
+      <ul class="pages" data-stagger>
+        {product.links.map((link, index) => {
+          const [shape, color] = looks[index % looks.length]!;
+          return (
+            <li class:list={[{ lead: index === 0 }]}>
+              <a href={link.href} style={`--c:${COLORS[color]![1]}`}>
+                <span class="art" aria-hidden="true">
+                  <span class="lamp"><Face shape={shape} color={color} size="100%" /></span>
+                  <span class="go"><svg viewBox="0 0 24 24"><path d="M8 16 16 8M9.5 8H16v6.5" /></svg></span>
+                </span>
+                <span class="words"><b>{link.label}</b><span>{link.note}</span></span>
+              </a>
+            </li>
+          );
+        })}
       </ul>
     </div>
   </section>
@@ -21,9 +36,34 @@ const product = GROUPS[0];
 
 <style>
   .first { padding-top: 0; border-top: 0 !important; }
-  .pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
-  .pages a { display: grid; gap: 8px; height: 100%; padding: 26px; border: 1px solid var(--line); border-radius: 20px; background: var(--raised); color: inherit; text-decoration: none; }
-  .pages a:hover, .pages a:focus-visible { border-color: var(--text); }
-  .pages b { font-stretch: 108%; font-size: 20px; }
-  .pages span { color: var(--quiet); }
+  .pages { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; margin: 0; padding: 0; list-style: none; }
+  .pages li { grid-column: span 2; }
+  .pages li.lead, .pages li:nth-child(2) { grid-column: span 3; }
+  .pages a { display: grid; grid-template-rows: auto 1fr; height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 26px; background: var(--raised); color: inherit; text-decoration: none; transition: border-color 0.2s, translate 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s; }
+  .pages a:hover, .pages a:focus-visible { color: inherit; translate: 0 -4px; border-color: color-mix(in srgb, var(--c) 50%, var(--line)); box-shadow: 0 24px 48px -28px color-mix(in srgb, var(--c) 60%, #0008); }
+  .art { position: relative; isolation: isolate; display: grid; place-items: center; height: 180px; overflow: hidden;
+    background: radial-gradient(50% 80% at 20% 10%, color-mix(in srgb, var(--c) 60%, transparent), transparent 70%), radial-gradient(50% 70% at 90% 100%, color-mix(in srgb, var(--c) 35%, #7a4dff 25%), transparent 70%), #0f1119; }
+  :root[data-theme="light"] .art { background: radial-gradient(50% 80% at 20% 10%, color-mix(in srgb, var(--c) 55%, #fff), transparent 70%), radial-gradient(50% 70% at 90% 100%, color-mix(in srgb, var(--c) 40%, #b9a8ff), transparent 70%), color-mix(in srgb, var(--c) 10%, #eef0f6); }
+  .lead .art { background: repeating-radial-gradient(circle at 50% 50%, transparent 0 46px, #8ea4ff38 47px 48px, transparent 49px 70px, #b39bff2e 71px 72px), radial-gradient(40% 70% at 50% 50%, #5b7cff73, transparent 75%), #0f1119; }
+  :root[data-theme="light"] .lead .art { background: repeating-radial-gradient(circle at 50% 50%, transparent 0 46px, #3d63f530 47px 48px, transparent 49px 70px, #7a4dff26 71px 72px), radial-gradient(40% 70% at 50% 50%, #3d63f540, transparent 75%), #eef0f8; }
+  .art::after { content: ""; position: absolute; inset: 0; background: var(--grain); opacity: 0.4; mix-blend-mode: overlay; pointer-events: none; }
+  .lamp { width: 84px; filter: drop-shadow(0 0 22px color-mix(in srgb, var(--c) 75%, transparent)) drop-shadow(0 10px 18px #0006); transition: scale 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .pages a:hover .lamp { scale: 1.08; }
+  .go { position: absolute; z-index: 2; top: 14px; right: 14px; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: #0d0f1659; color: #fff; border: 1px solid #ffffff2e; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: rotate 0.3s, background 0.2s, color 0.2s; }
+  :root[data-theme="light"] .go { background: #ffffffa6; color: #11131b; border-color: #fff; }
+  .go svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .pages a:hover .go, .pages a:focus-visible .go { rotate: 45deg; background: var(--text); color: var(--bg); }
+  .words { display: grid; gap: 6px; align-content: start; padding: 22px 24px 26px; }
+  .words b { font-size: 22px; font-weight: 560; letter-spacing: -0.015em; }
+  .words span { color: var(--quiet); }
+  @media (max-width: 860px) {
+    .pages { grid-template-columns: 1fr 1fr; }
+    .pages li, .pages li.lead, .pages li:nth-child(2) { grid-column: span 1; }
+    .pages li.lead { grid-column: 1 / -1; }
+    .art { height: 150px; }
+  }
+  @media (max-width: 480px) {
+    .pages { grid-template-columns: 1fr; }
+    .pages li { grid-column: 1 / -1 !important; }
+  }
 </style>

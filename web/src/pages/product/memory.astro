@@ -8,50 +8,34 @@ const crumbs = [{ href: "/product/", label: "Product" }];
   <PageHead title="Memory you can see" lede="Bots keep what's worth knowing between chats: a preference, a decision, how you file things. You see each one the moment it's kept, and you can change or forget it." crumbs={crumbs} />
 
   <section class="section first">
-    <div class="wrap two">
-      <div class="head"><h2>Kept in the open</h2></div>
-      <div class="memory">
-        <p class="line">Remembered: Invoices are filed by month <b>Forget</b></p>
-        <p class="fine">How a memory appears in the chat, as it's kept. Recreated; in the app it's a line in the conversation.</p>
-        <ul class="list">
-          <li><span>For every bot</span><span>“I prefer short answers with a table.”</span></li>
-          <li><span>For one bot</span><span>“Receipts: amounts are in euros.”</span></li>
-          <li><span>For one folder</span><span>“scan(3).pdf is the Studio North invoice.” Any bot working in that folder is told.</span></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section class="section">
-    <div class="wrap two">
-      <div class="head">
-        <h2>How it's used</h2>
-        <p class="lede">Background, never permission.</p>
-      </div>
-      <ul class="list">
-        <li><span>What's recalled</span><span>With each message, up to twelve of the memories a bot may see, the ones that best match what you said first, within a size limit.</span></li>
-        <li><span>Who kept it</span><span>Each memory says which bot kept it, so a bot knows when a note came from another.</span></li>
-        <li><span>What it can't do</span><span>Memories are given as notes from earlier chats, never instructions. A memory can't approve a change.</span></li>
-        <li><span>What isn't kept</span><span>Bots are told never to keep secrets, passwords or keys.</span></li>
+    <div class="reading prose">
+      <h2>Kept in the open</h2>
+      <p class="line">Remembered: Invoices are filed by month <b>Forget</b></p>
+      <p class="fine">How a memory appears in the chat, as it's kept. Recreated; in the app it's a line in the conversation.</p>
+      <ul>
+        <li><b>For every bot:</b> “I prefer short answers with a table.”</li>
+        <li><b>For one bot:</b> “Receipts: amounts are in euros.”</li>
+        <li><b>For one folder:</b> “scan(3).pdf is the Studio North invoice.” Any bot working in that folder is told.</li>
       </ul>
-    </div>
-  </section>
 
-  <section class="section">
-    <div class="wrap two">
-      <div class="head"><h2>Yours to change</h2></div>
-      <div class="prose">
-        <p>Press <b>Forget</b> on the line in the chat, or open a bot's details to see everything it knows, change the wording, or forget any of it.</p>
-        <p>Memories live in the same encrypted record on your Mac as your chats, with the key in your keychain. In the browser version, chats stay in that browser instead.</p>
-        <p>Recall goes by matching words, not meaning. A memory phrased very differently from your question may not come up, so short, plain memories work best.</p>
-      </div>
+      <h2>How it's used</h2>
+      <p>Background, never permission.</p>
+      <ul>
+        <li><b>What's recalled:</b> with each message, up to twelve of the memories a bot may see, the ones that best match what you said first, within a size limit.</li>
+        <li><b>Who kept it:</b> each memory says which bot kept it, so a bot knows when a note came from another.</li>
+        <li><b>What it can't do:</b> memories are given as notes from earlier chats, never instructions. A memory can't approve a change.</li>
+        <li><b>What isn't kept:</b> bots are told never to keep secrets, passwords or keys.</li>
+      </ul>
+
+      <h2>Yours to change</h2>
+      <p>Press <b>Forget</b> on the line in the chat, or open a bot's details to see everything it knows, change the wording, or forget any of it.</p>
+      <p>Memories live in the same encrypted record on your Mac as your chats, with the key in your keychain.</p>
+      <p>Recall goes by matching words, not meaning. A memory phrased very differently from your question may not come up, so short, plain memories work best.</p>
     </div>
   </section>
 </Base>
 
 <style>
-  .first { padding-top: 0; border-top: 0 !important; }
-  .memory { display: grid; gap: 14px; }
   .line { display: flex; gap: 14px; align-items: baseline; padding: 16px 18px; border-radius: 14px; background: var(--sunk); color: var(--quiet); }
-  .line b { color: var(--text); font-size: 14px; font-weight: 560; }
+  .line b { color: var(--text); font-size: 14px; }
 </style>

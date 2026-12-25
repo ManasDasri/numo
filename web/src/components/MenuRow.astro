@@ -1,0 +1,29 @@
+---
+import Face from "./Face.astro";
+import { ICONS, type Link } from "../data/nav";
+
+interface Props { link: Link; here?: string; small?: boolean }
+const { link, here, small = false } = Astro.props;
+---
+<a class:list={["row", { small }]} href={link.href} aria-current={link.href === here ? "page" : undefined}>
+  <span class:list={["tile", { lamp: link.face }]} aria-hidden="true">
+    {link.face ? <Face shape={link.face[0]} color={link.face[1]} size="70%" /> : link.icon && <svg viewBox="0 0 24 24"><path d={ICONS[link.icon]} /></svg>}
+  </span>
+  <span class="txt"><b>{link.label}</b>{link.note && <small>{link.note}</small>}</span>
+</a>
+
+<style>
+  .row { display: flex; align-items: center; gap: 13px; padding: 9px 10px; border-radius: 14px; color: inherit; text-decoration: none; outline-offset: -2px; transition: background 0.15s; }
+  .row:hover, .row:focus-visible { background: color-mix(in srgb, var(--text) 6%, transparent); color: inherit; }
+  .tile { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--raised)); border: 1px solid color-mix(in srgb, var(--text) 8%, transparent); transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .tile.lamp { background: #11131d; border-color: #ffffff14; }
+  .row:hover .tile { transform: translateY(-1px) scale(1.05); }
+  .tile svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .txt { display: grid; min-width: 0; line-height: 1.3; }
+  .txt b { font-weight: 560; font-size: 15px; }
+  .txt small { color: var(--quiet); font-size: 13.5px; }
+  .row[aria-current] b { color: var(--accent); }
+  .small { padding: 8px 6px; }
+  .small .tile { width: 36px; height: 36px; border-radius: 11px; }
+  .small .txt b { font-size: 16.5px; }
+</style>

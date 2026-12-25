@@ -7,8 +7,9 @@ interface Props {
   title: string;
   description: string;
   image?: string;
+  noindex?: boolean;
 }
-const { title, description, image = "/og.jpg" } = Astro.props;
+const { title, description, image = "/og.jpg", noindex = false } = Astro.props;
 const full = title === "Numo" ? "Numo: one assistant, a whole team behind you" : `${title} · Numo`;
 const url = new URL(Astro.url.pathname, Astro.site);
 const card = new URL(image, Astro.site);
@@ -20,9 +21,10 @@ const card = new URL(image, Astro.site);
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{full}</title>
     <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex" />}
     <link rel="canonical" href={url} />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="preload" href="/mona-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <meta name="theme-color" content="#f4f5f8" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0d0f16" media="(prefers-color-scheme: dark)" />
@@ -37,6 +39,9 @@ const card = new URL(image, Astro.site);
       // Before anything is drawn, so the page never flashes the wrong theme.
       const saved = localStorage.getItem("numo-theme");
       document.documentElement.dataset.theme = saved ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("motion");
+      // The retired browser version kept the API key and chats here.
+      for (const n of ["key", "chats", "bots", "settings", "api"]) localStorage.removeItem("numo." + n);
     </script>
   </head>
   <body>
@@ -48,6 +53,7 @@ const card = new URL(image, Astro.site);
     <Footer />
     <script>
       import "../scripts/site";
+      import "../scripts/motion";
     </script>
   </body>
 </html>

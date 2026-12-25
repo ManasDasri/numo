@@ -1,9 +1,18 @@
+/* Hanken Grotesk, SIL Open Font License 1.1 (/hanken-grotesk-license.txt), latin subset. */
 @font-face {
-  font-family: "Mona Sans";
-  src: url("/mona-sans.woff2") format("woff2");
-  font-weight: 200 900;
-  font-stretch: 75% 125%;
+  font-family: "Hanken Grotesk";
+  src: url("/hanken-grotesk.woff2") format("woff2");
+  font-weight: 100 900;
   font-display: swap;
+}
+/* Arial sized to Hanken's measurements, so the swap doesn't move anything. */
+@font-face {
+  font-family: "Hanken fallback";
+  src: local("Arial"), local("Helvetica");
+  size-adjust: 99.9%;
+  ascent-override: 100%;
+  descent-override: 30%;
+  line-gap-override: 0%;
 }
 
 :root {
@@ -29,9 +38,9 @@
   --glow: #3d63f533;
   --shadow: 0 1px 2px #0d0f160f, 0 12px 32px -12px #0d0f1633;
 
-  --wide: 116%;
   --page: min(1240px, 100% - 48px);
   --radius: 14px;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 
@@ -55,7 +64,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "Mona Sans", system-ui, sans-serif;
+  font-family: "Hanken Grotesk", "Hanken fallback", system-ui, sans-serif;
   font-size: 17px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
@@ -76,10 +85,10 @@ pre code { padding: 0; background: none; }
 .wrap { width: var(--page); margin-inline: auto; }
 .narrow { max-width: 68ch; }
 
-h1, h2, h3 { margin: 0; font-weight: 640; font-stretch: var(--wide); letter-spacing: -0.035em; line-height: 1.02; text-wrap: balance; }
-h1 { font-size: clamp(44px, 7.4vw, 104px); }
-h2 { font-size: clamp(32px, 4.4vw, 60px); }
-h3 { font-size: 21px; letter-spacing: -0.015em; line-height: 1.2; font-stretch: 108%; }
+h1, h2, h3 { margin: 0; font-weight: 500; letter-spacing: -0.03em; line-height: 1.06; text-wrap: balance; }
+h1 { font-size: clamp(40px, 5.4vw, 76px); letter-spacing: -0.035em; }
+h2 { font-size: clamp(30px, 3.4vw, 48px); }
+h3 { font-size: 20px; font-weight: 560; letter-spacing: -0.01em; line-height: 1.25; }
 p { margin: 0; text-wrap: pretty; }
 .lede { font-size: clamp(18px, 1.6vw, 21px); color: var(--quiet); max-width: 54ch; }
 .quiet { color: var(--quiet); }
@@ -89,7 +98,7 @@ p { margin: 0; text-wrap: pretty; }
 .section + .section { border-top: 1px solid var(--line); }
 .head { display: grid; gap: 18px; margin-bottom: clamp(36px, 5vw, 64px); }
 .head.split { grid-template-columns: 1.1fr 0.9fr; align-items: end; gap: 40px; }
-.head.split h1 { font-size: clamp(40px, 5.4vw, 76px); }
+.head.split h1 { font-size: clamp(38px, 4.6vw, 64px); }
 
 .button {
   display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 22px;
@@ -112,21 +121,27 @@ p { margin: 0; text-wrap: pretty; }
 .face { display: inline-block; flex: none; aspect-ratio: 1; }
 .face svg { width: 100%; height: 100%; overflow: visible; }
 
-/* A frame for real screenshots of the app. */
-.shot { position: relative; margin: 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--raised); }
-.shot img { width: 100%; height: auto; }
-.shot .dark { display: none; }
-:root[data-theme="dark"] .shot .dark { display: block; }
-:root[data-theme="dark"] .shot .light { display: none; }
 figcaption { margin-top: 12px; font-size: 14px; color: var(--quiet); }
 
-.prose { max-width: 70ch; }
-.prose > * + * { margin-top: 1em; }
-.prose h2 { font-size: clamp(26px, 3vw, 36px); margin-top: 1.8em; }
-.prose h3 { margin-top: 1.6em; }
-.prose ul, .prose ol { padding-left: 1.2em; }
-.prose li + li { margin-top: 0.4em; }
-.prose pre { padding: 18px 20px; border-radius: var(--radius); background: var(--sunk); overflow-x: auto; font-size: 15px; line-height: 1.55; }
+/* Reading pages: one centred column, a heading straight above its text. */
+.reading { width: min(720px, 100% - 48px); margin-inline: auto; }
+.prose { max-width: 720px; font-size: 16.5px; line-height: 1.75; color: color-mix(in srgb, var(--text) 82%, var(--bg)); }
+.prose > * + * { margin-top: 1.1em; }
+.prose h2 { font-size: clamp(26px, 2.6vw, 30px); font-weight: 500; letter-spacing: -0.02em; line-height: 1.2; color: var(--text); }
+.prose > h2 + * { margin-top: 0.7em; }
+.prose > * + h2, .prose > * + section, .prose > section + * { margin-top: clamp(56px, 7vw, 88px); }
+.prose h3 { margin-top: 1.9em; font-size: 19px; color: var(--text); }
+.prose > h3 + * { margin-top: 0.5em; }
+.prose b, .prose strong { font-weight: 560; color: var(--text); }
+.prose a { color: var(--text); text-decoration-color: color-mix(in srgb, var(--text) 45%, transparent); }
+.prose a:hover { color: var(--accent); }
+.prose ul, .prose ol { padding-left: 1.4em; }
+.prose li + li { margin-top: 0.55em; }
+.prose li::marker { color: var(--quiet); }
+.prose ol li::marker { font-variant-numeric: tabular-nums; }
+.prose pre { max-width: 100%; padding: 18px 20px; border-radius: var(--radius); background: var(--sunk); overflow-x: auto; font-size: 14.5px; line-height: 1.6; color: var(--text); }
+.prose .fine { font-size: 14px; line-height: 1.6; }
+.prose .lede { font-size: clamp(18px, 1.6vw, 20px); color: var(--quiet); }
 
 .list { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .list > li { display: grid; grid-template-columns: minmax(180px, 0.6fr) 1fr; gap: 24px; padding: 22px 0; border-bottom: 1px solid var(--line); }
@@ -136,11 +151,11 @@ figcaption { margin-top: 12px; font-size: 14px; color: var(--quiet); }
 .two .head { position: sticky; top: 100px; }
 .rules { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 24px; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
 .rules li { display: grid; gap: 10px; align-content: start; padding: 26px; background: var(--bg); }
-.rules b { font-stretch: 108%; font-size: 18px; }
+.rules b { font-size: 18px; font-weight: 600; }
 .rules p { color: var(--quiet); font-size: 16px; }
 .numbers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; margin: 0 0 24px; }
 .numbers div { display: grid; gap: 4px; }
-.numbers dt { font-size: clamp(36px, 4.6vw, 64px); font-weight: 600; font-stretch: 112%; letter-spacing: -0.04em; line-height: 1; }
+.numbers dt { font-size: clamp(32px, 3.4vw, 50px); white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; letter-spacing: -0.035em; line-height: 1; }
 .numbers dd { margin: 0; color: var(--quiet); }
 .table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 16px; }
 .table th, .table td { padding: 14px 12px 14px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -161,6 +176,12 @@ figcaption { margin-top: 12px; font-size: 14px; color: var(--quiet); }
   .rules { grid-template-columns: 1fr; }
   body { font-size: 16px; }
 }
+.motion [data-enter] { visibility: hidden; animation: enter-anyway 0s 2.5s forwards; }
+@keyframes enter-anyway { to { visibility: visible; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+.scroll { overflow-x: auto; }
+.section.first { padding-top: 0; border-top: 0; }
+html.menu-open { overflow: hidden; }

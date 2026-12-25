@@ -1,0 +1,277 @@
+---
+import Face from "./Face.astro";
+import { bots } from "../data/bots";
+
+// Numo's window rebuilt in HTML, with sample content: the sidebar, a call, two helpers and a set of
+// changes waiting for a click. It plays as a short loop; without script or motion it shows the end.
+const look = (name: string) => bots.find((bot) => bot.name === name)!;
+const [receipts, contracts] = [look("Receipts"), look("Contracts")];
+const rows = [
+  { bot: receipts, latest: "14 receipts, one missing a date", before: "Ready for a job", when: "now", busy: true },
+  { bot: contracts, latest: "Acme renews on 1 April", before: "Ready for a job", when: "now", busy: true },
+  { bot: look("Tidy"), latest: "Moved 12 files into Archive", when: "2h" },
+  { bot: look("Researcher"), latest: "Ready for a job", when: "" },
+  { bot: look("Code fixer"), latest: "Ready for a job", when: "" },
+];
+const ask = "Sort this month's receipts, and check when Acme renews.";
+const changes: [string, string][] = [
+  ["acme-0312.pdf", "moves to March"],
+  ["studio-north.pdf", "moves to March"],
+  ["receipts-march.csv", "is a new file, 15 lines"],
+];
+---
+<div class="mock" data-mock aria-hidden="true">
+  <aside class="m-side">
+    <div class="m-bar">
+      <span class="lights"><i></i><i></i><i></i></span>
+      <span class="usage"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /><circle class="used" cx="8" cy="8" r="6" pathLength="100" /></svg>41%</span>
+      <span class="plus">+</span>
+    </div>
+    <div class="m-stage">
+      <span class="m-tile on"><Face shape={0} color={0} size={48} /><b>Numo</b></span>
+      <span class="m-tile later" data-m-tile><Face shape={receipts.shape} color={receipts.color} size={48} class="hop" /><b>Receipts</b></span>
+      <span class="m-tile later" data-m-tile><Face shape={contracts.shape} color={contracts.color} size={48} class="hop" /><b>Contracts</b></span>
+    </div>
+    <ul class="m-rows">
+      {rows.map((row) => (
+        <li data-m-row={row.busy ? "" : undefined}>
+          <Face shape={row.bot.shape} color={row.bot.color} size={36} />
+          <span>
+            <span class="m-name"><b>{row.bot.name}</b><small>{row.when}</small></span>
+            <small data-m-latest={row.busy ? row.before : undefined} data-m-final={row.busy ? row.latest : undefined}>{row.latest}</small>
+          </span>
+        </li>
+      ))}
+    </ul>
+  </aside>
+
+  <div class="m-main">
+    <div class="m-head">
+      <span class="m-pill"><Face shape={0} color={0} size={20} /><b>Numo</b><small>Receipts</small></span>
+      <svg class="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" /></svg>
+    </div>
+
+    <div class="m-call live" data-m-call>
+      <span class="m-call-face"><Face shape={0} color={0} size={32} /></span>
+      <span class="m-call-text">
+        <span><b data-m-status>Listening</b><small data-m-time>0:24</small></span>
+        <span class="wave" data-m-wave>{Array.from({ length: 18 }, (_, i) => <i style={`--i:${i}`}></i>)}</span>
+        <small class="cap" data-m-cap></small>
+      </span>
+      <span class="m-call-buttons">
+        <span class="round"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg></span>
+        <span class="round"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" /></svg></span>
+        <span class="end"><svg viewBox="0 0 24 24"><path d="M3.5 14.5c4.7-4.6 12.3-4.6 17 0l-2.3 2.3-3.2-1.6v-2.4a10 10 0 0 0-6 0v2.4l-3.2 1.6Z" /></svg></span>
+      </span>
+    </div>
+
+    <div class="m-chat">
+      <p class="m-ask" data-m-ask>{ask.split(" ").map((word) => <span class="w">{word} </span>)}</p>
+      <p class="m-quiet" data-m-note>Looked through the folder</p>
+      <ul class="m-team" data-m-team>
+        <li><Face shape={receipts.shape} color={receipts.color} size={28} class="hop" /><span><b>Receipts</b><small data-m-state="Done, 3 quotes checked">Done, 3 quotes checked</small></span></li>
+        <li><Face shape={contracts.shape} color={contracts.color} size={28} class="hop" /><span><b>Contracts</b><small data-m-state="Done, 1 quote checked">Done, 1 quote checked</small></span></li>
+      </ul>
+      <div class="m-reply" data-m-reply>
+        <p><b>March has 14 receipts</b>, and one is missing a date.</p>
+        <p><b>Acme renews on 1 April</b>, with 60 days' notice.</p>
+      </div>
+      <p class="m-quiet m-kept" data-m-kept>Remembered: Receipts are filed by month <b>Forget</b></p>
+      <div class="m-card" data-m-card>
+        <b>Move two receipts into March and save the table</b>
+        <ul>{changes.map(([file, what]) => <li><b>{file}</b> <span>{what}</span></li>)}</ul>
+        <span class="m-buttons"><span class="yes">Make 3 changes</span><span class="no">Don't</span></span>
+        <small>Or type what you'd rather have.</small>
+      </div>
+    </div>
+
+    <div class="m-composer">
+      <span class="round">+</span>
+      <span class="m-input">Message Numo</span>
+      <span class="round send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></svg></span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .mock {
+    --m-bg: #ffffff; --m-side: #f6f6f6; --m-acc: #e6e6e6; --m-muted: #efefef; --m-fg: #0a0a0a;
+    --m-quiet: #6a6a6a; --m-line: #dedede; --m-ring: #2e6bff; --m-pop: #ffffff;
+    display: grid; grid-template-columns: 252px 1fr; grid-template-rows: minmax(0, 1fr); height: 640px; overflow: hidden;
+    border-radius: 18px; border: 1px solid var(--m-line); background: var(--m-bg); color: var(--m-fg);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    letter-spacing: -0.005em; text-align: left; user-select: none;
+  }
+  :root[data-theme="dark"] .mock {
+    --m-bg: #1b1b1b; --m-side: #121212; --m-acc: #353535; --m-muted: #2a2a2a; --m-fg: #f4f4f4;
+    --m-quiet: #a0a0a0; --m-line: #363636; --m-ring: #7fa3ff; --m-pop: #232323;
+  }
+  .mock b { font-weight: 560; }
+  .mock small { font-size: 12.5px; color: var(--m-quiet); }
+  .mock svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .round { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; flex: none; font-size: 18px; color: var(--m-fg); }
+  .round svg { width: 17px; }
+
+  .m-side { display: flex; flex-direction: column; min-width: 0; background: var(--m-side); border-right: 1px solid var(--m-line); }
+  .m-bar { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 14px; }
+  .lights { display: flex; gap: 8px; margin-right: auto; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .usage { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .usage svg { width: 14px; transform: rotate(-90deg); stroke: var(--m-acc); stroke-width: 2.6; }
+  .usage .used { stroke: #2baf59; stroke-dasharray: 41 100; }
+  .plus { font-size: 20px; line-height: 1; }
+  .m-stage { display: flex; gap: 2px; padding: 0 8px 10px; }
+  .m-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 76px; flex: none; padding: 12px 4px 8px; border-radius: 16px; overflow: hidden; }
+  .m-tile b { font-size: 13px; white-space: nowrap; }
+  .m-tile.on { background: var(--m-acc); }
+  .m-tile.later { display: none; }
+  .m-rows { display: grid; margin: 0; padding: 0 8px; list-style: none; }
+  .m-rows li { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 14px; overflow: hidden; }
+  .m-rows li > span { display: grid; min-width: 0; flex: 1; }
+  .m-name { display: flex; justify-content: space-between; gap: 8px; }
+  .m-rows small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+
+  .m-main { position: relative; display: flex; flex-direction: column; min-width: 0; }
+  .m-head { display: flex; justify-content: center; align-items: center; gap: 10px; height: 52px; flex: none; }
+  .m-pill { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; border-radius: 99px; }
+  .m-pill small { font-size: 13.5px; }
+  .gear { width: 18px; color: var(--m-fg); }
+
+  .m-call { position: absolute; top: 58px; left: 50%; translate: -50% 0; z-index: 2; display: flex; align-items: center; gap: 10px; width: min(460px, calc(100% - 32px)); padding: 6px 6px 6px 8px; border-radius: 26px; background: var(--m-pop); border: 1px solid var(--m-line); box-shadow: 0 12px 32px -12px #0006; }
+  .m-call-face { display: grid; flex: none; }
+  .m-call-text { display: grid; flex: 1; min-width: 0; line-height: 1.3; }
+  .m-call-text > span:first-child { display: flex; gap: 8px; align-items: baseline; }
+  .m-call-text b { font-size: 13px; }
+  .cap { display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wave { display: flex; align-items: center; gap: 2px; height: 16px; width: 110px; }
+  .wave i { width: 3px; height: 100%; border-radius: 3px; background: var(--m-fg); opacity: 0.75; scale: 1 calc(0.25 + 0.5 * (0.5 + 0.5 * sin(var(--i) * 1.7))); }
+  .m-call.live .wave i { animation: wave 0.9s calc(var(--i) * -0.13s) ease-in-out infinite alternate; }
+  .m-call:not(.live) .wave { display: none; }
+  .m-call:not(.live) .cap { display: block; }
+  @keyframes wave { from { scale: 1 0.18; } to { scale: 1 1; } }
+  .m-call-buttons { display: flex; gap: 2px; flex: none; }
+  .end { display: grid; place-items: center; height: 30px; padding: 0 12px; border-radius: 99px; background: #e5484d; color: #fff; }
+  .end svg { width: 20px; fill: #fff; stroke: none; }
+
+  .m-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; width: min(560px, 100% - 40px); margin: 0 auto; padding: 108px 0 12px; overflow: hidden; }
+  .m-ask { align-self: flex-end; max-width: 80%; padding: 8px 16px; border-radius: 20px; background: var(--m-fg); color: var(--m-bg); }
+  .m-quiet { padding: 0 12px; color: var(--m-quiet); font-size: 13px; }
+  .m-kept b { margin-left: 8px; color: var(--m-fg); font-size: 12.5px; }
+  .m-team { display: grid; gap: 8px; margin: 0; padding: 0 12px; list-style: none; }
+  .m-team li { display: flex; gap: 10px; align-items: center; }
+  .m-team li > span { display: grid; line-height: 1.3; }
+  .m-reply { display: grid; gap: 2px; padding: 4px 0; }
+  .m-card { display: grid; gap: 8px; padding: 14px 16px; border-radius: 20px; background: var(--m-muted); }
+  .m-card ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+  .m-card li span { color: var(--m-quiet); }
+  .m-buttons { display: flex; gap: 8px; }
+  .m-buttons span { padding: 5px 14px; border-radius: 99px; border: 1px solid var(--m-line); font-weight: 560; font-size: 13px; }
+  .m-buttons .yes { background: var(--m-fg); border-color: var(--m-fg); color: var(--m-bg); }
+
+  .m-composer { display: flex; align-items: center; gap: 4px; width: min(560px, 100% - 40px); margin: 0 auto 16px; padding: 6px; border: 1px solid var(--m-line); border-radius: 24px; }
+  .m-input { flex: 1; padding: 0 6px; color: var(--m-quiet); }
+  .send { background: var(--m-fg); color: var(--m-bg); }
+
+  .mock :global(.hop.go) { animation: hop 0.6s ease-in-out infinite; transform-origin: 50% 100%; }
+  @keyframes hop { 40% { transform: translateY(-4px); } }
+
+  @media (max-width: 1100px) {
+    .mock { height: 700px; }
+  }
+  @media (max-width: 860px) {
+    .mock { grid-template-columns: 1fr; height: 680px; }
+    .m-side { display: none; }
+    .m-call-buttons .round { display: none; }
+  }
+  @media (max-width: 420px) {
+    .mock { height: 700px; font-size: 13px; }
+    .m-kept { display: none; }
+    .m-chat { padding-top: 96px; }
+    .m-chat, .m-composer { width: calc(100% - 24px); }
+    .m-ask { max-width: 92%; }
+    .m-card { padding: 12px; }
+  }
+</style>
+
+<script>
+  import { gsap } from "gsap";
+  import { ScrollTrigger } from "gsap/ScrollTrigger";
+  gsap.registerPlugin(ScrollTrigger);
+
+  for (const mock of document.querySelectorAll<HTMLElement>("[data-mock]")) {
+    const one = <T extends Element = HTMLElement>(selector: string) => mock.querySelector<T>(selector)!;
+    const all = <T extends Element = HTMLElement>(selector: string) => [...mock.querySelectorAll<T>(selector)];
+    const call = one("[data-m-call]");
+    const [status, time, cap] = [one("[data-m-status]"), one("[data-m-time]"), one("[data-m-cap]")];
+    const words = all(".m-ask .w");
+    const tiles = all("[data-m-tile]");
+    const rows = all("[data-m-row]");
+    const latest = all("[data-m-latest]");
+    const states = all("[data-m-state]");
+    const team = one("[data-m-team]");
+    const hops = all(".m-team .hop, [data-m-tile] .hop");
+    const say = (text: string, caption = "") => () => {
+      status.textContent = text;
+      cap.textContent = caption;
+      call.classList.toggle("live", !caption);
+    };
+
+    gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+      const fade = { autoAlpha: 0, y: 10 };
+      const shown = { autoAlpha: 1, y: 0, duration: 0.45, ease: "power2.out" };
+      const later = [one("[data-m-ask]"), one("[data-m-note]"), team, one("[data-m-reply]"), one("[data-m-kept]"), one("[data-m-card]")];
+      const tl = gsap.timeline({
+        repeat: -1,
+        repeatDelay: 1,
+        paused: true,
+        onUpdate: () => { time.textContent = `0:${String(Math.floor(tl.time())).padStart(2, "0")}`; },
+      });
+      tl.call(() => {
+        say("Listening", "Go ahead, I'm listening.")();
+        latest.forEach((line) => (line.textContent = line.dataset.mLatest!));
+        states.forEach((line) => (line.textContent = "Reading"));
+        hops.forEach((face) => face.classList.add("go"));
+      }, [], 0)
+        .set(later, fade, 0)
+        .set(words, { autoAlpha: 0 }, 0)
+        .set(tiles, { display: "none" }, 0)
+        .fromTo(call, { autoAlpha: 0, y: -12, scale: 0.96 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.6, ease: "back.out(1.6)" }, 0.2)
+        .call(say("Listening"), [], 1.1)
+        .to(later[0]!, shown, 1.2)
+        .to(words, { autoAlpha: 1, duration: 0.2, stagger: 0.13 }, 1.25)
+        .call(say("Reading", "Talk to add to the job."), [], 2.9)
+        .to(later[1]!, shown, 3)
+        .to(rows, { height: 0, paddingBlock: 0, autoAlpha: 0, duration: 0.4, ease: "power2.inOut" }, 3.3)
+        .set(tiles, { display: "flex" }, 3.4)
+        .fromTo(tiles, { width: 0, autoAlpha: 0, paddingInline: 0 }, { width: 76, autoAlpha: 1, paddingInline: 4, duration: 0.5, stagger: 0.12, ease: "back.out(1.4)" }, 3.4)
+        .to(team, shown, 3.6)
+        .call(() => { states[0]!.textContent = states[0]!.dataset.mState!; hops.filter((_, i) => i % 2 === 0).forEach((face) => face.classList.remove("go")); }, [], 5.6)
+        .fromTo(states[0]!, { color: "var(--m-ring)" }, { color: "var(--m-quiet)", duration: 1.2 }, 5.6)
+        .call(() => { states[1]!.textContent = states[1]!.dataset.mState!; hops.forEach((face) => face.classList.remove("go")); }, [], 6.6)
+        .fromTo(states[1]!, { color: "var(--m-ring)" }, { color: "var(--m-quiet)", duration: 1.2 }, 6.6)
+        .to(tiles, { width: 0, autoAlpha: 0, paddingInline: 0, duration: 0.4, ease: "power2.in" }, 7.1)
+        .set(tiles, { display: "none" }, 7.5)
+        .call(() => latest.forEach((line) => (line.textContent = line.dataset.mFinal!)), [], 7.5)
+        .to(rows, { height: "auto", paddingBlock: 8, autoAlpha: 1, duration: 0.45, ease: "power2.out" }, 7.5)
+        .call(say("Speaking", "Talk or tap the bot to cut in."), [], 7.6)
+        .to(later[3]!, shown, 7.7)
+        .to(later[4]!, shown, 9)
+        .fromTo(later[5]!, { autoAlpha: 0, y: 26, scale: 0.97 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.6, ease: "back.out(1.3)" }, 9.6)
+        .call(say("Listening"), [], 10.8)
+        .to(later, { autoAlpha: 0, duration: 0.5 }, 17)
+        .to(call, { autoAlpha: 0, y: -8, duration: 0.4 }, 17.2);
+
+      ScrollTrigger.create({ trigger: mock, start: "top 90%", end: "bottom 10%", onToggle: (self) => (self.isActive ? tl.play() : tl.pause()) });
+      return () => {
+        tl.progress(1).kill();
+        gsap.set([...later, ...words, call, ...rows, ...tiles, ...states], { clearProps: "all" });
+        latest.forEach((line) => (line.textContent = line.dataset.mFinal!));
+        states.forEach((line) => (line.textContent = line.dataset.mState!));
+        hops.forEach((face) => face.classList.remove("go"));
+        say("Listening")();
+      };
+    });
+  }
+</script>

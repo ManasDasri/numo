@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- The social card. Render with: chrome-headless-shell --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=og.png scripts/og.html, then save it as site/og.jpg. -->
+<!-- The social card. Screenshot it at 1200 by 630 in a headless browser with file access, then save it as site/og.jpg. -->
 <meta charset="utf-8">
 <style>
-@font-face { font-family: "Mona Sans"; src: url("../site/mona-sans.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; }
+@font-face { font-family: "Hanken Grotesk"; src: url("../site/hanken-grotesk.woff2") format("woff2"); font-weight: 100 900; }
 html, body { margin: 0; }
-body { width: 1200px; height: 630px; overflow: hidden; position: relative; font-family: "Mona Sans", sans-serif; color: #fff; background: #b9c6cd; }
+body { width: 1200px; height: 630px; overflow: hidden; position: relative; font-family: "Hanken Grotesk", sans-serif; color: #fff; background: #b9c6cd; }
 .sky, .sky::before, .sky::after { position: absolute; inset: -12%; content: ""; }
 .sky {
   background:
@@ -17,10 +17,10 @@ body { width: 1200px; height: 630px; overflow: hidden; position: relative; font-
 }
 .sky::before { background: radial-gradient(46% 26% at 70% 52%, #3f7a9ccc, transparent 70%), radial-gradient(40% 16% at 80% 22%, #a9d3e2aa, transparent 70%), radial-gradient(50% 22% at 30% 58%, #33698cbb, transparent 70%); filter: blur(30px); transform: scaleX(1.6); }
 .grain { position: absolute; inset: 0; opacity: .35; mix-blend-mode: overlay; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
-.logo { position: absolute; left: 64px; top: 50%; translate: 0 -50%; display: flex; align-items: center; gap: 14px; font-size: 34px; font-weight: 640; letter-spacing: -0.02em; }
+.logo { position: absolute; left: 64px; top: 50%; translate: 0 -50%; display: flex; align-items: center; gap: 14px; font-size: 34px; font-weight: 600; letter-spacing: -0.02em; }
 .logo img { width: 52px; height: 52px; }
-.words { position: absolute; left: 600px; top: 50%; translate: 0 -50%; font-size: 54px; line-height: 1.02; letter-spacing: -0.03em; font-weight: 600; }
-.words span { display: block; color: #ffffffb3; font-weight: 500; }
+.words { position: absolute; left: 600px; top: 50%; translate: 0 -50%; font-size: 54px; line-height: 1.02; letter-spacing: -0.035em; font-weight: 500; }
+.words span { display: block; color: #ffffffb3; }
 </style>
 <div class="sky"></div><div class="grain"></div>
 <div class="logo"><img src="../site/bots/0.svg" alt="">Numo</div>

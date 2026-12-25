@@ -1,0 +1,76 @@
+---
+import Face from "./Face.astro";
+import { REPO, type Card } from "../data/nav";
+
+// The feature card at the end of a menu, with a small scene that plays while the menu is open.
+interface Props { card: Card }
+const { card } = Astro.props;
+const looks: [number, number][] = [[1, 1], [10, 3], [4, 7], [11, 6], [2, 2]];
+const steps = ["xcode-select --install", `git clone ${REPO.replace("https://", "")}`, "scripts/bundle.sh", "open target/Numo.app"];
+---
+<a class={`card for-${card.kind}`} href={card.href}>
+  <span class="art" aria-hidden="true">
+    {card.kind === "call" && (
+      <span class="call">
+        {[0, 1, 2].map((n) => <i class="ring" style={`--n:${n}`}></i>)}
+        <span class="core"><Face shape={0} color={0} size="100%" /></span>
+        <span class="said"><span class="you">You</span><span class="numo">Numo</span></span>
+      </span>
+    )}
+    {card.kind === "maker" && (
+      <span class="maker">
+        {looks.map(([shape, color], n) => <span class="look" style={`--n:${n}`}><Face shape={shape} color={color} size="100%" /></span>)}
+      </span>
+    )}
+    {card.kind === "build" && (
+      <span class="term">
+        <span class="dots"><i></i><i></i><i></i></span>
+        {steps.map((step, n) => <code style={`--n:${n}`}><span>$</span> {step}</code>)}
+        <span class="done"><Face shape={0} color={0} size={30} /></span>
+      </span>
+    )}
+  </span>
+  <span class="txt"><b>{card.label}</b><small>{card.note}</small></span>
+</a>
+
+<style>
+  .card { display: grid; grid-template-rows: 1fr auto; gap: 14px; height: 100%; min-height: 300px; padding: 8px 8px 16px; border-radius: 18px; color: inherit; text-decoration: none; background: color-mix(in srgb, var(--text) 4%, transparent); outline-offset: -2px; }
+  .card:hover { color: inherit; background: color-mix(in srgb, var(--text) 7%, transparent); }
+  .txt { display: grid; gap: 3px; padding: 0 10px; line-height: 1.35; }
+  .txt b { font-weight: 560; font-size: 15.5px; }
+  .txt small { color: var(--quiet); font-size: 13.5px; }
+  .art { position: relative; isolation: isolate; display: grid; place-items: center; min-height: 190px; overflow: hidden; border-radius: 13px; background: radial-gradient(70% 70% at 30% 10%, #3d63f566, transparent 70%), radial-gradient(60% 60% at 90% 100%, #7a4dff4d, transparent 70%), #0f1119; color: #eceef4; }
+  .art::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--grain); opacity: 0.35; mix-blend-mode: overlay; }
+
+  .call { position: relative; display: grid; place-items: center; width: 100%; height: 100%; }
+  .ring { position: absolute; left: 50%; top: 44%; width: 64px; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; border: 1.5px solid #8ea4ff; opacity: 0; animation: ripple 2.7s cubic-bezier(0.2, 0.6, 0.3, 1) calc(var(--n) * 0.9s) infinite; }
+  .ring:nth-child(2) { border-color: #b39bff; }
+  .ring:nth-child(3) { border-color: #ffd27a; }
+  .core { position: absolute; left: 50%; top: 44%; width: 58px; translate: -50% -50%; filter: drop-shadow(0 0 18px #8ea4ff88); }
+  .said { position: absolute; bottom: 14px; left: 50%; translate: -50% 0; display: grid; font-size: 12px; }
+  .said span { grid-area: 1 / 1; padding: 3px 10px; border-radius: 99px; background: #ffffff1a; border: 1px solid #ffffff22; white-space: nowrap; }
+  .said .you::before { content: "Listening to "; color: #ffffffa0; }
+  .said .numo::before { content: "Talking: "; color: #ffffffa0; }
+  .said .numo { animation: swap 5.4s steps(1) infinite; }
+  .said .you { opacity: 0; animation: swap 5.4s steps(1) -2.7s infinite; }
+  @keyframes ripple { 0% { opacity: 0.9; scale: 0.9; } 100% { opacity: 0; scale: 2.6; } }
+  @keyframes swap { 0% { opacity: 1; } 50% { opacity: 0; } }
+
+  .maker { position: relative; width: 92px; aspect-ratio: 1; }
+  .look { position: absolute; inset: 0; opacity: 0; animation: look 7.5s cubic-bezier(0.3, 1.4, 0.5, 1) calc(var(--n) * 1.5s) infinite; }
+  .look:first-child { opacity: 1; }
+  @keyframes look { 0% { opacity: 0; scale: 0.6; rotate: -12deg; } 5%, 17% { opacity: 1; scale: 1; rotate: 0deg; } 22%, 100% { opacity: 0; scale: 1.1; } }
+
+  .term { display: grid; align-content: start; gap: 6px; width: calc(100% - 28px); height: calc(100% - 28px); padding: 12px 14px; border-radius: 10px; background: #0b0c12cc; border: 1px solid #ffffff17; font-size: 11.5px; }
+  .dots { display: flex; gap: 5px; margin-bottom: 6px; }
+  .dots i { width: 7px; height: 7px; border-radius: 50%; background: #ffffff2e; }
+  .term code { padding: 0; background: none; color: #d6dae6; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: type 8s steps(1) infinite; animation-delay: calc(var(--n) * 1.2s); }
+  .term code span { color: #7d97ff; }
+  .done { position: absolute; right: 16px; bottom: 14px; animation: pop 8s cubic-bezier(0.3, 1.6, 0.5, 1) infinite; filter: drop-shadow(0 0 14px #8ea4ff99); }
+  @keyframes type { 0% { opacity: 0; } 2%, 90% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes pop { 0%, 58% { opacity: 0; scale: 0.4; } 64%, 90% { opacity: 1; scale: 1; } 100% { opacity: 0; } }
+
+  .card .art * { animation-fill-mode: backwards; }
+  :global([data-pane]:not([data-active])) .card * { animation-play-state: paused; }
+  @media (prefers-reduced-motion: reduce) { .card .art * { animation: none !important; } }
+</style>
